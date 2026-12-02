@@ -30,6 +30,8 @@ struct DiscoverView: View {
   @State private var linked: AppLink?
   /// A trip covering today puts the day first, ahead of the prompt box.
   @State private var today: TodayFirst?
+  /// With no trip today, the next upcoming or latest kept trip takes the slot.
+  @State private var continueTrip: ContinueTrip?
   private let router = AppRouter.shared
 
   var body: some View {
@@ -42,6 +44,7 @@ struct DiscoverView: View {
             hero
           } else {
             hero
+            if let continueTrip { ContinueTripRow(pick: continueTrip) }
             if page?.recentDiscoveries.isEmpty ?? loadFailed { examplesSection }
             HereBriefSection(model: here)
           }
@@ -71,9 +74,9 @@ struct DiscoverView: View {
         await loadToday()
         if page == nil { await load() }
         await brief
-      }.errorAlert($error).navigationDestination(item: $linked) { AppLinkDestination(link: $0) }.onAppear(perform: openPending).onChange(
-        of: router.pendingLink
-      ) { openPending() }
+      }.onChange(of: TripListChanges.shared.count) { Task { await loadToday() } }.errorAlert($error).navigationDestination(item: $linked) {
+        AppLinkDestination(link: $0)
+      }.onAppear(perform: openPending).onChange(of: router.pendingLink) { openPending() }
     }
   }
 
@@ -283,6 +286,7 @@ struct DiscoverView: View {
   private func loadToday() async {
     let trips = await LocalCache.shared.get(Loci_Trip_ListTripsResponse.self, kind: .trips, id: "all")?.value.trips ?? []
     today = TodayFirst.pick(trips: trips)
+    continueTrip = today == nil ? ContinueTrip.pick(trips: trips) : nil
   }
 
   private func load() async {
