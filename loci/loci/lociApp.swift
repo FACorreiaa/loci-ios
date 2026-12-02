@@ -68,6 +68,7 @@ import SwiftUI
         Analytics.reset()
         EntitlementsStore.shared.reset()
         AskLociController.shared.reset()
+        TripTrackingStore.shared.reset()
         withAnimation {
           isAuthenticated = false
           isCheckingAuth = false

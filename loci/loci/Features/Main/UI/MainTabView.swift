@@ -43,6 +43,7 @@ public struct MainTabView: View {
         await ProgressReporter.checkInIfNeeded()
         await TasteFences.shared.refresh()
         await VisitLogger.shared.refresh()
+        await TripTrackingStore.shared.refresh()
       }
       .onChange(of: scenePhase) { _, phase in
         if phase == .background { askLoci.didEnterBackground() }
@@ -52,6 +53,7 @@ public struct MainTabView: View {
             await ProgressReporter.checkInIfNeeded()
             await TasteFences.shared.refresh()
             await VisitLogger.shared.refresh()
+            await TripTrackingStore.shared.refresh()
           }
         }
       }
