@@ -29,6 +29,8 @@ final class TripsListStore {
   private(set) var allTrips: [Loci_Trip_TripDraft] = []
   /// True when the last `allTrips` came from the server rather than the phone's copy.
   private(set) var allIsFresh = false
+  /// The chip `trips` was loaded for.
+  private var shownFilter: Filter?
   private(set) var loaded: Loaded<Loci_Trip_ListTripsResponse>?
   private(set) var isLoading = true
   private(set) var notice: String?
@@ -62,19 +64,29 @@ final class TripsListStore {
 
   /// The phone's copy first, then the server; offline keeps the copy and says so.
   func load() async {
+    let requested = filter
+    // Rows belong to one chip; a chip change must not show the old chip's rows.
+    if shownFilter != requested {
+      trips = []
+      shownFilter = nil
+    }
     isLoading = trips.isEmpty
     if showsChips {
-      await loadList(filter: filter.wire, includeMember: filter.includesMember, shown: true)
+      await loadList(filter: requested.wire, includeMember: requested.includesMember, shown: requested)
+      guard isCurrent(requested) else { return }
       // Home's Today band, prefetch, visit logging and taste fences read "all".
-      await loadList(filter: .unspecified, includeMember: true, shown: false)
+      await loadList(filter: .unspecified, includeMember: true, shown: nil)
     } else {
-      await loadList(filter: .unspecified, includeMember: true, shown: true)
+      await loadList(filter: .unspecified, includeMember: true, shown: requested)
     }
-    isLoading = false
+    if isCurrent(requested) { isLoading = false }
   }
 
-  /// `shown` lists fill the screen; the other one only refreshes "all".
-  private func loadList(filter: Loci_Trip_TripListFilter, includeMember: Bool, shown: Bool) async {
+  /// False once the load was cancelled or the user picked another chip.
+  private func isCurrent(_ requested: Filter) -> Bool { !Task.isCancelled && filter == requested }
+
+  /// A list with a `shown` chip fills the screen; `nil` only refreshes "all".
+  private func loadList(filter: Loci_Trip_TripListFilter, includeMember: Bool, shown: Filter?) async {
     let isAll = filter == .unspecified && includeMember
     let client = client
     let result = await cacheThrough(
@@ -83,10 +95,11 @@ final class TripsListStore {
       id: TripListCache.id(filter, includeMember: includeMember),
       cache: cache,
       onCached: { [weak self] copy in
-        guard let self, shown else { return }
-        // A chip change must not flash the previous chip's rows.
-        trips = copy.value.trips
+        guard let self, !Task.isCancelled else { return }
         if isAll { allTrips = copy.value.trips }
+        guard let shown, self.filter == shown else { return }
+        trips = copy.value.trips
+        shownFilter = shown
       }
     ) {
       do {
@@ -97,12 +110,16 @@ final class TripsListStore {
         throw Self.apiError(failure)
       }
     }
+    // A cancelled or superseded load must not write: cacheThrough would hand
+    // back its cancellation as an error or as another chip's stale copy.
+    guard !Task.isCancelled else { return }
     if isAll {
       if let value = result.value { allTrips = value.trips }
       if case .fresh = result { allIsFresh = true } else { allIsFresh = false }
     }
-    guard shown else { return }
+    guard let shown, self.filter == shown else { return }
     loaded = result
+    shownFilter = shown
     if let value = result.value {
       trips = value.trips
     } else if case .missing(let reason) = result {
@@ -177,7 +194,8 @@ final class TripsListStore {
     do {
       _ = try await client.restoreDeleted(id)
     } catch {
-      fail(error)
+      // The view that deleted may be gone, so say it with a toast.
+      toasts.show("Could not restore the trip")
       return
     }
     await TripListCache.invalidateFiltered(cache: cache)
