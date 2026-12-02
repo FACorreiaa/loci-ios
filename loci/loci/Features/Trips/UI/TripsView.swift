@@ -75,41 +75,13 @@ public struct TripsView: View {
         .swipeActions(edge: .trailing) {
           Button("Restore", systemImage: "arrow.uturn.backward") { Task { await store.restore(trip) } }.tint(Color.lociForest)
         }
-    } else if store.canAct(on: trip) {
-      NavigationLink(value: AppRoute.trip(id: trip.id)) { content(trip) }
-        .swipeActions(edge: .trailing) {
-          Button("Delete", systemImage: "trash", role: .destructive) { Task { await store.delete(trip) } }
-        }
-        .swipeActions(edge: .leading) {
-          Button("Rename", systemImage: "pencil") { renaming = trip }.tint(Color.lociForest)
-        }
-        .contextMenu {
-          Button("Duplicate", systemImage: "plus.square.on.square") { Task { await store.duplicate(trip) } }
-          if trip.hasSavedAt {
-            Button("Move to drafts", systemImage: "tray") { Task { await store.setKept(trip, false) } }
-          } else {
-            Button("Keep", systemImage: "bookmark") { Task { await store.setKept(trip, true) } }
-          }
-        }
     } else {
       NavigationLink(value: AppRoute.trip(id: trip.id)) { content(trip) }
+        .tripRowActions(for: trip, store: store, renaming: $renaming)
     }
   }
 
-  private func content(_ trip: Loci_Trip_TripDraft) -> some View {
-    VStack(alignment: .leading, spacing: 3) {
-      Text(trip.title.isEmpty ? trip.cityName : trip.title).font(.lociHeadline()).foregroundStyle(Color.lociInk)
-      HStack {
-        Text(trip.cityName)
-        Text("^[\(trip.days.count) day](inflect: true)")
-        if trip.hasUpdatedAt { Text(trip.updatedAt.date, style: .date) }
-      }
-      .lociCoordStyle(10)
-      if trip.hasOwner {
-        Text("Planning with \(trip.owner.shownName)").font(.lociCaption()).foregroundStyle(Color.lociMutedInk)
-      }
-    }
-  }
+  private func content(_ trip: Loci_Trip_TripDraft) -> some View { TripRowLabel(trip: trip) }
 
   private func load() async {
     await store.load()

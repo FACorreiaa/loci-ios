@@ -26,6 +26,11 @@ struct SavedView: View {
   @State private var error: String?
   @State private var linked: AppLink?
   @State private var lists = ListsStore()
+  /// Own kept trips and the trips that stand in for bookmarks (new servers only).
+  @State private var savedTrips = SavedTripsModel(client: .live, tracking: .shared)
+  /// The row actions of a kept trip: the same store My trips uses.
+  @State private var tripActions = TripsListStore(client: .live, tracking: .shared, toasts: .shared)
+  @State private var renaming: Loci_Trip_TripDraft?
   private let router = AppRouter.shared
 
   var body: some View {
@@ -60,20 +65,7 @@ struct SavedView: View {
             .swipeActions { Button("Remove", role: .destructive) { Task { await remove(item) } } }
           }
         case .itineraries:
-          ForEach(itineraries, id: \.id) { itinerary in
-            NavigationLink(value: itinerary) {
-              VStack(alignment: .leading, spacing: 3) {
-                Text(itinerary.title).font(.lociHeadline(16)).foregroundStyle(Color.lociInk)
-                HStack {
-                  if itinerary.hasEstimatedDurationDays { Text("^[\(Int(itinerary.estimatedDurationDays)) day](inflect: true)") }
-                  if itinerary.hasCreatedAt { Text(itinerary.createdAt.date, style: .date) }
-                }
-                .lociCoordStyle(10)
-              }
-            }
-            .listRowBackground(Color.lociCard)
-            .swipeActions { Button("Delete", role: .destructive) { Task { await delete(itinerary) } } }
-          }
+          itinerarySections
         case .lists:
           ListsRows(store: lists)
         }
@@ -84,7 +76,7 @@ struct SavedView: View {
       .overlay {
         if !isLoading, segment == .places, favorites.isEmpty {
           LociEmptyState(title: "No saved places", message: "Save a place from any result and it lands here.")
-        } else if !isLoading, segment == .itineraries, itineraries.isEmpty {
+        } else if !isLoading, segment == .itineraries, savedTrips.keptTrips.isEmpty, savedTrips.older(itineraries).isEmpty {
           LociEmptyState(title: "No saved itineraries", message: "Save an itinerary from its page.")
         }
       }
@@ -106,12 +98,54 @@ struct SavedView: View {
       .listsChrome(store: lists, isActive: segment == .lists)
       .refreshable { await refresh() }
       .errorAlert($error)
-      .task { await load() }
+      .task(id: savedTrips.loadKey) { await load() }
+      .sheet(item: $renaming) { trip in
+        RenameTripSheet(trip: trip) { title in Task { await tripActions.rename(trip, to: title) } }
+      }
       // A card confirmed in Ask Loci, over this page.
       .onChange(of: AskLociController.shared.changes) { Task { await refresh() } }
-      .onAppear(perform: openPending)
+      .onAppear {
+        // A kept trip's rename, delete or undo changes the lists this page shows.
+        tripActions.onMutation = { [savedTrips] in await savedTrips.load() }
+        openPending()
+      }
       .onChange(of: router.pendingLink) { openPending() }
     }
+  }
+
+  @ViewBuilder private var itinerarySections: some View {
+    let older = savedTrips.older(itineraries)
+    if !savedTrips.keptTrips.isEmpty {
+      Section {
+        ForEach(savedTrips.keptTrips, id: \.id) { trip in
+          NavigationLink(value: AppRoute.trip(id: trip.id)) { TripRowLabel(trip: trip) }
+            .listRowBackground(Color.lociCard)
+            .tripRowActions(for: trip, store: tripActions, renaming: $renaming)
+        }
+      }
+    }
+    if !older.isEmpty {
+      Section {
+        ForEach(older, id: \.id) { itinerary in itineraryRow(itinerary) }
+      } header: {
+        if !savedTrips.keptTrips.isEmpty { Text("Older saves") }
+      }
+    }
+  }
+
+  private func itineraryRow(_ itinerary: Loci_Itinerary_UserSavedItinerary) -> some View {
+    NavigationLink(value: itinerary) {
+      VStack(alignment: .leading, spacing: 3) {
+        Text(itinerary.title).font(.lociHeadline(16)).foregroundStyle(Color.lociInk)
+        HStack {
+          if itinerary.hasEstimatedDurationDays { Text("^[\(Int(itinerary.estimatedDurationDays)) day](inflect: true)") }
+          if itinerary.hasCreatedAt { Text(itinerary.createdAt.date, style: .date) }
+        }
+        .lociCoordStyle(10)
+      }
+    }
+    .listRowBackground(Color.lociCard)
+    .swipeActions { Button("Delete", role: .destructive) { Task { await delete(itinerary) } } }
   }
 
   /// A `/lists/:id` link: the Lists segment, with the list pushed on top.
@@ -128,7 +162,8 @@ struct SavedView: View {
     isLoading = favorites.isEmpty && itineraries.isEmpty
     async let places = loadFavorites()
     async let saved = loadItineraries()
-    let (loadedPlaces, loadedSaved) = await (places, saved)
+    async let trips: Void = savedTrips.load()
+    let (loadedPlaces, loadedSaved, _) = await (places, saved, trips)
     loadedFavorites = loadedPlaces
     if let value = loadedPlaces.value { favorites = value.favorites }
     if let value = loadedSaved.value { itineraries = value.itineraries }

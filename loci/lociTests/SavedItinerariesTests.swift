@@ -1,0 +1,180 @@
+import Connect
+import Foundation
+import LociConnectProto
+import SwiftProtobuf
+import Testing
+
+@testable import loci
+
+@MainActor struct SavedItinerariesTests {
+  private nonisolated static func bookmark(
+    _ id: String,
+    title: String = "Some saved plan",
+    session: String? = nil
+  ) -> Loci_Itinerary_UserSavedItinerary {
+    var bookmark = Loci_Itinerary_UserSavedItinerary()
+    bookmark.id = id
+    bookmark.title = title
+    if let session { bookmark.sessionID = session }
+    return bookmark
+  }
+
+  private nonisolated static func trip(
+    _ id: String,
+    title: String = "A trip",
+    source: String? = nil,
+    citySessions: [String] = []
+  ) -> Loci_Trip_TripDraft {
+    var trip = Loci_Trip_TripDraft()
+    trip.id = id
+    trip.title = title
+    trip.savedAt.seconds = 1
+    if let source { trip.sourceSessionID = source }
+    trip.cities = citySessions.map {
+      var city = Loci_Trip_TripCity()
+      city.sessionID = $0
+      return city
+    }
+    return trip
+  }
+
+  @Test func rule1DropsBookmarkWithTripID() {
+    let older = SavedItineraries.older(
+      bookmarks: [Self.bookmark("t1"), Self.bookmark("b2")],
+      kept: [Self.trip("t1")],
+      deleted: []
+    )
+    #expect(older.map(\.id) == ["b2"])
+  }
+
+  @Test func rule2DropsBySourceSession() {
+    let older = SavedItineraries.older(
+      bookmarks: [Self.bookmark("b1", session: "s1"), Self.bookmark("b2", session: "s2")],
+      kept: [Self.trip("t1", source: "s1")],
+      deleted: []
+    )
+    #expect(older.map(\.id) == ["b2"])
+  }
+
+  @Test func rule2DropsByMultiCitySession() {
+    let older = SavedItineraries.older(
+      bookmarks: [Self.bookmark("b1", session: "s2"), Self.bookmark("b2", session: "s9")],
+      kept: [Self.trip("t1", source: "s1", citySessions: ["s1", "s2"])],
+      deleted: []
+    )
+    #expect(older.map(\.id) == ["b2"])
+  }
+
+  @Test func rule4DropsSessionlessByNormalisedTitle() {
+    let older = SavedItineraries.older(
+      bookmarks: [
+        Self.bookmark("b1", title: "  Weekend   in LISBON "),
+        Self.bookmark("b2", title: "Weekend in Lisbon", session: "other"),
+        Self.bookmark("b3", title: "Weekend in Porto"),
+      ],
+      kept: [Self.trip("t1", title: "weekend in lisbon")],
+      deleted: []
+    )
+    // b2 has a session of its own, so the title rule does not apply to it.
+    #expect(older.map(\.id) == ["b2", "b3"])
+  }
+
+  @Test func deletedTripsBookmarkStaysHidden() {
+    let older = SavedItineraries.older(
+      bookmarks: [
+        Self.bookmark("b1", session: "s1"),
+        Self.bookmark("b2", title: "Gone trip"),
+        Self.bookmark("t3"),
+        Self.bookmark("b4"),
+      ],
+      kept: [],
+      deleted: [Self.trip("t3"), Self.trip("t9", title: "gone trip", source: "s1")]
+    )
+    #expect(older.map(\.id) == ["b4"])
+  }
+
+  @Test func draftsHideByIDAndSessionButNeverByTitle() {
+    let older = SavedItineraries.older(
+      bookmarks: [Self.bookmark("t1"), Self.bookmark("b2", session: "s2"), Self.bookmark("b3", title: "Draft title")],
+      kept: [],
+      deleted: [],
+      drafts: [Self.trip("t1"), Self.trip("d2", source: "s2"), Self.trip("d3", title: "Draft title")]
+    )
+    #expect(older.map(\.id) == ["b3"])
+  }
+
+  @Test func unmatchedBookmarkIsOlder() {
+    let bookmarks = [Self.bookmark("b1", title: "Alpha", session: "s1"), Self.bookmark("b2", title: "Beta")]
+    let older = SavedItineraries.older(
+      bookmarks: bookmarks,
+      kept: [Self.trip("t1", title: "Gamma", source: "s9")],
+      deleted: []
+    )
+    #expect(older.map(\.id) == ["b1", "b2"])
+  }
+
+  // MARK: Model
+
+  private func model(
+    support: TripTrackingSupport,
+    kept: [Loci_Trip_TripDraft] = [],
+    deleted: [Loci_Trip_TripDraft] = []
+  ) async -> (SavedTripsModel, TripTrackingStore) {
+    let cache = LocalCache(root: FileManager.default.temporaryDirectory.appending(path: "loci-cache-\(UUID().uuidString)"))
+    let tracking = TripTrackingStore(
+      probe: { () async throws(TripRPCError) in
+        if support == .old { throw TripRPCError(code: .unimplemented, message: "x") }
+      },
+      isSignedIn: { support != .unknown }
+    )
+    await tracking.refresh()
+    let client = TripTrackingClient(
+      list: { filter, include throws(TripRPCError) in
+        #expect(!include || filter == .unspecified)
+        switch filter {
+        case .kept: return kept
+        case .deleted: return deleted
+        default: return []
+        }
+      },
+      get: { _ throws(TripRPCError) in throw TripRPCError(code: nil, message: "unused") },
+      setKept: { _, _ throws(TripRPCError) in throw TripRPCError(code: nil, message: "unused") },
+      rename: { _, _, _ throws(TripRPCError) in throw TripRPCError(code: nil, message: "unused") },
+      delete: { _ throws(TripRPCError) in },
+      restoreDeleted: { _ throws(TripRPCError) in throw TripRPCError(code: nil, message: "unused") },
+      addDay: { _, _, _ throws(TripRPCError) in throw TripRPCError(code: nil, message: "unused") },
+      removeDay: { _, _, _ throws(TripRPCError) in throw TripRPCError(code: nil, message: "unused") },
+      setStopNote: { _, _, _, _ throws(TripRPCError) in throw TripRPCError(code: nil, message: "unused") },
+      versions: { _ throws(TripRPCError) in [] },
+      restoreVersion: { _, _, _ throws(TripRPCError) in throw TripRPCError(code: nil, message: "unused") },
+      copy: { _ throws(TripRPCError) in throw TripRPCError(code: nil, message: "unused") }
+    )
+    return (SavedTripsModel(client: client, tracking: tracking, cache: cache), tracking)
+  }
+
+  @Test func newServerListsKeptAndHidesTwins() async {
+    let (model, _) = await model(support: .new, kept: [Self.trip("t1")])
+    await model.load()
+    let bookmarks = [Self.bookmark("t1"), Self.bookmark("b2")]
+    #expect(model.keptTrips.map(\.id) == ["t1"])
+    #expect(model.older(bookmarks).map(\.id) == ["b2"])
+  }
+
+  @Test func oldServerShowsBookmarksUnchanged() async {
+    let (model, _) = await model(support: .old, kept: [Self.trip("t1")])
+    await model.load()
+    let bookmarks = [Self.bookmark("t1"), Self.bookmark("b2")]
+    #expect(model.keptTrips.isEmpty)
+    #expect(model.older(bookmarks).map(\.id) == ["t1", "b2"])
+  }
+
+  @Test func flipToOldShowsBookmarksNotEmpty() async {
+    let (model, tracking) = await model(support: .new, kept: [Self.trip("t1")])
+    await model.load()
+    let bookmarks = [Self.bookmark("t1")]
+    #expect(model.older(bookmarks).isEmpty)
+    tracking.noteUnimplemented()
+    #expect(model.keptTrips.isEmpty)
+    #expect(model.older(bookmarks).map(\.id) == ["t1"])
+  }
+}

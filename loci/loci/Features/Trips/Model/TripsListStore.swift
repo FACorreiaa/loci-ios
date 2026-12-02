@@ -36,6 +36,10 @@ final class TripsListStore {
   private(set) var notice: String?
   private(set) var error: String?
 
+  /// Runs after a row action changed the server's lists, for a screen that
+  /// shows its own copy of them (Saved).
+  var onMutation: (@MainActor () async -> Void)?
+
   private let client: TripTrackingClient
   private let tracking: TripTrackingStore
   private let toasts: ActionToastCenter
@@ -146,6 +150,7 @@ final class TripsListStore {
       _ = try await client.rename(trip.id, title, current.version)
       await TripListCache.invalidateFiltered(cache: cache)
       await load()
+      await onMutation?()
     } catch {
       if error.isVersionConflict {
         await load()
@@ -164,9 +169,11 @@ final class TripsListStore {
       _ = try await client.copy(trip.id)
       await TripListCache.invalidateFiltered(cache: cache)
       await load()
+      await onMutation?()
     } catch {
       await TripListCache.invalidateFiltered(cache: cache)
       await load()
+      await onMutation?()
       fail(error)
     }
   }
@@ -188,6 +195,7 @@ final class TripsListStore {
     toasts.show("Trip deleted", actionTitle: "Undo") { [self] in
       await undoDelete(id)
     }
+    await onMutation?()
   }
 
   private func undoDelete(_ id: String) async {
@@ -200,6 +208,7 @@ final class TripsListStore {
     }
     await TripListCache.invalidateFiltered(cache: cache)
     await load()
+    await onMutation?()
   }
 
   func restore(_ trip: Loci_Trip_TripDraft) async {
@@ -213,6 +222,7 @@ final class TripsListStore {
     trips.removeAll { $0.id == trip.id }
     await TripListCache.invalidateFiltered(cache: cache)
     await load()
+    await onMutation?()
   }
 
   /// Keeps a draft or moves a kept trip back to drafts; reloads the current
@@ -227,6 +237,7 @@ final class TripsListStore {
     }
     await TripListCache.invalidateFiltered(cache: cache)
     await load()
+    await onMutation?()
   }
 
   private func fail(_ failure: TripRPCError) {
