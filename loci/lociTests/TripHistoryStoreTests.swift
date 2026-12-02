@@ -15,7 +15,7 @@ import Testing
 
     func record(_ call: String) { calls.append(call) }
     func set(rows: [Loci_Trip_TripVersion]) { self.rows = rows }
-    func failRestore(_ error: TripRPCError) { restoreError = error }
+    func failRestore(_ error: TripRPCError?) { restoreError = error }
     func failVersions(_ error: TripRPCError?) { versionsError = error }
   }
 
@@ -107,6 +107,31 @@ import Testing
     #expect(store.error == nil)
     // The retry restores against the version the reload found.
     #expect(store.headVersion(fallback: 5) == 6)
+    #expect(store.baseVersion(editor: 5) == 6)
+  }
+
+  @Test func firstRestoreUsesTheEditorVersionAndOnlyAConflictRetryUsesTheHead() async {
+    let server = Server()
+    await server.set(rows: [Self.row(7), Self.row(5)])
+    let store = TripHistoryStore(tripID: "t", client: client(server))
+    await store.load()
+    #expect(store.hasLoaded)
+    // Another device saved 7; the editor still holds 5. The head must not leak in.
+    #expect(store.headVersion(fallback: 5) == 7)
+    #expect(store.baseVersion(editor: 5) == 5)
+    await server.failRestore(TripRPCError(code: .failedPrecondition, message: "stale"))
+    _ = await store.restore(version: 5, baseVersion: store.baseVersion(editor: 5))
+    await server.failRestore(nil)
+    _ = await store.restore(version: 5, baseVersion: store.baseVersion(editor: 5))
+    #expect(await server.calls.filter { $0.hasPrefix("restore") } == ["restore t 5 5", "restore t 5 7"])
+  }
+
+  @Test func hasLoadedStaysFalseUntilALoadFinishes() async {
+    let server = Server()
+    let store = TripHistoryStore(tripID: "t", client: client(server))
+    #expect(!store.hasLoaded)
+    await store.load()
+    #expect(store.hasLoaded)
   }
 
   @Test func otherFailuresAreShown() async {

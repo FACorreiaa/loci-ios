@@ -7,6 +7,10 @@ import Observation
 final class TripHistoryStore {
   private(set) var rows: [Loci_Trip_TripVersion] = []
   private(set) var isLoading = false
+  /// True once a load finished, so the empty state never shows before it.
+  private(set) var hasLoaded = false
+  /// Set only by a conflict: the version the reload found, for the retry.
+  private var retryBase: Int64?
   /// A version conflict: said once, after the list was reloaded.
   private(set) var notice: String?
   /// Any other failure the person can act on.
@@ -34,9 +38,11 @@ final class TripHistoryStore {
       let loaded = try await client.versions(tripID)
       guard !Task.isCancelled, mine == generation else { return }
       rows = loaded
+      hasLoaded = true
     } catch {
       guard !Task.isCancelled, mine == generation, !error.isCancelled else { return }
       self.error = error.message
+      hasLoaded = true
     }
   }
 
@@ -49,6 +55,7 @@ final class TripHistoryStore {
       if error.isCancelled { return nil }
       if error.isVersionConflict {
         await load()
+        retryBase = rows.map(\.version).max()
         notice = "This trip changed. Try again."
       } else {
         self.error = error.message
@@ -56,6 +63,11 @@ final class TripHistoryStore {
       return nil
     }
   }
+
+  /// What a restore is checked against: the editor's version, so another
+  /// device's edit still conflicts. Only a retry after a conflict uses the
+  /// version that reload found.
+  func baseVersion(editor: Int64) -> Int64 { retryBase ?? editor }
 
   /// The newest version the history knows, never older than the editor's.
   func headVersion(fallback: Int64) -> Int64 {

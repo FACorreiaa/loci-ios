@@ -56,7 +56,7 @@ struct TripHistorySheet: View {
 
   @ViewBuilder private var content: some View {
     if store.rows.isEmpty {
-      if store.isLoading {
+      if store.isLoading || !store.hasLoaded {
         ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
       } else {
         ContentUnavailableView("No history yet", systemImage: "clock.arrow.circlepath")
@@ -93,7 +93,7 @@ struct TripHistorySheet: View {
   private func restore(_ row: Loci_Trip_TripVersion) async {
     isRestoring = true
     defer { isRestoring = false }
-    if let trip = await store.restore(version: row.version, baseVersion: head) {
+    if let trip = await store.restore(version: row.version, baseVersion: store.baseVersion(editor: currentVersion)) {
       onRestored(trip)
       dismiss()
     }
