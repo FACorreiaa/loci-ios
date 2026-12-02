@@ -98,6 +98,16 @@ struct SavedView: View {
       .listsChrome(store: lists, isActive: segment == .lists)
       .refreshable { await refresh() }
       .errorAlert($error)
+      // Failures and conflicts from a kept trip's row actions.
+      .errorAlert(Binding(get: { tripActions.error }, set: { if $0 == nil { tripActions.clearError() } }))
+      .alert(
+        "Trip changed",
+        isPresented: Binding(get: { tripActions.notice != nil }, set: { if !$0 { tripActions.clearNotice() } })
+      ) {
+        Button("OK") { tripActions.clearNotice() }
+      } message: {
+        Text(tripActions.notice ?? "")
+      }
       .task(id: savedTrips.loadKey) { await load() }
       .sheet(item: $renaming) { trip in
         RenameTripSheet(trip: trip) { title in Task { await tripActions.rename(trip, to: title) } }

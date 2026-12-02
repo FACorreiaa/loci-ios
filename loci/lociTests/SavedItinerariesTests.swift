@@ -177,4 +177,53 @@ import Testing
     #expect(model.keptTrips.isEmpty)
     #expect(model.older(bookmarks).map(\.id) == ["t1"])
   }
+
+  /// Serves the first kept-list call late with an old answer, the second at once with a new one.
+  private actor Staggered {
+    private var calls = 0
+    private var released = false
+
+    func next() async -> Int {
+      calls += 1
+      let mine = calls
+      if mine == 1 { while !released { try? await Task.sleep(for: .milliseconds(5)) } }
+      return mine
+    }
+
+    func release() { released = true }
+
+    var count: Int { calls }
+  }
+
+  @Test func supersededLoadDoesNotOverwriteNewerResult() async throws {
+    let cache = LocalCache(root: FileManager.default.temporaryDirectory.appending(path: "loci-cache-\(UUID().uuidString)"))
+    let tracking = TripTrackingStore(probe: { () async throws(TripRPCError) in }, isSignedIn: { true })
+    await tracking.refresh()
+    let staggered = Staggered()
+    let client = TripTrackingClient(
+      list: { filter, _ throws(TripRPCError) in
+        guard filter == .kept else { return [] }
+        return await staggered.next() == 1 ? [Self.trip("old")] : [Self.trip("new")]
+      },
+      get: { _ throws(TripRPCError) in throw TripRPCError(code: nil, message: "unused") },
+      setKept: { _, _ throws(TripRPCError) in throw TripRPCError(code: nil, message: "unused") },
+      rename: { _, _, _ throws(TripRPCError) in throw TripRPCError(code: nil, message: "unused") },
+      delete: { _ throws(TripRPCError) in },
+      restoreDeleted: { _ throws(TripRPCError) in throw TripRPCError(code: nil, message: "unused") },
+      addDay: { _, _, _ throws(TripRPCError) in throw TripRPCError(code: nil, message: "unused") },
+      removeDay: { _, _, _ throws(TripRPCError) in throw TripRPCError(code: nil, message: "unused") },
+      setStopNote: { _, _, _, _ throws(TripRPCError) in throw TripRPCError(code: nil, message: "unused") },
+      versions: { _ throws(TripRPCError) in [] },
+      restoreVersion: { _, _, _ throws(TripRPCError) in throw TripRPCError(code: nil, message: "unused") },
+      copy: { _ throws(TripRPCError) in throw TripRPCError(code: nil, message: "unused") }
+    )
+    let model = SavedTripsModel(client: client, tracking: tracking, cache: cache)
+    let older = Task { await model.load() }
+    while await staggered.count < 1 { try await Task.sleep(for: .milliseconds(5)) }
+    await model.load()
+    #expect(model.kept.map(\.id) == ["new"])
+    await staggered.release()
+    await older.value
+    #expect(model.kept.map(\.id) == ["new"])
+  }
 }

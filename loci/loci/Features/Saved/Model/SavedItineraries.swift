@@ -52,6 +52,10 @@ final class SavedTripsModel {
   private var deleted: [Loci_Trip_TripDraft] = []
   private var drafts: [Loci_Trip_TripDraft] = []
 
+  /// Bumped by every `load()`: only the latest load may assign, so a slow
+  /// older response cannot bring back a trip a newer load already dropped.
+  private var generation = 0
+
   private let client: TripTrackingClient
   private let tracking: TripTrackingStore
   private let cache: LocalCache
@@ -80,11 +84,13 @@ final class SavedTripsModel {
   /// The phone's copies first, then the server.
   func load() async {
     guard showsTrips else { return }
-    async let keptList = loadList(.kept) { [weak self] in self?.kept = $0 }
-    async let deletedList = loadList(.deleted) { [weak self] in self?.deleted = $0 }
-    async let draftList = loadList(.drafts) { [weak self] in self?.drafts = $0 }
+    generation += 1
+    let token = generation
+    async let keptList = loadList(.kept, token: token) { [weak self] in self?.kept = $0 }
+    async let deletedList = loadList(.deleted, token: token) { [weak self] in self?.deleted = $0 }
+    async let draftList = loadList(.drafts, token: token) { [weak self] in self?.drafts = $0 }
     let (keptResult, deletedResult, draftResult) = await (keptList, deletedList, draftList)
-    guard !Task.isCancelled else { return }
+    guard !Task.isCancelled, token == generation else { return }
     if let keptResult { kept = keptResult }
     if let deletedResult { deleted = deletedResult }
     if let draftResult { drafts = draftResult }
@@ -92,15 +98,15 @@ final class SavedTripsModel {
 
   /// A failed list with no copy leaves the previous rows alone; an old server
   /// flips the support, which hides them all.
-  private func loadList(_ filter: Loci_Trip_TripListFilter, onCached: @escaping @MainActor ([Loci_Trip_TripDraft]) -> Void) async -> [Loci_Trip_TripDraft]? {
+  private func loadList(_ filter: Loci_Trip_TripListFilter, token: Int, onCached: @escaping @MainActor ([Loci_Trip_TripDraft]) -> Void) async -> [Loci_Trip_TripDraft]? {
     let client = client
     let result = await cacheThrough(
       Loci_Trip_ListTripsResponse.self,
       kind: .trips,
       id: TripListCache.id(filter, includeMember: false),
       cache: cache,
-      onCached: { copy in
-        guard !Task.isCancelled else { return }
+      onCached: { [weak self] copy in
+        guard !Task.isCancelled, self?.generation == token else { return }
         onCached(copy.value.trips)
       }
     ) {
