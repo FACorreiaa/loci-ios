@@ -44,6 +44,12 @@ struct TripEditorView: View {
   @State private var commentAbout = ""
   /// A trip brief's `?swap=<stop>`: the stop to open the swap picker on, once.
   @State private var swapStopID: String?
+  /// Trip tracking: rename, history, delete, a stop's note and removing a day.
+  @State private var isRenamingTrip = false
+  @State private var isShowingHistory = false
+  @State private var isConfirmingDelete = false
+  @State private var noting: TripEditorTrackingPresentations.NoteTarget?
+  @State private var removingDay: Loci_Trip_TripDay?
   @Environment(\.dismiss) private var dismiss
   private let tripActions: TripActionService = ConnectTripActionService()
 
@@ -138,6 +144,9 @@ struct TripEditorView: View {
             .disabled(!canEdit)
           StayTransportSections(trip: trip, model: transport)
           ForEach(trip.days, id: \.id) { day in daySection(day, trip: trip) }
+          if isEditing, canEditDays(trip) {
+            Section { Button("Add day", systemImage: "plus") { enqueue { handle(await actions.addDay()) } } }
+          }
           if trip.hasStopChecks { CheckSourceNote() }
           if !trip.legs.isEmpty { legsSection(trip.legs) }
           TripExportSection(trip: trip, isPro: side.isPro)
@@ -160,6 +169,17 @@ struct TripEditorView: View {
       if let trip, !isOffline, isOwner {
         ToolbarItem(placement: .secondaryAction) { TripShareMenu(trip: trip).id(trip.id) }
       }
+      if let trip, !isOffline, canTrack(trip) {
+        ToolbarItem(placement: .secondaryAction) {
+          Button("Rename", systemImage: "pencil") { isRenamingTrip = true }
+        }
+        ToolbarItem(placement: .secondaryAction) {
+          Button("History", systemImage: "clock.arrow.circlepath") { isShowingHistory = true }
+        }
+        ToolbarItem(placement: .secondaryAction) {
+          Button("Delete trip", systemImage: "trash", role: .destructive) { isConfirmingDelete = true }
+        }
+      }
       // A co-planner's asks become suggestions for the owner.
       if canChange, !isOffline {
         ToolbarItem(placement: .primaryAction) {
@@ -177,6 +197,21 @@ struct TripEditorView: View {
         )
       }
     }
+    .tripEditorTrackingPresentations(
+      TripEditorTrackingPresentations(
+        trip: trip,
+        isRenaming: $isRenamingTrip,
+        isShowingHistory: $isShowingHistory,
+        isConfirmingDelete: $isConfirmingDelete,
+        noting: $noting,
+        removingDay: $removingDay,
+        onRename: { title in enqueue { handle(await actions.rename(to: title)) } },
+        onRestored: { next in Task { await adopt(next) } },
+        onNote: { stopID, note in enqueue { handle(await actions.setNote(stopID: stopID, note: note)) } },
+        onRemoveDay: { day in enqueue { handle(await actions.removeDay(dayID: day.id)) } },
+        onDelete: { enqueue { handle(await actions.delete { dismiss() }) } }
+      )
+    )
     .alert("Rename stop", isPresented: $isRenaming, presenting: renaming) { stop in
       TextField("Name", text: $renameText)
       Button("Cancel", role: .cancel) {}
@@ -258,6 +293,9 @@ struct TripEditorView: View {
           }
         }
         .swipeActions(edge: .leading) {
+          if canTrack(trip) {
+            Button("Note") { noting = .init(stop: stop) }.tint(.lociCoral)
+          }
           if canEdit {
             Button("Rename") {
               renameText = stop.name
@@ -305,6 +343,13 @@ struct TripEditorView: View {
           .buttonStyle(.borderless)
           .disabled(walkDay.stops.isEmpty)
           .accessibilityLabel("Walk day \(day.dayNumber)")
+        if isEditing, canEditDays(trip) {
+          Button("Remove day", systemImage: "minus.circle") { removingDay = day }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.borderless)
+            .disabled(!TripEditorGate.canRemoveDay(trip: trip))
+            .accessibilityLabel("Remove day \(day.dayNumber)")
+        }
         if DayTimeline.today(in: trip)?.id == day.id {
           Spacer()
           TodayControls(trip: trip, day: day).textCase(nil)
@@ -408,45 +453,6 @@ struct TripEditorView: View {
         self.error = error.message
       }
     }
-  }
-
-  // MARK: - Plan (dates, stays, flights)
-
-  private func setDates(_ start: String, _ end: String) async {
-    guard let trip else { return }
-    var request = Loci_Trip_SetTripDatesRequest()
-    request.tripID = trip.id
-    request.startDate = start
-    request.endDate = end
-    request.baseVersion = trip.version
-    await apply("Could not save the dates.", request) { await TripAPI.client.setTripDates(request: $0, headers: [:]) }
-  }
-
-  private func setStay(_ stay: Loci_Trip_TripStay) async {
-    guard let trip else { return }
-    var request = Loci_Trip_SetStayRequest()
-    request.tripID = trip.id
-    request.stay = stay
-    request.baseVersion = trip.version
-    await apply("Could not save the hotel.", request) { await TripAPI.client.setStay(request: $0, headers: [:]) }
-  }
-
-  private func addFlight(_ flight: Loci_Trip_TripFlight) async {
-    guard let trip else { return }
-    var request = Loci_Trip_AddFlightRequest()
-    request.tripID = trip.id
-    request.flight = flight
-    request.baseVersion = trip.version
-    await apply("Could not save the flight.", request) { await TripAPI.client.addFlight(request: $0, headers: [:]) }
-  }
-
-  private func removeFlight(_ id: String) async {
-    guard let trip else { return }
-    var request = Loci_Trip_RemoveFlightRequest()
-    request.tripID = trip.id
-    request.flightID = id
-    request.baseVersion = trip.version
-    await apply("Could not remove the flight.", request) { await TripAPI.client.removeFlight(request: $0, headers: [:]) }
   }
 
   /// Preference edits run one after another: each needs the `version` the
@@ -563,6 +569,67 @@ struct TripEditorView: View {
 }
 
 extension TripEditorView {
+  /// The new trip-tracking controls: owner-only, confirmed, on a server that has them.
+  private func canTrack(_ trip: Loci_Trip_TripDraft) -> Bool {
+    !isOffline && TripEditorGate.canTrack(trip: trip, support: TripTrackingStore.shared.support, isConfirmed: isConfirmed)
+  }
+
+  private func canEditDays(_ trip: Loci_Trip_TripDraft) -> Bool {
+    !isOffline && TripEditorGate.canEditDays(trip: trip, support: TripTrackingStore.shared.support, isConfirmed: isConfirmed)
+  }
+
+  private var actions: TripEditorActions {
+    TripEditorActions(current: { self.trip }, adopt: { await adopt($0) }, reload: { await reload() })
+  }
+
+  /// A conflict has reloaded the trip and says so; a failure is shown.
+  private func handle(_ outcome: TripEditorActions.Outcome) {
+    switch outcome {
+    case .conflict: hasConflict = true
+    case .failed(let message): error = message
+    case .done, .unchanged: break
+    }
+  }
+
+  // MARK: - Plan (dates, stays, flights)
+
+  private func setDates(_ start: String, _ end: String) async {
+    guard let trip else { return }
+    var request = Loci_Trip_SetTripDatesRequest()
+    request.tripID = trip.id
+    request.startDate = start
+    request.endDate = end
+    request.baseVersion = trip.version
+    await apply("Could not save the dates.", request) { await TripAPI.client.setTripDates(request: $0, headers: [:]) }
+  }
+
+  private func setStay(_ stay: Loci_Trip_TripStay) async {
+    guard let trip else { return }
+    var request = Loci_Trip_SetStayRequest()
+    request.tripID = trip.id
+    request.stay = stay
+    request.baseVersion = trip.version
+    await apply("Could not save the hotel.", request) { await TripAPI.client.setStay(request: $0, headers: [:]) }
+  }
+
+  private func addFlight(_ flight: Loci_Trip_TripFlight) async {
+    guard let trip else { return }
+    var request = Loci_Trip_AddFlightRequest()
+    request.tripID = trip.id
+    request.flight = flight
+    request.baseVersion = trip.version
+    await apply("Could not save the flight.", request) { await TripAPI.client.addFlight(request: $0, headers: [:]) }
+  }
+
+  private func removeFlight(_ id: String) async {
+    guard let trip else { return }
+    var request = Loci_Trip_RemoveFlightRequest()
+    request.tripID = trip.id
+    request.flightID = id
+    request.baseVersion = trip.version
+    await apply("Could not remove the flight.", request) { await TripAPI.client.removeFlight(request: $0, headers: [:]) }
+  }
+
   // MARK: - Suggestions (planning together)
 
   /// A trip planned together has suggestions. So does the owner's own trip

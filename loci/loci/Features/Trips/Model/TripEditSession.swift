@@ -15,6 +15,8 @@ nonisolated struct TripEditClient: Sendable {
   var move: @Sendable (_ tripID: String, _ stopID: String, _ toDayID: String, _ toIndex: Int, _ version: Int64) async throws(TripRPCError) -> Trip
   var remove: @Sendable (_ tripID: String, _ stopID: String, _ version: Int64) async throws(TripRPCError) -> Trip
   var add: @Sendable (_ tripID: String, _ dayID: String, _ stop: Stop, _ afterStopID: String?, _ version: Int64) async throws(TripRPCError) -> Trip
+  /// Owner-only, and only on a server with trip tracking.
+  var setStopNote: @Sendable (_ tripID: String, _ stopID: String, _ note: String, _ version: Int64) async throws(TripRPCError) -> Trip
 
   static let live = TripEditClient(
     trip: { id throws(TripRPCError) in try await TripAPI.trip(id: id) },
@@ -28,6 +30,10 @@ nonisolated struct TripEditClient: Sendable {
     remove: { trip, stop, version throws(TripRPCError) in try await TripAPI.remove(tripID: trip, stopID: stop, baseVersion: version) },
     add: { trip, day, stop, after, version throws(TripRPCError) in
       try await TripAPI.add(tripID: trip, dayID: day, stop: stop, afterStopID: after, baseVersion: version)
+    },
+    // One request builder: the tracking client's.
+    setStopNote: { trip, stop, note, version throws(TripRPCError) in
+      try await TripTrackingClient.live.setStopNote(trip, stop, note, version)
     }
   )
 }
@@ -128,6 +134,14 @@ nonisolated enum TripEdits {
   /// After `afterStopID` when given, else at the end of the day.
   func add(_ stop: Loci_Trip_TripStop, dayID: String, afterStopID: String? = nil) async -> Bool {
     await run { trip, client throws(TripRPCError) in try await client.add(trip.id, dayID, stop, afterStopID, trip.version) }
+  }
+
+  /// Saves a stop's own note. A note equal to the one on the stop sends nothing.
+  func setNote(stopID: String, note: String) async -> Bool {
+    await run { trip, client throws(TripRPCError) in
+      guard let stop = trip.days.flatMap(\.stops).first(where: { $0.id == stopID }), stop.userNote != note else { return nil }
+      return try await client.setStopNote(trip.id, stopID, note, trip.version)
+    }
   }
 
   /// Runs one edit against the trip as it stands. Returns whether it stuck.
