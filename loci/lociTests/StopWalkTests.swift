@@ -73,6 +73,15 @@ struct WalkDayTests {
     #expect(walk.stops[2].poi.latitude == 41.3953 && walk.stops[2].poi.id == "Casa Milà")
   }
 
+  /// The stop's own pin is the one the server keeps right; same as on the web.
+  @Test func aStopsOwnPinWinsOverItsPlace() {
+    var stop = tripStop("Casa Milà", 41.0, 2.0)
+    stop.latitude = 41.3953
+    stop.longitude = 2.1619
+    let place = DayTimeline.place(of: stop)
+    #expect(place?.latitude == 41.3953 && place?.longitude == 2.1619)
+  }
+
   /// A visit without a city is dropped, and stored places often carry none.
   @MainActor @Test func aWalkedStopKnowsItsCity() {
     var trip = Loci_Trip_TripDraft()

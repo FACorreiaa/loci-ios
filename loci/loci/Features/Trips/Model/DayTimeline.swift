@@ -92,14 +92,15 @@ nonisolated enum DayTimeline {
     slots.first { $0.index == slot.index + 1 }
   }
 
-  /// Where a stop is: its stored place, else its own pin, which is all a
-  /// place pasted from a map link has.
+  /// Where a stop is: its own pin, which the server also fills from the stored
+  /// place, else the place's (an older server sends only that). A place pasted
+  /// from a map link has nothing but its own pin.
   static func coordinate(of stop: Loci_Trip_TripStop) -> CLLocationCoordinate2D? {
-    if stop.hasPoi, stop.poi.hasLatitude, stop.poi.hasLongitude, stop.poi.latitude != 0 || stop.poi.longitude != 0 {
-      return CLLocationCoordinate2D(latitude: stop.poi.latitude, longitude: stop.poi.longitude)
+    if stop.hasLatitude, stop.hasLongitude, stop.latitude != 0 || stop.longitude != 0 {
+      return CLLocationCoordinate2D(latitude: stop.latitude, longitude: stop.longitude)
     }
-    guard stop.hasLatitude, stop.hasLongitude, stop.latitude != 0 || stop.longitude != 0 else { return nil }
-    return CLLocationCoordinate2D(latitude: stop.latitude, longitude: stop.longitude)
+    guard stop.hasPoi, stop.poi.hasLatitude, stop.poi.hasLongitude, stop.poi.latitude != 0 || stop.poi.longitude != 0 else { return nil }
+    return CLLocationCoordinate2D(latitude: stop.poi.latitude, longitude: stop.poi.longitude)
   }
 
   /// The place to route to, fence and record a visit at: the stop's stored
