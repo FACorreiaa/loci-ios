@@ -44,8 +44,16 @@ final class TripsListStore {
   private let tracking: TripTrackingStore
   private let toasts: ActionToastCenter
   private let cache: LocalCache
+  private let changes: TripListChanges
 
-  init(client: TripTrackingClient, tracking: TripTrackingStore, toasts: ActionToastCenter, cache: LocalCache = .shared) {
+  init(
+    client: TripTrackingClient,
+    tracking: TripTrackingStore,
+    toasts: ActionToastCenter,
+    cache: LocalCache = .shared,
+    changes: TripListChanges = .shared
+  ) {
+    self.changes = changes
     self.client = client
     self.tracking = tracking
     self.toasts = toasts
@@ -149,6 +157,7 @@ final class TripsListStore {
       let current = try await client.get(trip.id)
       _ = try await client.rename(trip.id, title, current.version)
       await TripListCache.invalidateFiltered(cache: cache)
+      changes.bump()
       await load()
       await onMutation?()
     } catch {
@@ -168,46 +177,41 @@ final class TripsListStore {
     do {
       _ = try await client.copy(trip.id)
       await TripListCache.invalidateFiltered(cache: cache)
+      changes.bump()
       await load()
       await onMutation?()
     } catch {
       await TripListCache.invalidateFiltered(cache: cache)
+      changes.bump()
       await load()
       await onMutation?()
       fail(error)
     }
   }
 
-  /// Deletes, then offers Undo. The Undo closure holds this store and the trip
-  /// id, not a view, so it still works after the editor that deleted is gone.
+  /// Deletes, then offers Undo (`TripDeletion`, shared with the editor).
   func delete(_ trip: Loci_Trip_TripDraft) async {
     guard canAct(on: trip) else { return }
     let id = trip.id
-    do {
-      try await client.delete(id)
-    } catch {
-      fail(error)
+    let failure = await TripDeletion.delete(
+      id: id,
+      client: client,
+      cache: cache,
+      toasts: toasts,
+      changes: changes,
+      leave: { [self] in
+        trips.removeAll { $0.id == id }
+        allTrips.removeAll { $0.id == id }
+      },
+      afterUndo: { [self] in
+        await load()
+        await onMutation?()
+      }
+    )
+    if let failure {
+      fail(failure)
       return
     }
-    await TripListCache.evict(tripID: id, cache: cache)
-    trips.removeAll { $0.id == id }
-    allTrips.removeAll { $0.id == id }
-    toasts.show("Trip deleted", actionTitle: "Undo") { [self] in
-      await undoDelete(id)
-    }
-    await onMutation?()
-  }
-
-  private func undoDelete(_ id: String) async {
-    do {
-      _ = try await client.restoreDeleted(id)
-    } catch {
-      // The view that deleted may be gone, so say it with a toast.
-      toasts.show("Could not restore the trip")
-      return
-    }
-    await TripListCache.invalidateFiltered(cache: cache)
-    await load()
     await onMutation?()
   }
 
@@ -221,6 +225,7 @@ final class TripsListStore {
     }
     trips.removeAll { $0.id == trip.id }
     await TripListCache.invalidateFiltered(cache: cache)
+    changes.bump()
     await load()
     await onMutation?()
   }
@@ -236,6 +241,7 @@ final class TripsListStore {
       return
     }
     await TripListCache.invalidateFiltered(cache: cache)
+    changes.bump()
     await load()
     await onMutation?()
   }

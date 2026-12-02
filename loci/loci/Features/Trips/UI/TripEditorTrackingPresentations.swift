@@ -7,11 +7,14 @@ struct TripEditorTrackingPresentations: ViewModifier {
   /// The stop whose note is being written.
   struct NoteTarget: Identifiable {
     let stop: Loci_Trip_TripStop
+    /// What was typed, when the sheet comes back after a failed save.
+    var draft: String?
     var id: String { stop.id }
   }
 
   let trip: Loci_Trip_TripDraft?
   @Binding var isRenaming: Bool
+  let renameDraft: String?
   @Binding var isShowingHistory: Bool
   @Binding var isConfirmingDelete: Bool
   @Binding var noting: NoteTarget?
@@ -25,13 +28,13 @@ struct TripEditorTrackingPresentations: ViewModifier {
   func body(content: Content) -> some View {
     content
       .sheet(isPresented: $isRenaming) {
-        if let trip { RenameTripSheet(trip: trip, onSave: onRename) }
+        if let trip { RenameTripSheet(trip: trip, draft: renameDraft, onSave: onRename) }
       }
       .sheet(isPresented: $isShowingHistory) {
         if let trip { TripHistorySheet(tripID: trip.id, currentVersion: trip.version, onRestored: onRestored) }
       }
       .sheet(item: $noting) { target in
-        StopNoteSheet(stop: target.stop) { onNote(target.stop.id, $0) }
+        StopNoteSheet(stop: target.stop, draft: target.draft) { onNote(target.stop.id, $0) }
       }
       .confirmationDialog(
         "Delete this trip?",

@@ -57,6 +57,8 @@ public struct TripsView: View {
       RenameTripSheet(trip: trip) { title in Task { await store.rename(trip, to: title) } }
     }
     .task(id: store.loadKey) { await load() }
+    // Another page changed the lists (the editor's delete, Undo, history restore).
+    .onChange(of: TripListChanges.shared.count) { Task { await load() } }
   }
 
   @ViewBuilder private var emptyState: some View {

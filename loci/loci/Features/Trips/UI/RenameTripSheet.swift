@@ -11,11 +11,16 @@ struct RenameTripSheet: View {
   @Environment(\.dismiss) private var dismiss
   @State private var title: String
 
-  init(trip: Loci_Trip_TripDraft, onSave: @escaping (String) -> Void) {
+  /// `draft` seeds the field when the sheet comes back after a failed rename.
+  init(trip: Loci_Trip_TripDraft, draft: String? = nil, onSave: @escaping (String) -> Void) {
     self.trip = trip
     self.onSave = onSave
-    _title = State(initialValue: trip.title.isEmpty ? trip.cityName : trip.title)
+    _title = State(initialValue: draft ?? Self.shownTitle(trip))
   }
+
+  private static func shownTitle(_ trip: Loci_Trip_TripDraft) -> String { trip.title.isEmpty ? trip.cityName : trip.title }
+
+  static func hasChanges(original: String, edited: String) -> Bool { trimmed(edited) != trimmed(original) }
 
   static func trimmed(_ title: String) -> String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -39,6 +44,7 @@ struct RenameTripSheet: View {
       }
     }
     .presentationDetents([.medium])
+    .interactiveDismissDisabled(Self.hasChanges(original: Self.shownTitle(trip), edited: title))
   }
 
   private func save() {

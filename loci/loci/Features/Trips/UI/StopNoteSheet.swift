@@ -12,18 +12,26 @@ struct StopNoteSheet: View {
   @Environment(\.dismiss) private var dismiss
   @State private var text: String
 
-  init(stop: Loci_Trip_TripStop, onSave: @escaping (String) -> Void) {
+  /// `draft` seeds the text when the sheet comes back after a failed save.
+  init(stop: Loci_Trip_TripStop, draft: String? = nil, onSave: @escaping (String) -> Void) {
     self.stop = stop
     self.onSave = onSave
-    _text = State(initialValue: stop.userNote)
+    _text = State(initialValue: draft ?? stop.userNote)
   }
 
-  static func clamped(_ text: String) -> String { String(text.prefix(maxLength)) }
+  /// The server counts runes, so the limit is in Unicode scalars, not Characters.
+  static func scalarCount(_ text: String) -> Int { text.unicodeScalars.count }
+
+  static func clamped(_ text: String) -> String {
+    scalarCount(text) <= maxLength ? text : String(String.UnicodeScalarView(text.unicodeScalars.prefix(maxLength)))
+  }
 
   /// Only a changed note is saved.
-  static func shouldSave(original: String, edited: String) -> Bool {
+  static func hasChanges(original: String, edited: String) -> Bool {
     clamped(edited).trimmingCharacters(in: .whitespacesAndNewlines) != original
   }
+
+  static func shouldSave(original: String, edited: String) -> Bool { hasChanges(original: original, edited: edited) }
 
   var body: some View {
     NavigationStack {
@@ -35,19 +43,21 @@ struct StopNoteSheet: View {
           .padding(8)
           .background(Color.lociCard, in: RoundedRectangle(cornerRadius: 12))
           .accessibilityLabel("Note")
-        Text("\(text.count)/\(Self.maxLength)").lociCoordStyle(10)
+        Text("\(Self.scalarCount(text))/\(Self.maxLength)").lociCoordStyle(10)
       }
       .padding(16)
       .background(Color.lociPaper.ignoresSafeArea())
       .navigationTitle(stop.name)
       .navigationBarTitleDisplayMode(.inline)
-      .onChange(of: text) { _, new in if new.count > Self.maxLength { text = Self.clamped(new) } }
+      .onChange(of: text) { _, new in if Self.scalarCount(new) > Self.maxLength { text = Self.clamped(new) } }
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
         ToolbarItem(placement: .confirmationAction) { Button("Done", action: save) }
       }
     }
     .presentationDetents([.medium, .large])
+    // A swipe down must not throw the text away; Cancel does it on purpose.
+    .interactiveDismissDisabled(Self.hasChanges(original: stop.userNote, edited: text))
   }
 
   private func save() {

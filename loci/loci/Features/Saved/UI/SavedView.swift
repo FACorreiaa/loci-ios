@@ -109,6 +109,8 @@ struct SavedView: View {
         Text(tripActions.notice ?? "")
       }
       .task(id: savedTrips.loadKey) { await load() }
+      // Another page changed the lists (the editor's delete, Undo, history restore).
+      .onChange(of: TripListChanges.shared.count) { Task { await load() } }
       .sheet(item: $renaming) { trip in
         RenameTripSheet(trip: trip) { title in Task { await tripActions.rename(trip, to: title) } }
       }

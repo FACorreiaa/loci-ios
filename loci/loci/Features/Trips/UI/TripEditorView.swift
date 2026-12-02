@@ -46,6 +46,9 @@ struct TripEditorView: View {
   @State private var swapStopID: String?
   /// Trip tracking: rename, history, delete, a stop's note and removing a day.
   @State private var isRenamingTrip = false
+  /// What was typed in a sheet whose save failed; the sheet comes back with it once the alert is gone.
+  @State private var renameDraft: String?
+  @State private var pendingDraft: PendingDraft?
   @State private var isShowingHistory = false
   @State private var isConfirmingDelete = false
   @State private var noting: TripEditorTrackingPresentations.NoteTarget?
@@ -71,6 +74,11 @@ struct TripEditorView: View {
     self.expandsPreferences = expandsPreferences
     _trip = State(initialValue: trip)
     _checklist = State(initialValue: checklist ?? TripChecklistStore(tripID: tripID))
+  }
+
+  enum PendingDraft {
+    case rename(String)
+    case note(String, String)
   }
 
   enum PickerTarget: Identifiable {
@@ -171,7 +179,10 @@ struct TripEditorView: View {
       }
       if let trip, !isOffline, canTrack(trip) {
         ToolbarItem(placement: .secondaryAction) {
-          Button("Rename", systemImage: "pencil") { isRenamingTrip = true }
+          Button("Rename", systemImage: "pencil") {
+            renameDraft = nil
+            isRenamingTrip = true
+          }
         }
         ToolbarItem(placement: .secondaryAction) {
           Button("History", systemImage: "clock.arrow.circlepath") { isShowingHistory = true }
@@ -201,13 +212,17 @@ struct TripEditorView: View {
       TripEditorTrackingPresentations(
         trip: trip,
         isRenaming: $isRenamingTrip,
+        renameDraft: renameDraft,
         isShowingHistory: $isShowingHistory,
         isConfirmingDelete: $isConfirmingDelete,
         noting: $noting,
         removingDay: $removingDay,
-        onRename: { title in enqueue { handle(await actions.rename(to: title)) } },
-        onRestored: { next in Task { await adopt(next) } },
-        onNote: { stopID, note in enqueue { handle(await actions.setNote(stopID: stopID, note: note)) } },
+        onRename: { title in enqueue { handle(await actions.rename(to: title), draft: .rename(title)) } },
+        onRestored: { next in
+          TripListChanges.shared.bump()
+          Task { await adopt(next) }
+        },
+        onNote: { stopID, note in enqueue { handle(await actions.setNote(stopID: stopID, note: note), draft: .note(stopID, note)) } },
         onRemoveDay: { day in enqueue { handle(await actions.removeDay(dayID: day.id)) } },
         onDelete: { enqueue { handle(await actions.delete { dismiss() }) } }
       )
@@ -234,6 +249,8 @@ struct TripEditorView: View {
       }
     }
     .errorAlert($error)
+    .onChange(of: hasConflict) { presentPendingDraft() }
+    .onChange(of: error) { presentPendingDraft() }
     .errorAlert($checklist.error)
     .task { await load() }
     .askLociContext(AskLociScreen(screen: "trip_detail", trips: [tripID]))
@@ -428,6 +445,8 @@ struct TripEditorView: View {
 
   /// Take the server's trip as the new truth; the copy follows it.
   private func adopt(_ next: Loci_Trip_TripDraft) async {
+    // Kept or not decides which lists show it.
+    if let trip, trip.hasSavedAt != next.hasSavedAt { TripListChanges.shared.bump() }
     trip = next
     loaded = .fresh(next)
     guard !isOffline else { return }
@@ -583,11 +602,28 @@ extension TripEditorView {
   }
 
   /// A conflict has reloaded the trip and says so; a failure is shown.
-  private func handle(_ outcome: TripEditorActions.Outcome) {
+  /// `draft` is what a sheet had typed; it comes back once the alert is dismissed.
+  private func handle(_ outcome: TripEditorActions.Outcome, draft: PendingDraft? = nil) {
     switch outcome {
     case .conflict: hasConflict = true
     case .failed(let message): error = message
     case .done, .unchanged: break
+    }
+    if outcome.keepsDraft { pendingDraft = draft }
+  }
+
+  /// A sheet whose save failed returns with the typed text, applied to the
+  /// trip as just reloaded.
+  private func presentPendingDraft() {
+    guard let draft = pendingDraft, !hasConflict, error == nil else { return }
+    pendingDraft = nil
+    switch draft {
+    case .rename(let title):
+      renameDraft = title
+      isRenamingTrip = true
+    case let .note(stopID, text):
+      guard let stop = trip?.days.flatMap(\.stops).first(where: { $0.id == stopID }) else { return }
+      noting = .init(stop: stop, draft: text)
     }
   }
 

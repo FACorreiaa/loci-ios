@@ -79,6 +79,7 @@ import Testing
     let server: Server
     let cache: LocalCache
     let toasts: ActionToastCenter
+    let changes: TripListChanges
   }
 
   private func rig(support: TripTrackingSupport = .new) async -> Rig {
@@ -92,8 +93,9 @@ import Testing
     )
     await tracking.refresh()
     let toasts = ActionToastCenter(sleep: { _ in try await Task.sleep(for: .seconds(3600)) }, isVoiceOverRunning: { false }, announce: { _ in })
-    let store = TripsListStore(client: client(server), tracking: tracking, toasts: toasts, cache: cache)
-    return Rig(store: store, server: server, cache: cache, toasts: toasts)
+    let changes = TripListChanges()
+    let store = TripsListStore(client: client(server), tracking: tracking, toasts: toasts, cache: cache, changes: changes)
+    return Rig(store: store, server: server, cache: cache, toasts: toasts, changes: changes)
   }
 
   @Test func oldServerLoadsAllAndHidesChips() async {
@@ -137,6 +139,20 @@ import Testing
     await rig.toasts.performAction()
     #expect(await rig.server.calls.contains("restore a"))
     #expect(rig.store.trips.map(\.id) == ["a", "b"])
+  }
+
+  @Test func everyMembershipMutationBumpsTheTripsChangedSignal() async {
+    let rig = await rig()
+    let trip = Self.trip("a")
+    await rig.store.delete(trip)
+    #expect(rig.changes.count == 1)
+    await rig.toasts.performAction()
+    #expect(rig.changes.count >= 2)
+    let before = rig.changes.count
+    await rig.store.setKept(trip, true)
+    await rig.store.duplicate(trip)
+    await rig.store.rename(trip, to: "x")
+    #expect(rig.changes.count >= before + 3)
   }
 
   @Test func undoStillRestoresAfterTheEditorIsDismissed() async {

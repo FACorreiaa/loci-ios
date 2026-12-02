@@ -1,3 +1,4 @@
+import Connect
 import LociConnectProto
 
 /// Which of the editor's trip-tracking controls show. Every one is owner-only
@@ -33,32 +34,45 @@ nonisolated enum TripEditorGate {
     /// The trip changed elsewhere. It has been reloaded; the edit was not made.
     case conflict
     case failed(String)
+
+    /// The typed text was not saved, so the sheet comes back with it.
+    var keepsDraft: Bool {
+      switch self {
+      case .conflict, .failed: true
+      case .done, .unchanged: false
+      }
+    }
   }
+
+  static let staleMessage = "This trip changed. Try again."
 
   private let client: TripTrackingClient
   private let current: () -> Loci_Trip_TripDraft?
   private let adopt: (Loci_Trip_TripDraft) async -> Void
   private let reload: () async -> Void
-  private let invalidateFiltered: () async -> Void
-  private let evict: (String) async -> Void
+  private let invalidateFiltered: (() async -> Void)?
   private let toasts: ActionToastCenter
+  private let changes: TripListChanges
+  private let cache: LocalCache
 
   init(
     client: TripTrackingClient = .live,
     current: @escaping () -> Loci_Trip_TripDraft?,
     adopt: @escaping (Loci_Trip_TripDraft) async -> Void,
     reload: @escaping () async -> Void,
-    invalidateFiltered: @escaping () async -> Void = { await TripListCache.invalidateFiltered() },
-    evict: @escaping (String) async -> Void = { await TripListCache.evict(tripID: $0) },
-    toasts: ActionToastCenter = .shared
+    invalidateFiltered: (() async -> Void)? = nil,
+    toasts: ActionToastCenter = .shared,
+    changes: TripListChanges = .shared,
+    cache: LocalCache = .shared
   ) {
     self.client = client
     self.current = current
     self.adopt = adopt
     self.reload = reload
     self.invalidateFiltered = invalidateFiltered
-    self.evict = evict
     self.toasts = toasts
+    self.changes = changes
+    self.cache = cache
   }
 
   func rename(to title: String) async -> Outcome {
@@ -66,7 +80,7 @@ nonisolated enum TripEditorGate {
       let next = RenameTripSheet.trimmed(title)
       guard RenameTripSheet.isValid(next), next != trip.title else { return nil }
       return try await client.rename(trip.id, next, trip.version)
-    }
+    } onDone: { self.changes.bump() }
   }
 
   /// After the last day, as it is on the trip now.
@@ -78,7 +92,8 @@ nonisolated enum TripEditorGate {
 
   func removeDay(dayID: String) async -> Outcome {
     await edit { trip, client throws(TripRPCError) in
-      guard TripEditorGate.canRemoveDay(trip: trip), trip.days.contains(where: { $0.id == dayID }) else { return nil }
+      guard TripEditorGate.canRemoveDay(trip: trip) else { return nil }
+      guard trip.days.contains(where: { $0.id == dayID }) else { throw Self.stale }
       return try await client.removeDay(trip.id, dayID, trip.version)
     }
   }
@@ -86,39 +101,34 @@ nonisolated enum TripEditorGate {
   /// A note equal to the stop's own sends nothing.
   func setNote(stopID: String, note: String) async -> Outcome {
     await edit { trip, client throws(TripRPCError) in
-      guard let stop = trip.days.flatMap(\.stops).first(where: { $0.id == stopID }), stop.userNote != note else { return nil }
+      guard let stop = trip.days.flatMap(\.stops).first(where: { $0.id == stopID }) else { throw Self.stale }
+      guard stop.userNote != note else { return nil }
       return try await client.setStopNote(trip.id, stopID, note, trip.version)
     }
   }
 
-  /// Deletes, drops the trip from the cached lists, leaves the page, then
-  /// offers Undo. Undo holds the client and the id, not the page.
+  /// Deletes, leaves the page, then offers Undo (`TripDeletion`, shared with
+  /// My trips). Undo tells the lists the trip is back.
   func delete(leave: @MainActor () -> Void) async -> Outcome {
     guard let id = current()?.id else { return .unchanged }
-    do {
-      try await client.delete(id)
-    } catch {
-      return error.isCancelled ? .unchanged : .failed(error.message)
-    }
-    await evict(id)
-    leave()
-    let client = client
-    let invalidate = invalidateFiltered
-    let toasts = toasts
-    toasts.show("Trip deleted", actionTitle: "Undo") {
-      do {
-        _ = try await client.restoreDeleted(id)
-      } catch {
-        toasts.show("Could not restore the trip")
-        return
-      }
-      await invalidate()
-    }
+    let failure = await TripDeletion.delete(
+      id: id,
+      client: client,
+      cache: cache,
+      toasts: toasts,
+      changes: changes,
+      leave: leave
+    )
+    if let failure { return failure.isCancelled ? .unchanged : .failed(failure.message) }
     return .done
   }
 
+  /// Thrown by an edit whose target the trip no longer has.
+  private static let stale = TripRPCError(code: .aborted, message: staleMessage)
+
   private func edit(
-    _ send: (Loci_Trip_TripDraft, TripTrackingClient) async throws(TripRPCError) -> Loci_Trip_TripDraft?
+    _ send: (Loci_Trip_TripDraft, TripTrackingClient) async throws(TripRPCError) -> Loci_Trip_TripDraft?,
+    onDone: (() -> Void)? = nil
   ) async -> Outcome {
     guard let start = current() else { return .unchanged }
     do {
@@ -126,12 +136,21 @@ nonisolated enum TripEditorGate {
       if Task.isCancelled { return .unchanged }
       // Edit responses carry the trip but not who is looking at it.
       if next.viewerRole == .unspecified { next.viewerRole = start.viewerRole }
-      await adopt(next)
       // The server keeps a draft on any edit, which moves it between lists.
-      if next.hasSavedAt != start.hasSavedAt { await invalidateFiltered() }
+      // The filtered caches go first; `adopt` then tells the lists to reload.
+      if next.hasSavedAt != start.hasSavedAt {
+        if let invalidateFiltered { await invalidateFiltered() } else { await TripListCache.invalidateFiltered(cache: cache) }
+      }
+      await adopt(next)
+      onDone?()
       return .done
     } catch {
       if error.isCancelled || Task.isCancelled { return .unchanged }
+      if error.message == Self.staleMessage {
+        // The target is gone from the trip: show it as it is now and say so.
+        await reload()
+        return .failed(Self.staleMessage)
+      }
       if error.isVersionConflict {
         await reload()
         return .conflict

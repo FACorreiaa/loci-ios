@@ -92,8 +92,9 @@ import Testing
     var trip: Loci_Trip_TripDraft?
     var reloads = 0
     var invalidations = 0
-    var evicted: [String] = []
+    let cache = LocalCache(root: FileManager.default.temporaryDirectory.appending(path: "loci-editor-\(UUID().uuidString)"))
     var left = false
+    let changes = TripListChanges()
     let toasts: ActionToastCenter
 
     init(_ trip: Loci_Trip_TripDraft?) {
@@ -109,8 +110,9 @@ import Testing
       adopt: { page.trip = $0 },
       reload: { page.reloads += 1 },
       invalidateFiltered: { page.invalidations += 1 },
-      evict: { page.evicted.append($0) },
-      toasts: page.toasts
+      toasts: page.toasts,
+      changes: page.changes,
+      cache: page.cache
     )
   }
 
@@ -204,8 +206,7 @@ import Testing
       current: { draft.trip },
       adopt: { draft.trip = $0 },
       reload: {},
-      invalidateFiltered: { draft.invalidations += 1 },
-      evict: { _ in }
+      invalidateFiltered: { draft.invalidations += 1 }
     )
     var flipped = Self.trip(days: [[Self.stop("a")]], version: 3)
     flipped.savedAt.seconds = 1
@@ -241,8 +242,8 @@ import Testing
     #expect(await editor.addDay() == .done)
     #expect(await editor.removeDay(dayID: "server-day-3") == .done)
     #expect(await server.calls == ["addDay trip-1 after day-2 v3", "removeDay trip-1 server-day-3 v4"])
-    // A day id the adopted trip no longer has sends nothing.
-    #expect(await editor.removeDay(dayID: "day-9") == .unchanged)
+    // A day id the adopted trip no longer has sends nothing and says so.
+    #expect(await editor.removeDay(dayID: "day-9") == .failed("This trip changed. Try again."))
     #expect(await server.calls.count == 2)
     // The next add goes after the adopted trip's last day.
     #expect(await editor.addDay() == .done)
@@ -301,18 +302,21 @@ import Testing
     let server = Server()
     let page = Page(plain)
     let editor = actions(page, tracking(server))
+    try? await TripListCache.store([plain], filter: .kept, includeMember: true, cache: page.cache)
     var order: [String] = []
     let outcome = await editor.delete {
-      order.append("left after evict \(page.evicted)")
+      order.append("left")
       page.left = true
     }
     #expect(outcome == .done)
-    #expect(order == ["left after evict [\"trip-1\"]"])
+    #expect(order == ["left"])
+    #expect(await page.cache.get(Loci_Trip_ListTripsResponse.self, kind: .trips, id: "kept")?.value.trips.isEmpty == true)
     #expect(page.toasts.current?.message == "Trip deleted")
     #expect(page.toasts.current?.actionTitle == "Undo")
     await page.toasts.performAction()
     #expect(await server.calls == ["delete trip-1", "restoreDeleted trip-1"])
-    #expect(page.invalidations == 1)
+    // Undo drops the filtered caches so the lists load the trip back.
+    #expect(await page.cache.get(Loci_Trip_ListTripsResponse.self, kind: .trips, id: "kept") == nil)
   }
 
   @Test func failedDeleteStaysAndShowsTheError() async {
@@ -322,7 +326,6 @@ import Testing
     let outcome = await actions(page, tracking(server)).delete { page.left = true }
     #expect(outcome == .failed("no"))
     #expect(!page.left)
-    #expect(page.evicted.isEmpty)
     #expect(page.toasts.current == nil)
   }
 
@@ -334,6 +337,5 @@ import Testing
     await server.fail(with: TripRPCError(code: .internalError, message: "no"))
     await page.toasts.performAction()
     #expect(page.toasts.current?.message == "Could not restore the trip")
-    #expect(page.invalidations == 0)
   }
 }
