@@ -1,0 +1,147 @@
+import Connect
+import CoreLocation
+import Foundation
+import LociConnectProto
+
+/// One tick: a stop of a trip day set to open, done or skipped.
+nonisolated struct StopMark: Codable, Equatable, Sendable {
+  var tripID: String
+  var dayID: String
+  var stopID: String
+  var status: LiveStopStatus
+  /// When the traveller tapped, which is not when it reaches the server.
+  var markedAt: Date
+  /// Where the phone was, when it knew.
+  var fix: Fix?
+
+  nonisolated struct Fix: Codable, Equatable, Sendable {
+    var latitude: Double
+    var longitude: Double
+    var accuracy: Double
+    var observedAt: Date
+
+    init(_ location: CLLocation) {
+      latitude = location.coordinate.latitude
+      longitude = location.coordinate.longitude
+      accuracy = max(location.horizontalAccuracy, 0)
+      observedAt = location.timestamp
+    }
+  }
+}
+
+/// What became of a tick that did not reach the server.
+nonisolated enum StopMarkFailure: Equatable, Sendable {
+  /// The phone could not reach the server: keep the tick and send it later.
+  case offline
+  /// The server answered no: take the tick back and say so.
+  case refused
+
+  /// Connect reports no network, a lost connection or a timeout as
+  /// Unavailable or DeadlineExceeded, and a URLSession failure it has no name
+  /// for as Unknown (`Code.fromURLSessionCode`). A call the view cancelled
+  /// never reached a verdict either. Anything else is the server's answer.
+  init(_ error: TripRPCError) {
+    switch error.code {
+    case .unavailable, .deadlineExceeded, .unknown, .canceled, nil: self = .offline
+    default: self = .refused
+    }
+  }
+}
+
+/// MarkStop, as a value of closures so tests hand in their own.
+nonisolated struct StopMarkClient: Sendable {
+  var mark: @Sendable (_ mark: StopMark) async throws(TripRPCError) -> Loci_Gamification_MarkStopResponse
+
+  static let live = StopMarkClient { mark throws(TripRPCError) in try await StopMarkAPI.mark(mark) }
+}
+
+/// GamificationService.MarkStop: the tick on a stop of the caller's own trip.
+nonisolated enum StopMarkAPI {
+  private static let client = Loci_Gamification_GamificationServiceClient(client: ConnectTransport.shared.protocolClient)
+
+  static func mark(_ mark: StopMark) async throws(TripRPCError) -> Loci_Gamification_MarkStopResponse {
+    try await TripAPI.call(String(localized: "Could not update the stop."), request(for: mark)) {
+      await client.markStop(request: $0, headers: [:])
+    }
+  }
+
+  static func request(for mark: StopMark, timezone: String = TimeZone.current.identifier) -> Loci_Gamification_MarkStopRequest {
+    var request = Loci_Gamification_MarkStopRequest()
+    request.tripID = mark.tripID
+    request.dayID = mark.dayID
+    request.stopID = mark.stopID
+    request.status = mark.status.proto
+    request.timezone = timezone
+    // `device_location` is not in the released proto yet. After the release,
+    // send `mark.fix` here when the status is done.
+    return request
+  }
+}
+
+/// Ticks the server has not answered for, kept on the phone from the moment
+/// they are set, so neither being offline nor a killed app loses one. One per
+/// stop: the last state wins.
+nonisolated struct StopMarkOutbox: @unchecked Sendable {
+  static let key = "loci_stop_mark_outbox"
+  /// A tick nobody could send for this long is given up on.
+  static let keep: TimeInterval = 7 * 24 * 3600
+
+  var defaults: UserDefaults = .standard
+
+  func all(now: Date = Date()) -> [StopMark] {
+    let stored = defaults.data(forKey: Self.key).flatMap { try? JSONDecoder().decode([StopMark].self, from: $0) } ?? []
+    let fresh = stored.filter { now.timeIntervalSince($0.markedAt) < Self.keep }
+    if fresh.count != stored.count { save(fresh) }
+    return fresh
+  }
+
+  func marks(tripID: String, now: Date = Date()) -> [StopMark] { all(now: now).filter { $0.tripID == tripID } }
+
+  /// Keeps the tick, in place of any older one for the same stop.
+  func put(_ mark: StopMark) {
+    save(all().filter { !Self.sameStop($0, mark) } + [mark])
+  }
+
+  /// Forgets the tick, unless a newer one for the stop has taken its place.
+  func remove(_ mark: StopMark) {
+    save(all().filter { $0 != mark })
+  }
+
+  nonisolated struct Flush: Equatable, Sendable {
+    var sent: [StopMark] = []
+    /// Ticks the server would not take. They are forgotten; the caller takes
+    /// them back on screen.
+    var refused: [StopMark] = []
+    /// The phone is still offline: what is left stays for the next try.
+    var isOffline = false
+  }
+
+  /// Sends what is kept, oldest first. Stops at the first sign of being
+  /// offline. A tick is forgotten once answered for, unless a newer one for
+  /// the same stop came in meanwhile.
+  func flush(tripID: String? = nil, using client: StopMarkClient) async -> Flush {
+    var result = Flush()
+    let waiting = (tripID.map { marks(tripID: $0) } ?? all()).sorted { $0.markedAt < $1.markedAt }
+    for mark in waiting {
+      do {
+        _ = try await client.mark(mark)
+        remove(mark)
+        result.sent.append(mark)
+      } catch {
+        if StopMarkFailure(error) == .offline {
+          result.isOffline = true
+          return result
+        }
+        remove(mark)
+        result.refused.append(mark)
+      }
+    }
+    return result
+  }
+
+  private func save(_ marks: [StopMark]) {
+    if let data = try? JSONEncoder().encode(marks) { defaults.set(data, forKey: Self.key) }
+  }
+
+  private static func sameStop(_ a: StopMark, _ b: StopMark) -> Bool { a.tripID == b.tripID && a.stopID == b.stopID }
+}
