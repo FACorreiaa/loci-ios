@@ -85,6 +85,8 @@ nonisolated struct SearchStore: Sendable {
     snapshot.complete.result = payload
     snapshot.complete.sessionID = sessionId
     snapshot.message = state.text
+    // Where the live answer carries it too, so it reads back the same way.
+    if let tripID = state.savedTripID { snapshot.navigation.queryParams["tripId"] = tripID }
     try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     try? snapshot.serializedData().write(to: resultURL(sessionId), options: .atomic)
     // A later turn in the same session that brought no report takes the old one away.
@@ -109,6 +111,7 @@ nonisolated struct SearchStore: Sendable {
       let snapshot = try? Loci_Chat_StreamEvent(serializedBytes: data)
     else { return nil }
     var state = SearchState.restored(link: link, result: snapshot.complete.result, text: snapshot.message)
+    state.savedTripID = SearchState.tripID(from: snapshot)
     // The report comes back without its proposal (those expire): Add then asks which trip.
     if let data = try? Data(contentsOf: reportURL(link.sessionId)) {
       state.hotelReport = try? Loci_Chat_HotelComparisonReport(serializedBytes: data)

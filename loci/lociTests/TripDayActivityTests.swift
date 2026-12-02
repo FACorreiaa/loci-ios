@@ -29,6 +29,21 @@ struct TripDayActivityTests {
     )
   }
 
+  @Test func aStopWithOnlyItsOwnPinGetsAFence() {
+    var pasted = Loci_Trip_TripStop()
+    pasted.id = "s1"
+    pasted.name = "Bar Cugat"
+    pasted.latitude = 41.4
+    pasted.longitude = 2.17
+    let slot = TimelineSlot(
+      stop: pasted, index: 0, start: .now, end: .now, coordinate: DayTimeline.coordinate(of: pasted), distanceToNextMeters: nil
+    )
+    let fences = TripDayActivityController.fenceable([slot])
+    #expect(fences.map(\.latitude) == [41.4] && fences.map(\.longitude) == [2.17])
+    // Two pasted places must not share one fence.
+    #expect(fences.first?.stableID == DayTimeline.place(of: pasted)?.stableID && fences.first?.stableID != "||")
+  }
+
   @Test func stateFollowsTheScheduleAndTheManualOverride() {
     let t0 = Date(timeIntervalSince1970: 1_800_000_000)
     let slots = [

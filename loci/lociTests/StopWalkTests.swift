@@ -47,6 +47,48 @@ struct WalkDayTests {
     #expect(walk.stops[0].coordinate.latitude == 38.7876)
   }
 
+  /// A place pasted from a map link has its own pin and no stored place.
+  @Test func aStopWithOnlyItsOwnPinIsWalkedTo() {
+    var trip = Loci_Trip_TripDraft()
+    trip.id = "t1"
+    trip.cityName = "Barcelona"
+    var day = Loci_Trip_TripDay()
+    day.id = "d1"
+    day.dayNumber = 1
+    var pasted = tripStop("Bar Cugat", nil, nil)
+    pasted.latitude = 41.4
+    pasted.longitude = 2.17
+    var noStoredPin = tripStop("Casa Milà", 0, 0)
+    noStoredPin.latitude = 41.3953
+    noStoredPin.longitude = 2.1619
+    day.stops = [tripStop("Sagrada Família", 41.4036, 2.1744), pasted, noStoredPin]
+
+    let walk = WalkDay.from(trip: trip, day: day)
+
+    #expect(walk.stops.map(\.name) == ["Sagrada Família", "Bar Cugat", "Casa Milà"])
+    #expect(walk.withoutLocation == 0)
+    // Directions and the arrival read the place, so it needs the pin too.
+    #expect(walk.stops[1].poi.latitude == 41.4 && walk.stops[1].poi.longitude == 2.17)
+    #expect(walk.stops[1].poi.name == "Bar Cugat")
+    #expect(walk.stops[2].poi.latitude == 41.3953 && walk.stops[2].poi.id == "Casa Milà")
+  }
+
+  /// A visit without a city is dropped, and stored places often carry none.
+  @MainActor @Test func aWalkedStopKnowsItsCity() {
+    var trip = Loci_Trip_TripDraft()
+    trip.id = "t1"
+    trip.cityName = "Barcelona"
+    var day = Loci_Trip_TripDay()
+    day.id = "d1"
+    var known = tripStop("Dalí Museum", 42.268, 2.9597)
+    known.poi.city = "Figueres"
+    day.stops = [tripStop("Sagrada Família", 41.4036, 2.1744), known]
+
+    #expect(WalkDay.from(trip: trip, day: day).stops.map { SpotVisit($0.poi).cityName } == ["Barcelona", "Figueres"])
+    day.cityName = "Girona"
+    #expect(WalkDay.from(trip: trip, day: day).stops.map { SpotVisit($0.poi).cityName } == ["Girona", "Figueres"])
+  }
+
   @Test func tripDayInTheTripsOwnCityHasNoCitySuffix() {
     var trip = Loci_Trip_TripDraft()
     trip.id = "t1"
@@ -58,9 +100,10 @@ struct WalkDayTests {
     #expect(WalkDay.from(trip: trip, day: day).title == "Day 1")
   }
 
-  @Test func dayGroupBecomesAWalkDay() {
+  @MainActor @Test func dayGroupBecomesAWalkDay() {
     let group = DayGroup(number: 2, stops: [poi("A", 41.14, -8.61), poi("B", 0, 0), poi("C", 41.15, -8.62)])
     let walk = WalkDay.from(group: group, sessionId: "s9", cityName: "Porto")
+    #expect(walk.stops.allSatisfy { SpotVisit($0.poi).cityName == "Porto" })
     #expect(walk.id == "session:s9:2")
     #expect(walk.title == "Day 2 · Porto")
     #expect(walk.stops.map(\.name) == ["A", "C"])

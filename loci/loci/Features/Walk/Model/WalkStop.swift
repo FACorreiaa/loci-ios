@@ -31,10 +31,12 @@ nonisolated struct WalkDay: Identifiable, Hashable {
   }
 
   static func from(trip: Loci_Trip_TripDraft, day: Loci_Trip_TripDay) -> WalkDay {
+    let cityName = day.cityName.isEmpty ? trip.cityName : day.cityName
     var stops: [WalkStop] = []
     for stop in day.stops {
-      guard let coordinate = DayTimeline.coordinate(of: stop) else { continue }
-      stops.append(WalkStop(id: stop.id, name: stop.name.isEmpty ? stop.poi.name : stop.name, poi: stop.poi, coordinate: coordinate))
+      guard let place = DayTimeline.place(of: stop, cityName: cityName) else { continue }
+      let coordinate = CLLocationCoordinate2D(latitude: place.latitude, longitude: place.longitude)
+      stops.append(WalkStop(id: stop.id, name: stop.name.isEmpty ? place.name : stop.name, poi: place, coordinate: coordinate))
     }
     let city = day.cityName.isEmpty || day.cityName == trip.cityName ? "" : " · \(day.cityName)"
     return WalkDay(
@@ -54,8 +56,11 @@ nonisolated struct WalkDay: Identifiable, Hashable {
 
   static func from(group: DayGroup, sessionId: String, cityName: String) -> WalkDay {
     let usable = group.stops.filter(GoogleMapsRoute.hasCoordinate)
-    let stops = usable.map {
-      WalkStop(id: $0.stableID, name: $0.name, poi: $0, coordinate: CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude))
+    let stops = usable.map { place in
+      var poi = place
+      if poi.city.isEmpty { poi.city = cityName }
+      let coordinate = CLLocationCoordinate2D(latitude: place.latitude, longitude: place.longitude)
+      return WalkStop(id: place.stableID, name: place.name, poi: poi, coordinate: coordinate)
     }
     return WalkDay(
       id: "session:\(sessionId):\(group.number)",

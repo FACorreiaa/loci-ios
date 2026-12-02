@@ -144,6 +144,24 @@ struct SearchStoreTests {
     #expect(restored?.status == .completed)
   }
 
+  /// Without it a reopened itinerary loses its way to the trip editor.
+  @Test func aReopenedItineraryStillKnowsItsTrip() {
+    let store = temporaryStore()
+    var state = SearchState()
+    state.apply(Events.start("s1", domain: .itinerary, city: "Barcelona"))
+    var complete = Events.complete("s1", id: "e2")
+    complete.navigation.url = "/trips/t9"
+    state.apply(complete)
+    store.saveResult(state)
+    let link = SessionLink(destination: .itinerary, sessionId: "s1", cityName: "Barcelona", domain: "itinerary")
+    #expect(store.loadResult(for: link)?.savedTripID == "t9")
+
+    state.savedTripID = nil
+    store.saveResult(state)
+    let plain = store.loadResult(for: link)
+    #expect(plain != nil && plain?.savedTripID == nil)
+  }
+
   @MainActor @Test func resumeRequestCarriesSessionAndToken() {
     let envelope = makeEnvelope(domain: nil)
     let fresh = SearchSessionController.request(from: envelope, resuming: false)
