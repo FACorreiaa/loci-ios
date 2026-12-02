@@ -22,6 +22,13 @@ import Testing
     func block(_ filter: Loci_Trip_TripListFilter) { blocked.insert(filter) }
     func unblock(_ filter: Loci_Trip_TripListFilter) { blocked.remove(filter) }
     func isBlocked(_ filter: Loci_Trip_TripListFilter) -> Bool { blocked.contains(filter) }
+
+    var probe: (@Sendable @MainActor () -> Int)?
+    var countsAtAllList: [Int] = []
+
+    func setProbe(_ probe: @escaping @Sendable @MainActor () -> Int) { self.probe = probe }
+    func recordAllList() async { if let probe { countsAtAllList.append(await probe()) } }
+
     func failRestore(_ error: TripRPCError) { restoreError = error }
     func failRename(_ error: TripRPCError) { renameError = error }
   }
@@ -40,6 +47,7 @@ import Testing
     TripTrackingClient(
       list: { filter, include throws(TripRPCError) in
         await server.record("list \(filter) \(include)")
+        if filter == .unspecified { await server.recordAllList() }
         while await server.isBlocked(filter) { try? await Task.sleep(for: .milliseconds(5)) }
         return await server.list(filter)
       },
@@ -214,6 +222,19 @@ import Testing
     let rig = await rig()
     await rig.store.setKept(Self.trip("a"), false)
     #expect(await rig.server.calls == ["setKept a false", "list kept true", "list unspecified true"])
+  }
+
+  @Test func setKeptBumpsOnlyAfterAllIsRefreshed() async {
+    let rig = await rig()
+    let changes = rig.changes
+    await rig.server.setProbe { changes.count }
+    await rig.server.set(.unspecified, [Self.trip("a", kept: false)])
+    await rig.store.setKept(Self.trip("a"), false)
+    // "all" was fetched before the signal, so Home's re-read sees the un-keep.
+    #expect(await rig.server.countsAtAllList == [0])
+    #expect(rig.changes.count == 1)
+    let cached = await rig.cache.get(Loci_Trip_ListTripsResponse.self, kind: .trips, id: "all")?.value.trips
+    #expect(cached?.map(\.hasSavedAt) == [false])
   }
 
   @Test func duplicateFailureReloadsWithoutRetrying() async {

@@ -157,8 +157,8 @@ final class TripsListStore {
       let current = try await client.get(trip.id)
       _ = try await client.rename(trip.id, title, current.version)
       await TripListCache.invalidateFiltered(cache: cache)
-      changes.bump()
       await load()
+      changes.bump()
       await onMutation?()
     } catch {
       if error.isVersionConflict {
@@ -177,13 +177,13 @@ final class TripsListStore {
     do {
       _ = try await client.copy(trip.id)
       await TripListCache.invalidateFiltered(cache: cache)
-      changes.bump()
       await load()
+      changes.bump()
       await onMutation?()
     } catch {
       await TripListCache.invalidateFiltered(cache: cache)
-      changes.bump()
       await load()
+      changes.bump()
       await onMutation?()
       fail(error)
     }
@@ -225,8 +225,8 @@ final class TripsListStore {
     }
     trips.removeAll { $0.id == trip.id }
     await TripListCache.invalidateFiltered(cache: cache)
-    changes.bump()
     await load()
+    changes.bump()
     await onMutation?()
   }
 
@@ -241,8 +241,8 @@ final class TripsListStore {
       return
     }
     await TripListCache.invalidateFiltered(cache: cache)
-    changes.bump()
     await load()
+    changes.bump()
     await onMutation?()
   }
 
