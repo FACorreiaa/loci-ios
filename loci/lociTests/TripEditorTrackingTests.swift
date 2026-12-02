@@ -10,9 +10,11 @@ import Testing
   private actor Server {
     var calls: [String] = []
     var failure: TripRPCError?
+    var listed: [Loci_Trip_TripDraft] = []
 
     func record(_ call: String) { calls.append(call) }
     func fail(with error: TripRPCError?) { failure = error }
+    func set(listed: [Loci_Trip_TripDraft]) { self.listed = listed }
   }
 
   private nonisolated static func stop(_ id: String, note: String = "") -> Loci_Trip_TripStop {
@@ -49,7 +51,10 @@ import Testing
   private func tracking(_ server: Server) -> TripTrackingClient {
     let unused = TripRPCError(code: nil, message: "unused")
     return TripTrackingClient(
-      list: { _, _ throws(TripRPCError) in throw unused },
+      list: { filter, member throws(TripRPCError) in
+        await server.record("list \(filter) \(member)")
+        return await server.listed
+      },
       get: { _ throws(TripRPCError) in throw unused },
       setKept: { _, _ throws(TripRPCError) in throw unused },
       rename: { id, title, base throws(TripRPCError) in
@@ -298,44 +303,165 @@ import Testing
     #expect(await server.calls == ["rename trip-1 Lisbon in May v3"])
   }
 
-  @Test func deleteEvictsLeavesThenOffersUndo() async {
+  private func seed(_ page: Page, _ trips: [Loci_Trip_TripDraft]) async {
+    try? await TripListCache.store(trips, filter: .kept, includeMember: true, cache: page.cache)
+    try? await TripListCache.store(trips, filter: .unspecified, includeMember: true, cache: page.cache)
+  }
+
+  private func cached(_ page: Page, _ id: String) async -> [String]? {
+    await page.cache.get(Loci_Trip_ListTripsResponse.self, kind: .trips, id: id)?.value.trips.map(\.id)
+  }
+
+  @Test func deleteEvictsBeforeLeavingThenOffersUndo() async {
     let server = Server()
     let page = Page(plain)
     let editor = actions(page, tracking(server))
-    try? await TripListCache.store([plain], filter: .kept, includeMember: true, cache: page.cache)
-    var order: [String] = []
-    let outcome = await editor.delete {
-      order.append("left")
-      page.left = true
-    }
+    await seed(page, [plain])
+    let outcome = await editor.delete { page.left = true }
     #expect(outcome == .done)
-    #expect(order == ["left"])
-    #expect(await page.cache.get(Loci_Trip_ListTripsResponse.self, kind: .trips, id: "kept")?.value.trips.isEmpty == true)
+    #expect(page.left)
+    #expect(await cached(page, "kept")?.isEmpty == true)
+    #expect(await cached(page, "all")?.isEmpty == true)
     #expect(page.toasts.current?.message == "Trip deleted")
     #expect(page.toasts.current?.actionTitle == "Undo")
+  }
+
+  @Test func evictionHappensBeforeLeave() async {
+    let server = Server()
+    let page = Page(plain)
+    await seed(page, [plain])
+    var onLeave: [String]?
+    var leaving: Task<Void, Never>?
+    _ = await actions(page, tracking(server)).delete {
+      // The cache read is async; record that leave ran and check the order after.
+      leaving = Task { onLeave = await self.cached(page, "kept") }
+    }
+    await leaving?.value
+    #expect(onLeave?.isEmpty == true)
+  }
+
+  @Test func undoAfterAnEditorDeleteRestoresAllAndBumpsTheSignal() async {
+    let server = Server()
+    let page = Page(plain)
+    await seed(page, [plain])
+    _ = await actions(page, tracking(server)).delete {}
+    #expect(await cached(page, "all")?.isEmpty == true)
+    let afterDelete = page.changes.count
+    await server.set(listed: [plain])
     await page.toasts.performAction()
-    #expect(await server.calls == ["delete trip-1", "restoreDeleted trip-1"])
-    // Undo drops the filtered caches so the lists load the trip back.
-    #expect(await page.cache.get(Loci_Trip_ListTripsResponse.self, kind: .trips, id: "kept") == nil)
+    #expect(await server.calls == ["delete trip-1", "restoreDeleted trip-1", "list unspecified true"])
+    #expect(await cached(page, "all") == ["trip-1"])
+    #expect(await cached(page, "kept") == nil)
+    #expect(page.changes.count > afterDelete)
+  }
+
+  @Test func aVanishedNoteOrDayReloadsAndAsksToTryAgain() async {
+    let server = Server()
+    let page = Page(plain)
+    let editor = actions(page, tracking(server))
+    #expect(await editor.setNote(stopID: "gone", note: "x") == .failed("This trip changed. Try again."))
+    #expect(await editor.removeDay(dayID: "gone") == .failed("This trip changed. Try again."))
+    #expect(page.reloads == 2)
+    #expect(await server.calls.isEmpty)
+  }
+
+  @Test func noteLimitCountsUnicodeScalars() {
+    let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}"
+    let long = String(repeating: family, count: 500)
+    #expect(long.count == 500)
+    #expect(StopNoteSheet.scalarCount(long) == 2500)
+    #expect(StopNoteSheet.scalarCount(StopNoteSheet.clamped(long)) == 2000)
+  }
+
+  @Test func sheetsAskBeforeDiscardingEdits() {
+    #expect(StopNoteSheet.hasChanges(original: "a", edited: "ab"))
+    #expect(!StopNoteSheet.hasChanges(original: "a", edited: " a "))
+    #expect(RenameTripSheet.hasChanges(original: "Lisbon", edited: "Lisbon trip"))
+    #expect(!RenameTripSheet.hasChanges(original: "Lisbon", edited: " Lisbon "))
+  }
+
+  @Test func renameBumpsTheSignalButANoteDoesNot() async {
+    let server = Server()
+    let page = Page(plain)
+    let editor = actions(page, tracking(server))
+    _ = await editor.setNote(stopID: "a", note: "n")
+    #expect(page.changes.count < 1)
+    _ = await editor.rename(to: "New name")
+    #expect(page.changes.count == 1)
   }
 
   @Test func failedDeleteStaysAndShowsTheError() async {
     let server = Server()
     await server.fail(with: TripRPCError(code: .internalError, message: "no"))
     let page = Page(plain)
+    await seed(page, [plain])
     let outcome = await actions(page, tracking(server)).delete { page.left = true }
     #expect(outcome == .failed("no"))
     #expect(!page.left)
+    // Nothing was evicted and the lists were not told anything changed.
+    #expect(await cached(page, "kept") == ["trip-1"])
+    #expect(await cached(page, "all") == ["trip-1"])
+    #expect(page.changes.count < 1)
     #expect(page.toasts.current == nil)
   }
 
-  @Test func failedUndoSaysSo() async {
+  @Test func failedUndoSaysSoAndChangesNothing() async {
     let server = Server()
     let page = Page(plain)
     let editor = actions(page, tracking(server))
     _ = await editor.delete {}
+    // The lists reloaded without the trip after the delete.
+    try? await TripListCache.store([], filter: .kept, includeMember: true, cache: page.cache)
+    let afterDelete = page.changes.count
     await server.fail(with: TripRPCError(code: .internalError, message: "no"))
     await page.toasts.performAction()
     #expect(page.toasts.current?.message == "Could not restore the trip")
+    #expect(await cached(page, "kept")?.isEmpty == true)
+    #expect(page.changes.count == afterDelete)
+    #expect(await server.calls.contains { $0.hasPrefix("list") } == false)
+  }
+
+  // MARK: Drafts survive a failed save
+
+  @Test func aConflictedOrFailedNoteReturnsTheDraft() async {
+    let conflict = Server()
+    await conflict.fail(with: TripRPCError(code: .failedPrecondition, message: "version conflict"))
+    let page = Page(plain)
+    let conflicted = await actions(page, tracking(conflict)).setNote(stopID: "a", note: "typed")
+    #expect(conflicted == .conflict)
+    #expect(conflicted.keepsDraft)
+
+    let failing = Server()
+    await failing.fail(with: TripRPCError(code: .internalError, message: "boom"))
+    let failed = await actions(Page(plain), tracking(failing)).setNote(stopID: "a", note: "typed")
+    #expect(failed == .failed("boom"))
+    #expect(failed.keepsDraft)
+  }
+
+  @Test func aConflictedOrFailedRenameReturnsTheDraft() async {
+    let conflict = Server()
+    await conflict.fail(with: TripRPCError(code: .failedPrecondition, message: "version conflict"))
+    let conflicted = await actions(Page(plain), tracking(conflict)).rename(to: "Typed title")
+    #expect(conflicted == .conflict)
+    #expect(conflicted.keepsDraft)
+
+    let failing = Server()
+    await failing.fail(with: TripRPCError(code: .internalError, message: "boom"))
+    let failed = await actions(Page(plain), tracking(failing)).rename(to: "Typed title")
+    #expect(failed == .failed("boom"))
+    #expect(failed.keepsDraft)
+  }
+
+  @Test func aSavedNoteOrRenameKeepsNoDraft() async {
+    let server = Server()
+    let page = Page(plain)
+    let editor = actions(page, tracking(server))
+    let saved = await editor.setNote(stopID: "a", note: "typed")
+    #expect(saved == .done)
+    #expect(!saved.keepsDraft)
+    let renamed = await editor.rename(to: "Another title")
+    #expect(renamed == .done)
+    #expect(!renamed.keepsDraft)
+    #expect(!TripEditorActions.Outcome.unchanged.keepsDraft)
   }
 }

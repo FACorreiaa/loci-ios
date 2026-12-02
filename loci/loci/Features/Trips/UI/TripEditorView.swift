@@ -609,7 +609,8 @@ extension TripEditorView {
     case .failed(let message): error = message
     case .done, .unchanged: break
     }
-    if outcome.keepsDraft { pendingDraft = draft }
+    // Only a failed save that has typed text sets it; no other failure clears it.
+    if outcome.keepsDraft, let draft { pendingDraft = draft }
   }
 
   /// A sheet whose save failed returns with the typed text, applied to the

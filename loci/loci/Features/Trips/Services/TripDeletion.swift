@@ -33,6 +33,11 @@ import LociConnectProto
         return
       }
       await TripListCache.invalidateFiltered(cache: cache)
+      // Home's Today band, prefetch, visit logging and taste fences read "all",
+      // and only My trips writes it; refresh it whichever page is showing.
+      if let all = try? await client.list(.unspecified, true) {
+        try? await TripListCache.store(all, filter: .unspecified, includeMember: true, cache: cache)
+      }
       changes.bump()
       await afterUndo()
     }
