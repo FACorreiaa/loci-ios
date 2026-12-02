@@ -35,6 +35,8 @@ public struct MainTabView: View {
       .overlay(alignment: .top) { PointsToastOverlay() }
       // "How was it?" for a place visited a while ago, or just left.
       .overlay(alignment: .bottom) { RatePromptOverlay() }
+      // "Trip deleted / Undo".
+      .overlay(alignment: .bottom) { ActionToastOverlay() }
       // A hold on the Assistant tab: Ask Loci, over everything else on screen.
       .background { AskLociTabHold { askLoci.open(listen: true) } }
       .overlay { AskLociOverlay() }
