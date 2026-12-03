@@ -410,6 +410,28 @@ struct ReorderReplayTests {
     #expect(gone.queue.notice == nil)
   }
 
+  @Test func twoQuickRemovalsBothStick() async {
+    let rig = rig(["a", "b", "c"])
+    rig.queue.remove(stopID: "b")
+    rig.queue.remove(stopID: "c")
+    #expect(Fixtures.order(rig.queue.trip) == ["a"])
+    #expect(await settled(rig.queue))
+    #expect(await rig.server.saveCalls == ["remove:b:v1", "remove:c:v2"])
+    #expect(Fixtures.order(rig.queue.server) == ["a"])
+    #expect(rig.queue.notice == nil)
+  }
+
+  /// The server answers "stop not found" as InvalidArgument, not as a conflict.
+  @Test func removingAStopTheServerNoLongerHasCountsAsDone() async {
+    let rig = rig()
+    await rig.server.editElsewhere { $0 = TripOrder.removing("b", from: $0) }
+    await rig.server.failNextSaves([TripRPCError(code: .invalidArgument, message: "invalid trip edit: stop not found")])
+    rig.queue.remove(stopID: "b")
+    #expect(await settled(rig.queue))
+    #expect(rig.queue.notice == nil)
+    #expect(Fixtures.order(rig.queue.trip) == ["a", "c"])
+  }
+
   @Test func anAddedStopShowsAtOnceAndTakesTheNameTheServerGivesIt() async throws {
     let rig = rig()
     await rig.server.saves.hold()

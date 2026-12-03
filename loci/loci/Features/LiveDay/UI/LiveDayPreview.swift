@@ -135,7 +135,7 @@ struct LiveDayPreview: View {
       preferences: preferences,
       outbox: StopMarkOutbox(defaults: defaults),
       location: location,
-      usesCache: false,
+      tripCache: nil,
       isOffline: isOffline,
       overviewTrip: trip
     )

@@ -25,8 +25,9 @@ nonisolated struct LegKey: Hashable, Sendable {
 
 /// Why a directions call gave no leg.
 nonisolated enum DirectionsError: Error, Equatable, Sendable {
-  /// The provider refused because the app asked too often.
-  case throttled
+  /// The provider refused because the app asked too often. `after` is how
+  /// many seconds it says to wait; 0 when it does not say.
+  case throttled(after: TimeInterval = 0)
   case failed
 }
 
@@ -36,11 +37,11 @@ nonisolated enum DirectionsError: Error, Equatable, Sendable {
 /// of ten stops in four modes is forty. So: a leg is cached by `LegKey`, which
 /// means a reorder fetches only the legs it changed; callers asking for a leg
 /// already on its way share that one request; requests are kept under a
-/// budget per minute; and a throttled answer makes every request wait before
-/// it is tried again.
+/// budget per minute; and after a throttled answer nothing is asked for at
+/// least a minute, or for as long as the provider says.
 ///
-/// A leg that fails comes back as an estimate (`RouteEstimate`) and is not
-/// stored, so the next ask tries again.
+/// A leg that fails, or that cannot be asked for now, comes back at once as an
+/// estimate (`RouteEstimate`) and is not stored, so a later ask tries again.
 actor RouteLegCache {
   typealias Directions = @Sendable (CLLocationCoordinate2D, CLLocationCoordinate2D, TravelMode) async throws(DirectionsError) -> RouteLeg
 
@@ -48,11 +49,8 @@ actor RouteLegCache {
     /// Requests allowed in any `window`. Under Apple's 50 with room to spare.
     var limit = 40
     var window: TimeInterval = 60
-    /// How long everything waits after a throttled answer; doubled each time
-    /// the same leg is throttled again.
-    var backoff: TimeInterval = 15
-    /// Times a throttled leg is asked again before it becomes an estimate.
-    var retries = 2
+    /// The least time nothing is asked after a throttled answer.
+    var backoff: TimeInterval = 60
   }
 
   static let shared = RouteLegCache()
@@ -96,39 +94,39 @@ actor RouteLegCache {
   /// A real answer already in hand. Estimates are never stored.
   func cached(_ key: LegKey) -> RouteLeg? { stored[key] }
 
+  /// Seconds until the provider may be asked again after a throttled answer.
+  /// Nil when it may be asked now.
+  func throttleWait() -> TimeInterval? {
+    guard let throttledUntil else { return nil }
+    let wait = throttledUntil.timeIntervalSince(now())
+    return wait > 0 ? wait : nil
+  }
+
   private func fetch(_ key: LegKey, from: CLLocationCoordinate2D, to: CLLocationCoordinate2D, mode: TravelMode) async -> RouteLeg {
     defer { inFlight[key] = nil }
-    var attempt = 0
-    while true {
-      await waitForTurn()
-      do {
-        let leg = try await directions(from, to, mode)
-        stored[key] = leg
-        return leg
-      } catch {
-        guard error == .throttled, attempt < pacing.retries else { return RouteEstimate.leg(from: from, to: to, mode: mode) }
-        let wait = pacing.backoff * pow(2, Double(attempt))
-        attempt += 1
-        throttledUntil = max(throttledUntil ?? .distantPast, now().addingTimeInterval(wait))
+    guard await waitForTurn() else { return RouteEstimate.leg(from: from, to: to, mode: mode) }
+    do {
+      let leg = try await directions(from, to, mode)
+      stored[key] = leg
+      return leg
+    } catch {
+      if case .throttled(let after) = error {
+        throttledUntil = max(throttledUntil ?? .distantPast, now().addingTimeInterval(max(after, pacing.backoff)))
       }
+      return RouteEstimate.leg(from: from, to: to, mode: mode)
     }
   }
 
   /// Returns once a request may go out, and counts it against the window.
-  private func waitForTurn() async {
+  /// False while the provider has said to wait.
+  private func waitForTurn() async -> Bool {
     while true {
+      guard throttleWait() == nil else { return false }
       let time = now()
-      if let until = throttledUntil {
-        if until > time {
-          await sleep(until.timeIntervalSince(time))
-          continue
-        }
-        throttledUntil = nil
-      }
       sent.removeAll { time.timeIntervalSince($0) >= pacing.window }
       guard sent.count >= pacing.limit, let oldest = sent.first else {
         sent.append(time)
-        return
+        return true
       }
       await sleep(pacing.window - time.timeIntervalSince(oldest))
     }
@@ -157,10 +155,17 @@ actor RouteLegCache {
       guard let route = try await MKDirections(request: request).calculate().routes.first else { throw DirectionsError.failed }
       return RouteLeg(coordinates: route.polyline.coordinates, meters: route.distance, seconds: route.expectedTravelTime)
     } catch let error as MKError where error.code == .loadingThrottled {
-      throw .throttled
+      throw .throttled(after: throttleSeconds(in: error.userInfo))
     } catch {
       throw .failed
     }
+  }
+
+  /// How long MapKit says to wait: `timeUntilReset`, beside or inside the
+  /// details it attaches to a throttled answer. 0 when it does not say.
+  static func throttleSeconds(in userInfo: [String: Any]) -> TimeInterval {
+    let inner = userInfo["MKErrorGEOErrorUserInfo"] as? [String: Any]
+    return ((inner?["timeUntilReset"] ?? userInfo["timeUntilReset"]) as? NSNumber)?.doubleValue ?? 0
   }
 
   private static func transportType(_ mode: TravelMode) -> MKDirectionsTransportType {

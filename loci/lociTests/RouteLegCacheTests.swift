@@ -105,30 +105,41 @@ struct RouteLegCacheTests {
     #expect(clock.slept == [50])
   }
 
-  @Test func aThrottledLegBacksOffAndIsAskedAgain() async {
+  @Test func aThrottledLegIsAnEstimateAtOnceAndNothingIsAskedForAMinute() async {
     let directions = FakeDirections()
-    await directions.failNext([.throttled])
+    await directions.failNext([.throttled()])
     let clock = FakeClock()
-    let cache = cache(directions, clock: clock, pacing: .init(backoff: 15, retries: 2))
+    let cache = cache(directions, clock: clock)
 
     let leg = await cache.leg(from: a, to: b, mode: .walk)
-    #expect(!leg.isEstimate)
-    #expect(clock.slept == [15])
+    #expect(leg.isEstimate)
+    #expect(await cache.cached(LegKey(from: a, to: b, mode: .walk)) == nil)
+    #expect(await cache.throttleWait() == 60)
+
+    // Nobody is kept waiting, and nothing is sent.
+    clock.advance(59)
+    #expect(await cache.leg(from: a, to: b, mode: .car).isEstimate)
+    #expect(await directions.calls.count == 1)
+    #expect(clock.slept.isEmpty)
+
+    clock.advance(1)
+    #expect(await cache.throttleWait() == nil)
+    #expect(await !cache.leg(from: a, to: b, mode: .walk).isEstimate)
     #expect(await directions.calls.count == 2)
-    #expect(await cache.cached(LegKey(from: a, to: b, mode: .walk)) == leg)
   }
 
-  @Test func throttledTooOftenBecomesAnEstimateThatIsNotKept() async {
+  @Test func theProvidersOwnWaitCountsWhenItIsLonger() async {
     let directions = FakeDirections()
-    await directions.failAlways(.throttled)
+    await directions.failNext([.throttled(after: 90)])
     let clock = FakeClock()
-    let cache = cache(directions, clock: clock, pacing: .init(backoff: 15, retries: 2))
+    let cache = cache(directions, clock: clock)
+    _ = await cache.leg(from: a, to: b, mode: .car)
+    #expect(await cache.throttleWait() == 90)
+  }
 
-    let leg = await cache.leg(from: a, to: b, mode: .car)
-    #expect(leg.isEstimate)
-    // Waits 15 s, then 30 s, then gives up: three asks in all.
-    #expect(clock.slept == [15, 30])
-    #expect(await directions.calls.count == 3)
-    #expect(await cache.cached(LegKey(from: a, to: b, mode: .car)) == nil)
+  @Test func readsHowLongMapKitSaysToWait() {
+    #expect(RouteLegCache.throttleSeconds(in: ["MKErrorGEOErrorUserInfo": ["timeUntilReset": 73]]) == 73)
+    #expect(RouteLegCache.throttleSeconds(in: ["timeUntilReset": 12]) == 12)
+    #expect(RouteLegCache.throttleSeconds(in: [:]) == 0)
   }
 }

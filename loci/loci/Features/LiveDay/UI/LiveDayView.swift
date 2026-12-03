@@ -323,7 +323,7 @@ private struct LiveDayLifecycle: ViewModifier {
       .onChange(of: scenePhase) { _, phase in
         switch phase {
         case .background: Task { await store.leave() }
-        case .active: Task { await store.reload() }
+        case .active: Task { await store.resume() }
         default: break
         }
       }

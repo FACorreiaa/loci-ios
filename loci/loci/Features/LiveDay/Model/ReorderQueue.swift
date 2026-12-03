@@ -1,3 +1,4 @@
+import Connect
 import Foundation
 import LociConnectProto
 import Observation
@@ -80,6 +81,8 @@ nonisolated enum ReorderReplay {
   /// Called when the server's copy changed or a save gave up, so whoever
   /// draws the route can look again.
   @ObservationIgnored var onSettled: (() -> Void)?
+  /// Called with the old and the new trip when a newer server copy is taken.
+  @ObservationIgnored var onServerTrip: ((_ old: Trip, _ new: Trip) -> Void)?
 
   @ObservationIgnored private let client: TripEditClient
   @ObservationIgnored private let delay: @Sendable (Duration) async -> Void
@@ -255,7 +258,7 @@ nonisolated enum ReorderReplay {
     do {
       accept(try await perform(save))
     } catch {
-      if error.isVersionConflict {
+      if error.isVersionConflict || Self.isGone(save, error) {
         await replay(save)
       } else if !error.isCancelled {
         // `saving` clears, so the screen is back on the server's order, with
@@ -287,6 +290,13 @@ nonisolated enum ReorderReplay {
         if !error.isCancelled { notice = Self.conflictNotice }
       }
     }
+  }
+
+  /// The server has no such stop to remove: look at the trip again, where its
+  /// being gone is what was wanted.
+  private static func isGone(_ save: Save, _ error: TripRPCError) -> Bool {
+    guard case .remove = save else { return false }
+    return error.code == .invalidArgument || error.code == .notFound
   }
 
   private func perform(_ save: Save) async throws(TripRPCError) -> Trip {
@@ -324,7 +334,10 @@ nonisolated enum ReorderReplay {
     var next = next
     // Edit responses carry the trip but not who is looking at it.
     if next.viewerRole == .unspecified { next.viewerRole = server.viewerRole }
+    guard next != server else { return }
+    let old = server
     server = next
+    onServerTrip?(old, next)
   }
 
   // MARK: Pure

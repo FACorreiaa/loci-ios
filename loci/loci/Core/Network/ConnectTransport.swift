@@ -39,6 +39,22 @@ public nonisolated final class ConnectTransport: Sendable {
   public var mcpEndpoint: URL { baseURL.appending(path: "mcp") }
 
   private static var configuredBaseURL: URL {
-    URL(string: AppConfig.shared.connectBaseURL) ?? URL(string: "http://localhost:8000")!
+    if ServerlessRun.isActive() { return ServerlessRun.url }
+    return URL(string: AppConfig.shared.connectBaseURL) ?? URL(string: "http://localhost:8000")!
+  }
+}
+
+/// Unit tests and design previews bring their own data. Whatever they leave
+/// unfaked must fail on the phone instead of reaching the real server, which
+/// is what the Beta scheme CI tests with is set up for.
+nonisolated enum ServerlessRun {
+  /// The discard port of this phone: nothing listens, so a call fails at once.
+  static let url = URL(string: "http://127.0.0.1:9")!
+
+  static func isActive(
+    arguments: [String] = ProcessInfo.processInfo.arguments,
+    environment: [String: String] = ProcessInfo.processInfo.environment
+  ) -> Bool {
+    environment["XCTestConfigurationFilePath"] != nil || environment["XCTestBundlePath"] != nil || arguments.contains("-designPreview")
   }
 }

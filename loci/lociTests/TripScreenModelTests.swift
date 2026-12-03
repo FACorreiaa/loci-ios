@@ -1,0 +1,242 @@
+import Connect
+import Foundation
+import LociConnectProto
+import Testing
+
+@testable import loci
+
+@MainActor @Suite(.serialized) struct TripScreenModelTests {
+  private typealias Trip = Loci_Trip_TripDraft
+  private typealias Fixtures = LiveDayFixtures
+  private typealias Support = LiveDayTestSupport
+
+  /// GetTrip as the screen calls it: answers when let, with what it is told.
+  private actor Loader {
+    private var answer: Result<Trip, APIError>
+    let gate = Gate()
+
+    init(_ answer: Result<Trip, APIError>) { self.answer = answer }
+
+    func set(_ answer: Result<Trip, APIError>) { self.answer = answer }
+
+    func load() async throws -> Trip {
+      // What the server had when it was asked, however late the answer is.
+      let answer = answer
+      await gate.pass()
+      return try answer.get()
+    }
+  }
+
+  private struct Rig {
+    let model: TripScreenModel
+    let server: FakeTripServer
+    let marks: FakeMarks
+    let loader: Loader
+    let cache: LocalCache
+  }
+
+  private func rig(
+    _ trip: Trip,
+    cached: Trip? = nil,
+    answers: Result<Trip, APIError>? = nil,
+    opensOn tab: TripScreenModel.Tab? = nil,
+    suggestions: Int? = nil
+  ) async -> Rig {
+    let suite = UserDefaults(suiteName: "trip-screen-\(UUID().uuidString)") ?? .standard
+    let root = FileManager.default.temporaryDirectory.appending(path: "trip-screen-\(UUID().uuidString)")
+    let cache = LocalCache(root: root)
+    if let cached { try? await cache.put(cached, kind: .trip, id: trip.id) }
+    let server = FakeTripServer(trip)
+    let marks = FakeMarks()
+    let directions = FakeDirections()
+    let loader = Loader(answers ?? .success(trip))
+    let environment = LiveDayEnvironment(
+      loadTrip: { _ in try await loader.load() },
+      client: server.client,
+      marks: marks.client,
+      cache: RouteLegCache(directions: directions.closure, pacing: .init(limit: 10_000)),
+      preferences: OriginStore(defaults: suite),
+      outbox: StopMarkOutbox(defaults: suite),
+      location: .fixed(.denied, access: .denied),
+      tripCache: cache,
+      suggestions: { _ in suggestions }
+    )
+    let model = TripScreenModel(tripID: trip.id, opensOn: tab, environment: environment)
+    return Rig(model: model, server: server, marks: marks, loader: loader, cache: cache)
+  }
+
+  private func cachedTrip(_ rig: Rig) async -> Trip? { await rig.cache.get(Trip.self, kind: .trip, id: "t1")?.value }
+
+  private func twoDays(_ first: [String] = ["a", "b"], _ second: [String] = []) -> Trip {
+    Fixtures.trip([
+      Fixtures.day("d1", first.enumerated().map { Fixtures.stop($1, north: Double($0)) }),
+      Fixtures.day("d2", second.enumerated().map { Fixtures.stop($1, north: Double($0)) }, number: 2),
+    ])
+  }
+
+  // MARK: Versions
+
+  @Test func aTripReadAnsweredLateNeverReplacesANewerOneOnScreenOrOnThePhone() async throws {
+    let trip = Fixtures.trip(stops: ["a", "b", "c"])
+    let rig = await rig(trip, cached: trip)
+    await rig.loader.gate.hold()
+    let loading = Task { await rig.model.load() }
+    await rig.loader.gate.arrived(1)
+
+    // The phone's copy is on screen already, and an edit is saved meanwhile.
+    let store = try #require(rig.model.store)
+    store.drop(stopID: "c", toIndex: 0)
+    await store.leave()
+    #expect(store.queue.server.version == 2)
+
+    await rig.loader.gate.open()
+    await loading.value
+    #expect(store.queue.server.version == 2)
+    #expect(store.stops.map(\.id) == ["c", "a", "b"])
+    #expect(await Support.eventually { await self.cachedTrip(rig)?.version == 2 })
+  }
+
+  @Test func anEditIsKeptOnThePhoneForOverviewAndTheNextOpening() async throws {
+    let rig = await rig(Fixtures.trip(stops: ["a", "b"]))
+    await rig.model.load()
+    let store = try #require(rig.model.store)
+    store.remove(stopID: "a")
+    await store.leave()
+    #expect(await Support.eventually { await self.cachedTrip(rig).map { Fixtures.order($0) } == ["b"] })
+  }
+
+  // MARK: Who can edit
+
+  @Test func anOwnerWhoIsOfflineIsStillTheOwner() async throws {
+    let trip = Fixtures.trip(stops: ["a", "b"])
+    let rig = await rig(trip, cached: trip, answers: .failure(.network("offline")))
+    await rig.marks.failAlways(TripRPCError(code: .unavailable, message: "offline"))
+    await rig.model.load()
+
+    let store = try #require(rig.model.store)
+    #expect(rig.model.tab == .day)
+    #expect(store.canEdit)
+    #expect(store.isOffline)
+    await store.mark(stopID: "a", .done)
+    #expect(store.stops[0].status == .done)
+    await store.leave()
+  }
+
+  /// A session that could not be renewed, a profile that did not load: the
+  /// trip in hand still says whose it is.
+  @Test func anOwnerWhoseSessionCannotBeReadIsStillTheOwner() async throws {
+    let trip = Fixtures.trip(stops: ["a"])
+    let rig = await rig(trip, cached: trip, answers: .failure(.unauthorized(nil)))
+    await rig.model.load()
+    #expect(try #require(rig.model.store).canEdit)
+  }
+
+  @Test func someoneElsesCachedTripStaysReadOnly() async throws {
+    var trip = Fixtures.trip(stops: ["a"])
+    trip.owner.id = "someone-else"
+    trip.viewerRole = .viewer
+    let rig = await rig(trip, cached: trip, answers: .failure(.network("offline")))
+    await rig.model.load()
+    #expect(try !#require(rig.model.store).canEdit)
+  }
+
+  // MARK: Day and Overview
+
+  @Test func choosingAnEmptyDayStaysOnDay() async throws {
+    let rig = await rig(twoDays())
+    await rig.model.load()
+    let store = try #require(rig.model.store)
+    store.select(dayID: "d2")
+    #expect(rig.model.tab == .day)
+    #expect(store.stops.isEmpty)
+    // Through Overview and back, too.
+    await rig.model.show(.overview)
+    await rig.model.show(.day)
+    #expect(rig.model.tab == .day)
+    #expect(store.dayID == "d2")
+  }
+
+  @Test func removingADaysLastStopStaysOnDay() async throws {
+    let rig = await rig(twoDays(["a"]))
+    await rig.model.load()
+    let store = try #require(rig.model.store)
+    store.remove(stopID: "a")
+    await store.leave()
+    await store.start()
+    #expect(rig.model.tab == .day)
+    #expect(store.dayID == "d1")
+    #expect(store.stops.isEmpty)
+    await store.leave()
+  }
+
+  @Test func theDayEmptiedWhileItLoadsStaysOnDay() async {
+    let rig = await rig(twoDays([]), cached: twoDays(["a"]))
+    await rig.model.load()
+    #expect(rig.model.tab == .day)
+  }
+
+  @Test func onlyOpeningAnEmptyTripStartsOnOverview() async {
+    let rig = await rig(twoDays([], []))
+    await rig.model.load()
+    #expect(rig.model.tab == .overview)
+    await rig.model.show(.day)
+    #expect(rig.model.tab == .day)
+  }
+
+  @Test func aDayRemovedElsewhereGivesWayToTheOneThatTookItsPlace() async throws {
+    var trip = twoDays(["a"], ["b"])
+    trip.days.append(Fixtures.day("d3", [Fixtures.stop("c")], number: 3))
+    let rig = await rig(trip)
+    await rig.model.load()
+    let store = try #require(rig.model.store)
+    store.select(dayID: "d2")
+    await rig.server.editElsewhere { trip in
+      trip.days.remove(at: 1)
+      trip.days[1].dayNumber = 2
+    }
+    await store.reload()
+    #expect(rig.model.tab == .day)
+    #expect(store.dayID == "d3")
+    #expect(store.stops.map(\.id) == ["c"])
+  }
+
+  // MARK: Suggestions
+
+  @Test func overviewSaysHowManySuggestionsWaitOnASharedTrip() async {
+    var trip = Fixtures.trip(stops: ["a"])
+    trip.members = [Loci_Trip_TripMember(), Loci_Trip_TripMember()]
+    let rig = await rig(trip, suggestions: 2)
+    await rig.model.load()
+    #expect(rig.model.tab == .day)
+    #expect(rig.model.overviewTitle == "Overview (2)")
+    #expect(rig.model.overviewSpoken == "Overview, 2 suggestions waiting")
+  }
+
+  @Test func aTripPlannedAloneAsksNobodyAndSaysNothing() async {
+    let rig = await rig(Fixtures.trip(stops: ["a"]), suggestions: 2)
+    await rig.model.load()
+    #expect(rig.model.overviewTitle == "Overview")
+    #expect(rig.model.overviewSpoken == "Overview")
+  }
+
+  @Test func aLinkAboutASuggestionOpensOnOverview() async {
+    let rig = await rig(Fixtures.trip(stops: ["a"]), opensOn: .overview)
+    #expect(rig.model.tab == .overview)
+    await rig.model.load()
+    #expect(rig.model.tab == .overview)
+    #expect(rig.model.store != nil)
+  }
+}
+
+struct ServerlessRunTests {
+  /// The Beta scheme, which CI tests with, is set up for the real server.
+  @Test func aTestRunCannotReachAServer() {
+    #expect(ServerlessRun.isActive())
+    #expect(ConnectTransport.shared.baseURL == ServerlessRun.url)
+  }
+
+  @Test func aDesignPreviewCannotReachAServerAndTheAppCan() {
+    #expect(ServerlessRun.isActive(arguments: ["loci", "-designPreview", "liveDay"], environment: [:]))
+    #expect(!ServerlessRun.isActive(arguments: ["loci"], environment: ["HOME": "/"]))
+  }
+}

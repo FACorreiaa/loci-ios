@@ -28,12 +28,20 @@ import Observation
 
   /// Moving less than this from where the first leg was computed changes nothing.
   static let refetchMeters = 75.0
+  /// And moving asks for that leg no more often than this.
+  static let refetchSeconds: TimeInterval = 30
+
+  /// The wait before kept ticks are tried again: 5 s, doubled each time they
+  /// cannot be sent, up to 5 minutes.
+  nonisolated static func retryPause(after tries: Int) -> Duration { .seconds(min(5 * pow(2, Double(min(tries, 10))), 300)) }
 
   /// The order and its saves. Read `trip` rather than this, unless a view
   /// needs to know a save is in flight.
   let queue: ReorderQueue
 
   private(set) var dayID: String
+  /// Where the day was in the trip, for when it is gone.
+  @ObservationIgnored private var dayNumber: Int32
   private(set) var mode: TravelMode
   /// The start the traveller chose; nil while the default decides.
   private(set) var chosenOrigin: OriginChoice?
@@ -52,9 +60,14 @@ import Observation
   /// What the server said to the last tick: points, a finished day, badges.
   private(set) var lastMark: Loci_Gamification_MarkStopResponse?
 
+  /// The route each mode that is not selected has its total for. Moving
+  /// changes the selected mode's route alone, so the others keep theirs until
+  /// the day changes or they are picked.
+  private var totalsPlan: [TravelMode: [PlannedLeg]] = [:]
   /// Ticks the server took on this screen, which the trip in hand may not show.
   private var confirmed: [String: LiveStopStatus] = [:]
-  /// The latest tick per stop that has no answer yet.
+  /// The latest tick per stop that has no answer yet: what the outbox has for
+  /// this account and trip.
   private var unsent: [String: StopMark] = [:]
   private var ownNotice: String?
 
@@ -63,11 +76,26 @@ import Observation
   @ObservationIgnored private let cache: RouteLegCache
   @ObservationIgnored private let preferences: OriginStore
   @ObservationIgnored private let outbox: StopMarkOutbox
+  /// The account signed in now.
+  @ObservationIgnored private let accountID: () -> String
+  /// The waits that are not a save's: tries and refetches put off.
+  @ObservationIgnored private let pause: @Sendable (Duration) async -> Void
   @ObservationIgnored private let now: () -> Date
+  /// The screen is up: what was put off is tried again by itself.
+  @ObservationIgnored private var isShowing = false
+  @ObservationIgnored private var hasStarted = false
   @ObservationIgnored private var routeCount = 0
   @ObservationIgnored private var markCount = 0
   /// The route refresh in progress. Tests wait on it.
   @ObservationIgnored private(set) var routeTask: Task<Void, Never>?
+  /// The first leg on its way to where the phone has moved. Tests wait on it.
+  @ObservationIgnored private(set) var followTask: Task<Void, Never>?
+  @ObservationIgnored private var followedAt = Date.distantPast
+  /// A route asked for again once the directions provider allows it.
+  @ObservationIgnored private var throttleTask: Task<Void, Never>?
+  /// Kept ticks, or a trip that could not be read, tried again.
+  @ObservationIgnored private var retryTask: Task<Void, Never>?
+  @ObservationIgnored private var retryCount = 0
   /// Ticks go out one at a time, in the order they were made.
   @ObservationIgnored private var sending: Task<Void, Never>?
 
@@ -79,22 +107,30 @@ import Observation
     cache: RouteLegCache = .shared,
     preferences: OriginStore = OriginStore(),
     outbox: StopMarkOutbox = StopMarkOutbox(),
+    accountID: @escaping () -> String = { AuthSessionManager.shared.currentUserID ?? "" },
     delay: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
+    pause: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
     now: @escaping () -> Date = Date.init
   ) {
     queue = ReorderQueue(trip: trip, client: client, delay: delay)
     self.dayID = dayID
+    dayNumber = trip.days.first { $0.id == dayID }?.dayNumber ?? 1
     self.client = client
     self.marks = marks
     self.cache = cache
     self.preferences = preferences
     self.outbox = outbox
+    self.accountID = accountID
+    self.pause = pause
     self.now = now
     let preference = preferences.preference(tripID: trip.id, dayID: dayID)
     mode = preference.mode
     chosenOrigin = preference.origin
-    for mark in outbox.marks(tripID: trip.id, now: now()) { unsent[mark.stopID] = mark }
-    queue.onSettled = { [weak self] in self?.scheduleRoute() }
+    readKept()
+    queue.onSettled = { [weak self] in
+      self?.keepADay()
+      self?.scheduleRoute()
+    }
   }
 
   // MARK: What the views read
@@ -127,7 +163,7 @@ import Observation
   /// The day's time and distance in a mode. Nil until every leg has answered,
   /// and when there is no route.
   func totals(for mode: TravelMode) -> RouteTotals? {
-    let plan = plan
+    let plan = mode == self.mode ? plan : totalsPlan[mode] ?? plan
     let answered = plan.compactMap { legs[$0.key(mode)] }
     guard !plan.isEmpty, answered.count == plan.count else { return nil }
     return RouteTotals(answered)
@@ -150,10 +186,18 @@ import Observation
   }
 
   /// Call when the screen appears: draws the first route and sends any ticks
-  /// kept from an earlier run. Nothing is fetched before this.
+  /// kept from an earlier run. Nothing is fetched before this. Coming back to
+  /// the screen reads the trip again, which another screen may have changed.
   func start() async {
+    isShowing = true
+    guard !hasStarted else {
+      await reload()
+      return
+    }
+    hasStarted = true
     scheduleRoute()
     await flushTicks()
+    scheduleRetry()
   }
 
   // MARK: Day, mode and start
@@ -162,6 +206,7 @@ import Observation
   func select(dayID: String) {
     guard dayID != self.dayID, queue.trip.days.contains(where: { $0.id == dayID }) else { return }
     self.dayID = dayID
+    dayNumber = queue.trip.days.first { $0.id == dayID }?.dayNumber ?? dayNumber
     let preference = preferences.preference(tripID: queue.server.id, dayID: dayID)
     mode = preference.mode == .bike && hasNoCycling ? .walk : preference.mode
     chosenOrigin = preference.origin
@@ -170,9 +215,11 @@ import Observation
 
   func setMode(_ mode: TravelMode) {
     guard mode != self.mode else { return }
+    // The mode left keeps the total it shows; the one picked is looked at again.
+    totalsPlan[self.mode] = plan
     self.mode = mode
     savePreference()
-    scheduleRoute()
+    routeTask = Task { await self.refreshRoute() }
   }
 
   /// An explicit start; nil goes back to the default.
@@ -183,21 +230,63 @@ import Observation
     scheduleRoute()
   }
 
-  /// A location fix, or the lack of one. The route looks again only once the
-  /// phone is 75 m from where its first leg was computed.
+  /// A location fix, or the lack of one. The first one draws the route; after
+  /// that only its first leg follows the phone (`follow`).
   func updateLocation(_ fix: LocationFix) {
     location = fix
     guard fix != routeLocation else { return }
-    if let was = routeLocation.coordinate, let here = fix.coordinate, RouteEstimate.haversine(was, here) < Self.refetchMeters { return }
+    guard routeLocation.coordinate != nil, fix.coordinate != nil else {
+      routeLocation = fix
+      followedAt = now()
+      scheduleRoute()
+      return
+    }
+    follow()
+  }
+
+  /// The route's first leg follows the phone: once it is 75 m from where that
+  /// leg was computed, at most every 30 s, and in the selected mode only.
+  private func follow() {
+    guard followTask == nil, let was = routeLocation.coordinate, let here = location.coordinate,
+      RouteEstimate.haversine(was, here) >= Self.refetchMeters
+    else { return }
+    let wait = Self.refetchSeconds - now().timeIntervalSince(followedAt)
+    followTask = Task {
+      if wait > 0 { await pause(.seconds(wait)) }
+      guard !Task.isCancelled else { return }
+      await refetchFirstLeg()
+      guard !Task.isCancelled else { return }
+      followTask = nil
+      // It kept moving meanwhile, and may stand still now: no other fix would say so.
+      follow()
+    }
+  }
+
+  private func refetchFirstLeg() async {
+    followedAt = now()
+    let fix = location
+    let mine = routeCount
+    let selected = mode
+    let origin = model.flatMap { OriginPolicy.resolve(explicit: chosenOrigin, location: fix, hotel: $0.hotel, stops: $0.stops) }
+    if let first = LiveRoute.legs(origin: origin, stops: stops).first, needsFetch(first.key(selected)) {
+      let leg = await cache.leg(from: first.from.coordinate, to: first.to.coordinate, mode: selected)
+      // The day, its start or its mode changed: a whole refresh is on its way.
+      guard mine == routeCount, selected == mode else { return }
+      legs[first.key(selected)] = leg
+    }
+    // Only now, so the route never goes blank between two fixes.
     routeLocation = fix
-    scheduleRoute()
+    forgetOldLegs()
   }
 
   /// From the app's network watcher. Back online sends the kept ticks.
   func setOffline(_ offline: Bool) {
     guard offline != isOffline else { return }
     isOffline = offline
-    guard !offline else { return }
+    guard !offline else {
+      scheduleRetry()
+      return
+    }
     scheduleRoute()
     Task { await self.flushTicks() }
   }
@@ -252,7 +341,10 @@ import Observation
   /// reorders, after them. A tick still waiting for it is dropped.
   func remove(stopID: String) {
     guard canReorder, stops.contains(where: { $0.id == stopID }) else { return }
-    if let mark = unsent.removeValue(forKey: stopID) { outbox.remove(mark) }
+    if let mark = unsent[stopID] {
+      outbox.remove(mark)
+      unsent[stopID] = nil
+    }
     queue.remove(stopID: stopID)
     scheduleRoute()
   }
@@ -264,14 +356,40 @@ import Observation
     scheduleRoute()
   }
 
-  /// Leaving the screen: a save still waiting goes now.
-  func leave() async { await queue.flush() }
+  /// Leaving the screen: a save still waiting goes now, and nothing is tried
+  /// again until it is back.
+  func leave() async {
+    isShowing = false
+    for task in [retryTask, followTask, throttleTask] { task?.cancel() }
+    (retryTask, followTask, throttleTask) = (nil, nil, nil)
+    await queue.flush()
+  }
+
+  /// Back in front after the background.
+  func resume() async {
+    isShowing = true
+    await reload()
+  }
+
+  /// The day shown is gone from the trip (removed in Overview, or elsewhere):
+  /// the one that took its place is shown, else the last. An empty day stays.
+  private func keepADay() {
+    let days = queue.trip.days.sorted { $0.dayNumber < $1.dayNumber }
+    guard !days.contains(where: { $0.id == dayID }) else {
+      dayNumber = days.first { $0.id == dayID }?.dayNumber ?? dayNumber
+      return
+    }
+    if let next = days.first(where: { $0.dayNumber >= dayNumber }) ?? days.last { select(dayID: next.id) }
+  }
 
   /// Reads the trip again. Unsaved reorders and unsent ticks stay on top. A
   /// trip that comes back also ends "offline" and sends the kept ticks.
   func reload() async {
     let marksBefore = markCount
-    guard let fresh = try? await client.trip(queue.server.id) else { return }
+    guard let fresh = try? await client.trip(queue.server.id) else {
+      scheduleRetry()
+      return
+    }
     queue.adopt(fresh)
     // The server answered, so the phone is not offline after all.
     isOffline = false
@@ -290,6 +408,7 @@ import Observation
     guard canEdit, !ReorderQueue.isBeingAdded(stopID), let stop = stops.first(where: { $0.id == stopID }), stop.status != status
     else { return }
     let mark = StopMark(
+      accountID: accountID(),
       tripID: queue.server.id,
       dayID: dayID,
       stopID: stopID,
@@ -320,8 +439,31 @@ import Observation
     await task.value
   }
 
+  /// What the outbox has for the account and trip. Another screen of the app
+  /// may have set a newer choice for a stop, or sent this one's.
+  private func readKept() {
+    let kept = outbox.marks(accountID: accountID(), tripID: queue.server.id, now: now())
+    let fresh = Dictionary(kept.map { ($0.stopID, $0) }) { _, newer in newer }
+    if fresh != unsent { unsent = fresh }
+  }
+
+  /// Ticks that could not be sent, and a trip that could not be read, are
+  /// tried again while the screen is up, with growing pauses.
+  private func scheduleRetry() {
+    guard isShowing, isOffline, retryTask == nil else { return }
+    let wait = Self.retryPause(after: retryCount)
+    retryCount += 1
+    retryTask = Task {
+      await pause(wait)
+      guard !Task.isCancelled else { return }
+      retryTask = nil
+      if unsent.isEmpty { await reload() } else { await flushTicks() }
+    }
+  }
+
   private func send(_ mark: StopMark, name: String) async {
-    // A later tick on the same stop took this one's place.
+    readKept()
+    // A later tick on the same stop took this one's place, or the account changed.
     guard unsent[mark.stopID] == mark else { return }
     do {
       let response = try await marks.mark(mark)
@@ -331,12 +473,14 @@ import Observation
       if unsent[mark.stopID] == mark { unsent[mark.stopID] = nil }
       lastMark = response
       isOffline = false
+      retryCount = 0
       await sendKept()
     } catch {
       switch StopMarkFailure(error) {
       case .offline:
         // Already in the outbox; it goes out with the next flush.
         isOffline = true
+        scheduleRetry()
       case .refused:
         outbox.remove(mark)
         takeBack(mark, name: name)
@@ -345,9 +489,10 @@ import Observation
   }
 
   private func sendKept() async {
-    let tripID = queue.server.id
-    guard !outbox.marks(tripID: tripID, now: now()).isEmpty else { return }
-    let result = await outbox.flush(tripID: tripID, using: marks)
+    readKept()
+    guard !unsent.isEmpty else { return }
+    let account = accountID()
+    let result = await outbox.flush(accountID: account, tripID: queue.server.id, using: marks) { self.accountID() == account }
     for answered in result.sent {
       let mark = answered.mark
       markCount += 1
@@ -361,6 +506,7 @@ import Observation
       takeBack(mark, name: stops.first { $0.id == mark.stopID }?.name ?? "")
     }
     isOffline = result.isOffline
+    if isOffline { scheduleRetry() } else { retryCount = 0 }
   }
 
   private func takeBack(_ mark: StopMark, name: String) {
@@ -375,10 +521,21 @@ import Observation
 
   // MARK: Route
 
-  /// Looks at the route again, soon. Legs already answered come from the
-  /// cache, so a reorder fetches only the legs it changed.
+  /// Looks at the route again, soon, in every mode. Legs already answered
+  /// come from the cache, so a reorder fetches only the legs it changed.
   func scheduleRoute() {
+    let plan = plan
+    for other in TravelMode.allCases where other != mode { totalsPlan[other] = plan }
     routeTask = Task { await self.refreshRoute() }
+  }
+
+  /// Keeps the legs the selected mode draws and the other modes' totals need.
+  private func forgetOldLegs() {
+    var wanted = Set(plan.map { $0.key(mode) })
+    for other in TravelMode.allCases where other != mode {
+      wanted.formUnion((totalsPlan[other] ?? plan).map { $0.key(other) })
+    }
+    legs = legs.filter { wanted.contains($0.key) }
   }
 
   /// Fetches the legs the route needs: the selected mode first, all its legs
@@ -389,8 +546,7 @@ import Observation
     let mine = routeCount
     let plan = plan
     let selected = mode
-    let wanted = Set(plan.flatMap { leg in TravelMode.allCases.map { leg.key($0) } })
-    legs = legs.filter { wanted.contains($0.key) }
+    forgetOldLegs()
 
     await withTaskGroup(of: (LegKey, RouteLeg).self) { group in
       for leg in plan where needsFetch(leg.key(selected)) {
@@ -404,19 +560,35 @@ import Observation
     }
 
     for other in TravelMode.allCases where other != selected && !(other == .bike && hasNoCycling) {
-      for leg in plan where needsFetch(leg.key(other)) {
+      for leg in totalsPlan[other] ?? plan where needsFetch(leg.key(other)) {
         guard mine == routeCount else { return }
         let answer = await cache.leg(from: leg.from.coordinate, to: leg.to.coordinate, mode: other)
         guard mine == routeCount else { return }
         legs[leg.key(other)] = answer
       }
     }
-    guard mine == routeCount, !hasNoCycling, Self.cyclingIsMissing(plan: plan, legs: legs) else { return }
+    let wait = await cache.throttleWait()
+    guard mine == routeCount else { return }
+    // Refused for now is not "none here": ask again before judging.
+    if let wait { askAgain(after: wait) }
+    guard wait == nil, !hasNoCycling, Self.cyclingIsMissing(plan: plan, legs: legs) else { return }
     hasNoCycling = true
     // A day kept on Bike from somewhere that had it.
     if mode == .bike {
       mode = .walk
       scheduleRoute()
+    }
+  }
+
+  /// The provider said to wait: what is an estimate for now is asked for once
+  /// the wait is over.
+  private func askAgain(after wait: TimeInterval) {
+    guard isShowing, throttleTask == nil, legs.values.contains(where: \.isEstimate) else { return }
+    throttleTask = Task {
+      await pause(.seconds(wait))
+      guard !Task.isCancelled else { return }
+      throttleTask = nil
+      await refreshRoute()
     }
   }
 

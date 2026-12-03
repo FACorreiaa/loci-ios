@@ -2,6 +2,7 @@ import Connect
 import CoreLocation
 import Foundation
 import LociConnectProto
+import Testing
 
 @testable import loci
 
@@ -68,7 +69,15 @@ actor ManualDelay {
   /// Ends every wait begun so far, once `count` waits in all have begun: a
   /// wait starts on its own task, a moment after the drop that asked for it.
   func fire(afterAsks count: Int) async {
-    while asked.count < count { try? await Task.sleep(for: .milliseconds(1)) }
+    var tries = 0
+    while asked.count < count {
+      tries += 1
+      guard tries < 4000 else {
+        Issue.record("Only \(asked.count) of \(count) waits were begun")
+        break
+      }
+      try? await Task.sleep(for: .milliseconds(1))
+    }
     let held = waiting
     waiting = []
     held.forEach { $0.resume() }

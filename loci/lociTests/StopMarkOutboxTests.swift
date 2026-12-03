@@ -7,7 +7,7 @@ import Testing
 
 struct StopMarkAPITests {
   @Test func requestCarriesTheStopTheStatusAndTheZone() {
-    let mark = StopMark(tripID: "t1", dayID: "d1", stopID: "s1", status: .skipped, markedAt: Date())
+    let mark = StopMark(accountID: "me", tripID: "t1", dayID: "d1", stopID: "s1", status: .skipped, markedAt: Date())
     let request = StopMarkAPI.request(for: mark, timezone: "Europe/Lisbon")
     #expect(request.tripID == "t1")
     #expect(request.dayID == "d1")
@@ -40,8 +40,14 @@ struct StopMarkAPITests {
     StopMarkOutbox(defaults: UserDefaults(suiteName: "stop-marks-\(UUID().uuidString)") ?? .standard)
   }
 
-  private func mark(_ stop: String, _ status: LiveStopStatus, after seconds: TimeInterval = 0, trip: String = "t1") -> StopMark {
-    StopMark(tripID: trip, dayID: "d1", stopID: stop, status: status, markedAt: start.addingTimeInterval(seconds))
+  private func mark(
+    _ stop: String,
+    _ status: LiveStopStatus,
+    after seconds: TimeInterval = 0,
+    trip: String = "t1",
+    account: String = "me"
+  ) -> StopMark {
+    StopMark(accountID: account, tripID: trip, dayID: "d1", stopID: stop, status: status, markedAt: start.addingTimeInterval(seconds))
   }
 
   @Test func theLastStatePerStopWins() {
@@ -51,8 +57,8 @@ struct StopMarkAPITests {
     outbox.put(mark("a", .open, after: 2))
     outbox.put(mark("a", .done, trip: "t2"))
 
-    #expect(outbox.marks(tripID: "t1", now: start).map(\.stopID).sorted() == ["a", "b"])
-    #expect(outbox.marks(tripID: "t1", now: start).first { $0.stopID == "a" }?.status == .open)
+    #expect(outbox.marks(accountID: "me", tripID: "t1", now: start).map(\.stopID).sorted() == ["a", "b"])
+    #expect(outbox.marks(accountID: "me", tripID: "t1", now: start).first { $0.stopID == "a" }?.status == .open)
     #expect(outbox.all(now: start).count == 3)
   }
 
@@ -82,12 +88,39 @@ struct StopMarkAPITests {
     outbox.put(mark("a", .done))
     outbox.put(mark("other trip", .done, trip: "t2"))
 
-    let result = await outbox.flush(tripID: "t1", using: marks.client)
+    let result = await outbox.flush(accountID: "me", tripID: "t1", using: marks.client)
     #expect(result.sent.map(\.mark.stopID) == ["a", "b"])
     #expect(await marks.sent.map(\.stopID) == ["a", "b"])
     #expect(result.sent.map(\.response.pointsAwarded) == [10, 0])
     #expect(!result.isOffline)
     #expect(outbox.all(now: start).map(\.tripID) == ["t2"])
+  }
+
+  @Test func twoAccountsKeepTheirOwnTickForTheSameStop() async {
+    let outbox = outbox()
+    let marks = FakeMarks()
+    outbox.put(mark("a", .done, account: "ana"))
+    outbox.put(mark("a", .skipped, after: 1, account: "rui"))
+    #expect(outbox.marks(accountID: "ana", tripID: "t1", now: start).map(\.status) == [.done])
+    #expect(outbox.marks(accountID: "rui", tripID: "t1", now: start).map(\.status) == [.skipped])
+
+    _ = await outbox.flush(accountID: "rui", tripID: "t1", using: marks.client)
+    #expect(await marks.sent.map(\.accountID) == ["rui"])
+    #expect(outbox.all(now: start).map(\.accountID) == ["ana"])
+  }
+
+  @Test func aFlushStopsWhenTheAccountChanges() async {
+    let outbox = outbox()
+    let marks = FakeMarks()
+    outbox.put(mark("a", .done))
+    outbox.put(mark("b", .done, after: 1))
+    var asked = 0
+    let result = await outbox.flush(accountID: "me", tripID: "t1", using: marks.client) {
+      asked += 1
+      return asked == 1
+    }
+    #expect(result.sent.map(\.mark.stopID) == ["a"])
+    #expect(outbox.all(now: start).map(\.stopID) == ["b"])
   }
 
   @Test func flushStopsWhileStillOfflineAndKeepsTheRest() async {
@@ -98,7 +131,7 @@ struct StopMarkAPITests {
     outbox.put(mark("b", .done, after: 1))
     outbox.put(mark("c", .done, after: 2))
 
-    let result = await outbox.flush(using: marks.client)
+    let result = await outbox.flush(accountID: "me", tripID: "t1", using: marks.client)
     #expect(result.sent.map(\.mark.stopID) == ["a"])
     #expect(result.isOffline)
     #expect(outbox.all(now: start).map(\.stopID) == ["b", "c"])
@@ -111,7 +144,7 @@ struct StopMarkAPITests {
     outbox.put(mark("a", .done))
     outbox.put(mark("b", .done, after: 1))
 
-    let result = await outbox.flush(using: marks.client)
+    let result = await outbox.flush(accountID: "me", tripID: "t1", using: marks.client)
     #expect(result.refused.map(\.stopID) == ["a"])
     #expect(result.sent.map(\.mark.stopID) == ["b"])
     #expect(outbox.all(now: start).isEmpty)

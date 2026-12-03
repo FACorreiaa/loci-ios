@@ -19,16 +19,26 @@ import Testing
     let outbox: StopMarkOutbox
     let preferences: OriginStore
     let cache: RouteLegCache
+    let clock: FakeClock
+    /// The waits before a retry and a refetch, in the test's hands.
+    let pause: ManualDelay
   }
 
-  private func rig(_ trip: Loci_Trip_TripDraft, like other: Rig? = nil) -> Rig {
+  /// The account signed in on the phone.
+  private final class Account {
+    var id = "me"
+  }
+
+  private func rig(_ trip: Loci_Trip_TripDraft, like other: Rig? = nil, account: Account? = nil) -> Rig {
     let suite = UserDefaults(suiteName: "live-day-store-\(UUID().uuidString)") ?? .standard
     let server = other?.server ?? FakeTripServer(trip)
     let marks = other?.marks ?? FakeMarks()
     let directions = other?.directions ?? FakeDirections()
     let outbox = other?.outbox ?? StopMarkOutbox(defaults: suite)
     let preferences = other?.preferences ?? OriginStore(defaults: suite)
-    let clock = FakeClock()
+    let clock = other?.clock ?? FakeClock()
+    let pause = ManualDelay()
+    let account = account ?? Account()
     let cache =
       other?.cache
       ?? RouteLegCache(directions: directions.closure, pacing: .init(limit: 10_000), now: { clock.now() }, sleep: { clock.sleep($0) })
@@ -40,9 +50,22 @@ import Testing
       cache: cache,
       preferences: preferences,
       outbox: outbox,
-      delay: { _ in }
+      accountID: { account.id },
+      delay: { _ in },
+      pause: pause.closure,
+      now: { clock.now() }
     )
-    return Rig(store: store, server: server, marks: marks, directions: directions, outbox: outbox, preferences: preferences, cache: cache)
+    return Rig(
+      store: store,
+      server: server,
+      marks: marks,
+      directions: directions,
+      outbox: outbox,
+      preferences: preferences,
+      cache: cache,
+      clock: clock,
+      pause: pause
+    )
   }
 
   /// a, b, c (and more), 1.1 km apart, with a hotel 1.1 km south of a.
@@ -96,28 +119,6 @@ import Testing
     await settle(rig.store)
     #expect(await rig.directions.count(.walk) == 6)
     #expect(rig.store.route.allSatisfy { $0.route != nil })
-  }
-
-  @Test func movingRefetchesOnlyTheFirstLegAndOnlyAfterSeventyFiveMetres() async {
-    let rig = rig(trip(["a", "b"]))
-    // 1.1 km south of a.
-    rig.store.updateLocation(.at(latitude: 38.7000, longitude: -9.1400))
-    await settle(rig.store)
-    #expect(rig.store.origin?.isMyLocation == true)
-    #expect(await rig.directions.count(.walk) == 2)
-
-    // About 50 m on: the dot moves, the route does not.
-    rig.store.updateLocation(.at(latitude: 38.70045, longitude: -9.1400))
-    await settle(rig.store)
-    #expect(rig.store.location == .at(latitude: 38.70045, longitude: -9.1400))
-    #expect(rig.store.origin?.latitude == 38.7000)
-    #expect(await rig.directions.count(.walk) == 2)
-
-    // About 100 m from where the first leg was computed: that leg alone.
-    rig.store.updateLocation(.at(latitude: 38.7009, longitude: -9.1400))
-    await settle(rig.store)
-    #expect(rig.store.origin?.latitude == 38.7009)
-    #expect(await rig.directions.count(.walk) == 3)
   }
 
   @Test func aFailedLegIsADashedEstimateAndIsAskedAgain() async throws {
@@ -377,12 +378,12 @@ import Testing
     // Before the server has said anything.
     #expect(rig.store.stops[0].status == .done)
     #expect(rig.store.plan.map(\.toStopID) == ["b", "c"])
-    #expect(rig.outbox.marks(tripID: "t1").map(\.stopID) == ["a"])
+    #expect(rig.outbox.marks(accountID: "me", tripID: "t1").map(\.stopID) == ["a"])
 
     await rig.marks.gate.open()
     await ticking.value
     #expect(await rig.marks.sent.map(\.status) == [.done])
-    #expect(rig.outbox.marks(tripID: "t1").isEmpty)
+    #expect(rig.outbox.marks(accountID: "me", tripID: "t1").isEmpty)
     #expect(rig.store.lastMark?.pointsAwarded == 10)
     #expect(rig.store.stops[0].status == .done)
     #expect(rig.store.notice == nil)
@@ -394,7 +395,7 @@ import Testing
     let first = Task { await rig.store.mark(stopID: "a", .skipped) }
     await rig.marks.gate.arrived(1)
     let second = Task { await rig.store.mark(stopID: "b", .done) }
-    #expect(await Support.eventually { rig.outbox.marks(tripID: "t1").count == 2 })
+    #expect(await Support.eventually { rig.outbox.marks(accountID: "me", tripID: "t1").count == 2 })
 
     await rig.marks.gate.open()
     await first.value
@@ -403,7 +404,7 @@ import Testing
     #expect(await rig.marks.sent.map(\.stopID) == ["a", "b"])
     #expect(rig.store.lastMark?.pointsAwarded == 10)
     #expect(rig.store.stops.map(\.status) == [.skipped, .done, .open])
-    #expect(rig.outbox.marks(tripID: "t1").isEmpty)
+    #expect(rig.outbox.marks(accountID: "me", tripID: "t1").isEmpty)
   }
 
   @Test func startDrawsTheFirstRouteAndSendsKeptTicks() async {
@@ -452,14 +453,14 @@ import Testing
     #expect(rig.store.isOffline)
     #expect(!rig.store.canReorder)
     #expect(rig.store.notice == nil)
-    #expect(rig.outbox.marks(tripID: "t1").count == 2)
+    #expect(rig.outbox.marks(accountID: "me", tripID: "t1").count == 2)
 
     await rig.marks.failAlways(nil)
     await rig.store.flushTicks()
     let sent = await rig.marks.sent
     #expect(sent.count == 2)
     #expect(sent.first { $0.stopID == "a" }?.status == .skipped)
-    #expect(rig.outbox.marks(tripID: "t1").isEmpty)
+    #expect(rig.outbox.marks(accountID: "me", tripID: "t1").isEmpty)
     #expect(!rig.store.isOffline)
     #expect(rig.store.stops.map(\.status) == [.skipped, .done, .open])
   }
@@ -472,7 +473,7 @@ import Testing
 
     #expect(rig.store.stops[0].status == .open)
     #expect(rig.store.notice == "Couldn't update A. It is back as it was.")
-    #expect(rig.outbox.marks(tripID: "t1").isEmpty)
+    #expect(rig.outbox.marks(accountID: "me", tripID: "t1").isEmpty)
     #expect(!rig.store.isOffline)
     #expect(rig.store.plan.map(\.toStopID) == ["a", "b", "c"])
   }
@@ -548,5 +549,186 @@ import Testing
     #expect(link.url.absoluteString.contains("&origin="))
     #expect(rig.store.appleRoute()?.destination.name == "B")
     #expect(rig.store.appleRoute()?.origin?.name == "Hotel Lisbon")
+  }
+}
+
+// MARK: - Moving
+
+extension LiveDayStoreTests {
+  @Test func movingRefetchesOnlyTheFirstLegAndOnlyAfterSeventyFiveMetres() async {
+    let rig = rig(trip(["a", "b"]))
+    // 1.1 km south of a.
+    rig.store.updateLocation(.at(latitude: 38.7000, longitude: -9.1400))
+    await settle(rig.store)
+    rig.clock.advance(30)
+    #expect(rig.store.origin?.isMyLocation == true)
+    #expect(await rig.directions.count(.walk) == 2)
+
+    // About 50 m on: the dot moves, the route does not.
+    rig.store.updateLocation(.at(latitude: 38.70045, longitude: -9.1400))
+    await settle(rig.store)
+    #expect(rig.store.location == .at(latitude: 38.70045, longitude: -9.1400))
+    #expect(rig.store.origin?.latitude == 38.7000)
+    #expect(await rig.directions.count(.walk) == 2)
+
+    // About 100 m from where the first leg was computed: that leg alone.
+    rig.store.updateLocation(.at(latitude: 38.7009, longitude: -9.1400))
+    await rig.store.followTask?.value
+    #expect(rig.store.origin?.latitude == 38.7009)
+    #expect(await rig.directions.count(.walk) == 3)
+  }
+
+  @Test func movingAsksInTheSelectedModeAloneAndThatModesTotalFollows() async {
+    let rig = rig(trip(["a", "b"]))
+    rig.store.updateLocation(.at(latitude: 38.7000, longitude: -9.1400))
+    await settle(rig.store)
+    #expect(await rig.directions.count(.car) == 2)
+
+    rig.clock.advance(30)
+    rig.store.updateLocation(.at(latitude: 38.7009, longitude: -9.1400))
+    await rig.store.followTask?.value
+    await settle(rig.store)
+    #expect(await rig.directions.count(.walk) == 3)
+    for mode in [TravelMode.bike, .car, .transit] {
+      #expect(await rig.directions.count(mode) == 2)
+      // Not blank: the total it had stays.
+      #expect(rig.store.totals(for: mode) != nil)
+    }
+
+    // Picking a mode looks at its first leg again, and at no other mode's.
+    rig.store.setMode(.car)
+    await settle(rig.store)
+    #expect(await rig.directions.count(.car) == 3)
+    #expect(await rig.directions.count(.bike) == 2)
+    #expect(rig.store.route.allSatisfy { $0.route?.isEstimate == false })
+
+    // A reorder refreshes every total: hotel-free route, so b first, then a.
+    rig.store.drop(stopID: "b", toIndex: 0)
+    await rig.store.leave()
+    await settle(rig.store)
+    #expect(await rig.directions.count(.bike) == 4)
+  }
+
+  @Test func movingAsksAtMostEveryThirtySecondsAndCatchesUpWhenThePhoneStops() async {
+    let rig = rig(trip(["a", "b"]))
+    rig.store.updateLocation(.at(latitude: 38.7000, longitude: -9.1400))
+    await settle(rig.store)
+
+    rig.clock.advance(10)
+    rig.store.updateLocation(.at(latitude: 38.7009, longitude: -9.1400))
+    // Further on before the wait is over, and then no more fixes.
+    rig.store.updateLocation(.at(latitude: 38.7020, longitude: -9.1400))
+    #expect(await Support.eventually { await rig.pause.asked == [.seconds(20)] })
+    #expect(await rig.directions.count(.walk) == 2)
+
+    let following = rig.store.followTask
+    await rig.pause.fire(afterAsks: 1)
+    await following?.value
+    #expect(await rig.directions.count(.walk) == 3)
+    #expect(rig.store.origin?.latitude == 38.7020)
+  }
+
+  @Test func aThrottledRouteShowsEstimatesAndIsAskedForAgainByItself() async {
+    let rig = rig(trip(["a"]))
+    await rig.directions.failNext([.throttled(after: 75)])
+    rig.store.updateLocation(.denied)
+    await rig.store.start()
+    await settle(rig.store)
+    #expect(rig.store.route.first?.route?.isEstimate == true)
+    // Refused for now is not "no cycling here".
+    #expect(!rig.store.hasNoCycling)
+    #expect(await rig.pause.asked == [.seconds(75)])
+
+    rig.clock.advance(75)
+    await rig.pause.fire(afterAsks: 1)
+    #expect(await Support.eventually { rig.store.route.first?.route?.isEstimate == false })
+  }
+}
+
+// MARK: - Kept ticks
+
+extension LiveDayStoreTests {
+  @Test func aKeptTickIsNeitherShownToNorSentByAnotherAccount() async {
+    let account = Account()
+    let first = rig(trip(), account: account)
+    await first.marks.failAlways(down)
+    await first.store.mark(stopID: "a", .done)
+    #expect(first.outbox.all(now: first.clock.now()).count == 1)
+
+    // Signed out, and in as someone else, on the same phone and trip.
+    account.id = "someone-else"
+    await first.marks.failAlways(nil)
+    let second = rig(trip(), like: first, account: account)
+    #expect(second.store.stops.map(\.status) == [.open, .open, .open])
+    await second.store.start()
+    // Nor by the first account's screen, still winding down.
+    await first.store.flushTicks()
+    #expect(await second.marks.sent.isEmpty)
+
+    // The first account again: shown, and sent.
+    account.id = "me"
+    let third = rig(trip(), like: first, account: account)
+    #expect(third.store.stops.map(\.status) == [.done, .open, .open])
+    await third.store.start()
+    #expect(await third.marks.sent.map(\.stopID) == ["a"])
+  }
+
+  @Test func keptTicksAreTriedAgainWhileTheScreenIsOpenWithGrowingPauses() async {
+    let rig = rig(trip())
+    await rig.store.start()
+    await rig.marks.failAlways(down)
+    await rig.store.mark(stopID: "a", .done)
+    #expect(await Support.eventually { await rig.pause.asked == [.seconds(5)] })
+
+    await rig.pause.fire(afterAsks: 1)
+    #expect(await Support.eventually { await rig.pause.asked == [.seconds(5), .seconds(10)] })
+    #expect(rig.store.isOffline)
+
+    // The server is back; nobody touches the phone.
+    await rig.marks.failAlways(nil)
+    await rig.pause.fire(afterAsks: 2)
+    #expect(await Support.eventually { await rig.marks.sent.map(\.stopID) == ["a"] })
+    #expect(await Support.eventually { !rig.store.isOffline })
+    #expect(rig.outbox.all(now: rig.clock.now()).isEmpty)
+    #expect(LiveDayStore.retryPause(after: 20) == .seconds(300))
+  }
+
+  @Test func nothingIsTriedAgainOnceTheScreenIsLeft() async {
+    let rig = rig(trip())
+    await rig.store.start()
+    await rig.marks.failAlways(down)
+    await rig.store.mark(stopID: "a", .done)
+    #expect(await Support.eventually { await rig.pause.asked.count == 1 })
+    await rig.store.leave()
+    await rig.marks.failAlways(nil)
+    await rig.pause.fire(afterAsks: 1)
+    for _ in 0..<200 { await Task.yield() }
+    #expect(await rig.marks.sent.isEmpty)
+    #expect(rig.outbox.all(now: rig.clock.now()).count == 1)
+  }
+
+  @Test func aNewerChoiceOnAnotherScreenReplacesAKeptTick() async {
+    let first = rig(trip())
+    await first.marks.failAlways(down)
+    await first.store.mark(stopID: "a", .done)
+
+    // The same trip, open in another tab of the app, still without a network.
+    let other = rig(trip(), like: first)
+    other.clock.advance(60)
+    await other.store.mark(stopID: "a", .skipped)
+
+    await first.marks.failAlways(nil)
+    await first.store.flushTicks()
+    #expect(await first.marks.sent.map(\.status) == [.skipped])
+    #expect(first.store.stops[0].status == .skipped)
+  }
+
+  @Test func comingBackToTheScreenReadsTheTripAgain() async {
+    let rig = rig(trip())
+    await rig.store.start()
+    await rig.store.leave()
+    await rig.server.editElsewhere { $0 = TripOrder.removing("b", from: $0) }
+    await rig.store.start()
+    #expect(rig.store.stops.map(\.id) == ["a", "c"])
   }
 }

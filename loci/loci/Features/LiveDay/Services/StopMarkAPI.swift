@@ -5,6 +5,8 @@ import LociConnectProto
 
 /// One tick: a stop of a trip day set to open, done or skipped.
 nonisolated struct StopMark: Codable, Equatable, Sendable {
+  /// Whose tick it is: the account signed in when it was made.
+  var accountID: String
   var tripID: String
   var dayID: String
   var stopID: String
@@ -80,7 +82,8 @@ nonisolated enum StopMarkAPI {
 
 /// Ticks the server has not answered for, kept on the phone from the moment
 /// they are set, so neither being offline nor a killed app loses one. One per
-/// stop: the last state wins.
+/// account and stop: the last state wins, whichever screen set it. A tick is
+/// read and sent only for the account that made it.
 nonisolated struct StopMarkOutbox: @unchecked Sendable {
   static let key = "loci_stop_mark_outbox"
   /// A tick nobody could send for this long is given up on.
@@ -95,7 +98,9 @@ nonisolated struct StopMarkOutbox: @unchecked Sendable {
     return fresh
   }
 
-  func marks(tripID: String, now: Date = Date()) -> [StopMark] { all(now: now).filter { $0.tripID == tripID } }
+  func marks(accountID: String, tripID: String, now: Date = Date()) -> [StopMark] {
+    all(now: now).filter { $0.accountID == accountID && $0.tripID == tripID }
+  }
 
   /// Keeps the tick, in place of any older one for the same stop.
   func put(_ mark: StopMark) {
@@ -122,13 +127,21 @@ nonisolated struct StopMarkOutbox: @unchecked Sendable {
     var isOffline = false
   }
 
-  /// Sends what is kept, oldest first. Stops at the first sign of being
-  /// offline. A tick is forgotten once answered for, unless a newer one for
+  /// Sends what the account has kept for the trip, oldest first. Stops at the
+  /// first sign of being offline, and when `isCurrent` says the account has
+  /// changed. A tick is forgotten once answered for, unless a newer one for
   /// the same stop came in meanwhile.
-  func flush(tripID: String? = nil, using client: StopMarkClient) async -> Flush {
+  func flush(
+    accountID: String,
+    tripID: String,
+    using client: StopMarkClient,
+    while isCurrent: () -> Bool = { true }
+  ) async -> Flush {
     var result = Flush()
-    let waiting = (tripID.map { marks(tripID: $0) } ?? all()).sorted { $0.markedAt < $1.markedAt }
-    for mark in waiting {
+    for mark in marks(accountID: accountID, tripID: tripID).sorted(by: { $0.markedAt < $1.markedAt }) {
+      guard isCurrent() else { return result }
+      // Replaced by a newer choice while the one before it was being sent.
+      guard all().contains(mark) else { continue }
       do {
         let response = try await client.mark(mark)
         remove(mark)
@@ -149,5 +162,7 @@ nonisolated struct StopMarkOutbox: @unchecked Sendable {
     if let data = try? JSONEncoder().encode(marks) { defaults.set(data, forKey: Self.key) }
   }
 
-  private static func sameStop(_ a: StopMark, _ b: StopMark) -> Bool { a.tripID == b.tripID && a.stopID == b.stopID }
+  private static func sameStop(_ a: StopMark, _ b: StopMark) -> Bool {
+    a.accountID == b.accountID && a.tripID == b.tripID && a.stopID == b.stopID
+  }
 }
