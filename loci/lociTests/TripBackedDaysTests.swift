@@ -199,12 +199,6 @@ struct DaySuggestionsTests {
       add: { _, day, stop, after, _ throws(TripRPCError) in
         await calls.add("add:\(stop.name)->\(day) after \(after ?? "-")")
         return current
-      },
-      setStopNote: { _, stop, note, version throws(TripRPCError) in
-        await calls.add("note:\(stop):\(note):v\(version)")
-        var next = current
-        next.version = version + 1
-        return next
       }
     )
   }

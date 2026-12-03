@@ -160,67 +160,7 @@ import Testing
 
   private var plain: Loci_Trip_TripDraft { Self.trip(days: [[Self.stop("a", note: "old")], [Self.stop("b")]]) }
 
-  // MARK: Session (result page)
-
-  private actor Log {
-    var calls: [String] = []
-
-    func add(_ call: String) { calls.append(call) }
-  }
-
-  private func editClient(_ log: Log, current: Loci_Trip_TripDraft, error: TripRPCError? = nil) -> TripEditClient {
-    let unused = TripRPCError(code: nil, message: "unused")
-    return TripEditClient(
-      trip: { _ throws(TripRPCError) in
-        await log.add("get")
-        var latest = current
-        latest.version = 9
-        return latest
-      },
-      tripForSession: { _ throws(TripRPCError) in nil },
-      reorder: { _, _, _, _ throws(TripRPCError) in throw unused },
-      move: { _, _, _, _, _ throws(TripRPCError) in throw unused },
-      remove: { _, _, _ throws(TripRPCError) in throw unused },
-      add: { _, _, _, _, _ throws(TripRPCError) in throw unused },
-      setStopNote: { _, stop, note, version throws(TripRPCError) in
-        await log.add("note \(stop) \(note) v\(version)")
-        if let error { throw error }
-        var next = current
-        next.version = version + 1
-        return next
-      }
-    )
-  }
-
-  @Test func setNoteSendsCurrentVersionAndAdopts() async {
-    let log = Log()
-    let session = TripEditSession(client: editClient(log, current: plain))
-    await session.load(tripID: "trip-1", sessionID: nil)
-    // load found version 9
-    let stuck = await session.setNote(stopID: "a", note: "new")
-    #expect(stuck)
-    #expect(await log.calls == ["get", "note a new v9"])
-    #expect(session.trip?.version == 10)
-  }
-
-  @Test func setNoteConflictReloadsAndSetsNotice() async {
-    let log = Log()
-    let conflict = TripRPCError(code: .failedPrecondition, message: "version conflict")
-    let session = TripEditSession(client: editClient(log, current: plain, error: conflict))
-    await session.load(tripID: "trip-1", sessionID: nil)
-    let stuck = await session.setNote(stopID: "a", note: "new")
-    #expect(!stuck)
-    #expect(await log.calls == ["get", "note a new v9", "get"])
-    #expect(session.notice == TripEditSession.conflictNotice)
-  }
-
   @Test func unchangedNoteSendsNothing() async {
-    let log = Log()
-    let session = TripEditSession(client: editClient(log, current: plain))
-    await session.load(tripID: "trip-1", sessionID: nil)
-    #expect(await session.setNote(stopID: "a", note: "old") == false)
-    #expect(await log.calls == ["get"])
-
     let server = Server()
     let page = Page(plain)
     #expect(await actions(page, tracking(server)).setNote(stopID: "a", note: "old") == .unchanged)
