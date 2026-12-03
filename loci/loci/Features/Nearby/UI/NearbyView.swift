@@ -206,6 +206,7 @@ struct NearbyList: View {
   let walk: NearbyWalk
   let radiusKm: Int
   let onRetry: () -> Void
+  @State private var addingToTrip: Loci_Poi_POIDetailedInfo?
 
   /// "1.2 km": the server's kilometres, kept in kilometres like the radius picker.
   static func distance(_ km: Double) -> String {
@@ -248,6 +249,8 @@ struct NearbyList: View {
             }
           }
           .listRowBackground(selectedID == poi.stableID ? Color.lociSage : Color.lociCard)
+          .contextMenu { Button("Add to trip", systemImage: "suitcase") { addingToTrip = poi } }
+          .accessibilityAction(named: "Add to trip") { addingToTrip = poi }
           .id(poi.stableID)
         }
       }
@@ -258,6 +261,7 @@ struct NearbyList: View {
         guard let id else { return }
         withAnimation(LociTheme.selectionSettle) { proxy.scrollTo(id, anchor: .top) }
       }
+      .sheet(item: $addingToTrip) { AddToTripSheet(stop: $0, cityName: "") }
     }
   }
 }

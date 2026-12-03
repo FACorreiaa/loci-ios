@@ -3,70 +3,105 @@ import SwiftProtobuf
 import SwiftUI
 
 /// Trips (web: /trips). TripService.ListTrips; rows open the editor (/trips/:id).
+/// With trip tracking on the server it adds Kept, Drafts and Recently deleted
+/// chips and row actions; otherwise it is the plain list.
 public struct TripsView: View {
-  @State private var trips: [Loci_Trip_TripDraft] = []
-  @State private var loaded: Loaded<Loci_Trip_ListTripsResponse>?
-  @State private var isLoading = true
-  @State private var error: String?
+  @State private var store = TripsListStore(client: .live, tracking: .shared, toasts: .shared)
+  @State private var renaming: Loci_Trip_TripDraft?
 
   public init() {}
 
   public var body: some View {
+    @Bindable var store = store
     List {
+      if store.showsChips {
+        Section {
+          Picker("Show", selection: $store.filter) {
+            Text("Kept").tag(TripsListStore.Filter.kept)
+            Text("Drafts").tag(TripsListStore.Filter.drafts)
+            Text("Recently deleted").tag(TripsListStore.Filter.deleted)
+          }
+          .pickerStyle(.segmented)
+        }
+        .listRowBackground(Color.clear)
+      }
       if let today = todayTrip {
         Section { TodayBand(trip: today.trip, day: today.day) }.listRowBackground(Color.clear).listRowInsets(EdgeInsets())
       }
-      if let loaded, loaded.staleSince != nil {
+      if let loaded = store.loaded, loaded.staleSince != nil {
         Section { CacheChip(loaded: loaded) }.listRowBackground(Color.clear)
       }
-      ForEach(trips, id: \.id) { trip in
-        NavigationLink(value: AppRoute.trip(id: trip.id)) {
-          VStack(alignment: .leading, spacing: 3) {
-            Text(trip.title.isEmpty ? trip.cityName : trip.title).font(.lociHeadline()).foregroundStyle(Color.lociInk)
-            HStack {
-              Text(trip.cityName)
-              Text("^[\(trip.days.count) day](inflect: true)")
-              if trip.hasUpdatedAt { Text(trip.updatedAt.date, style: .date) }
-            }
-            .lociCoordStyle(10)
-            if trip.hasOwner {
-              Text("Planning with \(trip.owner.shownName)").font(.lociCaption()).foregroundStyle(Color.lociMutedInk)
-            }
-          }
+      Section {
+        ForEach(store.trips, id: \.id) { trip in row(trip) }
+      } footer: {
+        if store.showsChips, store.filter == .deleted, !store.trips.isEmpty {
+          Text("Deleted trips are removed after 30 days.")
         }
       }
     }
     .overlay {
-      if !isLoading, trips.isEmpty {
-        LociEmptyState(title: "No trips yet", message: "Save an itinerary or a compare result and it lands here.")
-      }
+      if !store.isLoading, store.trips.isEmpty { emptyState }
     }
     .settingsStyle("My trips")
     .refreshable { await load() }
-    .errorAlert($error)
-    .task { await load() }
+    .errorAlert(Binding(get: { store.error }, set: { if $0 == nil { store.clearError() } }))
+    .alert(
+      "Trip changed",
+      isPresented: Binding(get: { store.notice != nil }, set: { if !$0 { store.clearNotice() } })
+    ) {
+      Button("OK") { store.clearNotice() }
+    } message: {
+      Text(store.notice ?? "")
+    }
+    .sheet(item: $renaming) { trip in
+      RenameTripSheet(trip: trip) { title in Task { await store.rename(trip, to: title) } }
+    }
+    .task(id: store.loadKey) { await load() }
+    // A trip mutation, from a row here or another page (the editor's delete,
+    // Undo, history restore): the only trigger that reloads the rows.
+    .onChange(of: TripListChanges.shared.count) { Task { await load() } }
   }
 
-  /// The phone's copy first, then the server; offline keeps the copy and says so.
-  private func load() async {
-    isLoading = trips.isEmpty
-    var request = Loci_Trip_ListTripsRequest()
-    request.pagination.page = 1
-    request.pagination.pageSize = 50
-    request.includeMember = true
-    let sent = request
-    loaded = await cacheThrough(Loci_Trip_ListTripsResponse.self, kind: .trips, id: "all", onCached: { trips = $0.value.trips }) {
-      try await rpc("Could not load your trips.", sent) { await TripAPI.client.listTrips(request: $0, headers: [:]) }
+  @ViewBuilder private var emptyState: some View {
+    if store.showsChips, store.filter == .drafts {
+      LociEmptyState(title: "No drafts", message: "Trips you start but do not keep show up here.")
+    } else if store.showsChips, store.filter == .deleted {
+      LociEmptyState(title: "Nothing deleted", message: "Trips you delete stay here for 30 days.")
+    } else {
+      LociEmptyState(title: "No trips yet", message: "Save an itinerary or a compare result and it lands here.")
     }
-    if let value = loaded?.value { trips = value.trips } else if case .missing(let reason) = loaded { error = reason.userMessage }
-    if case .fresh = loaded { TripPrefetch.scheduleIfNeeded(trips: trips) }
-    isLoading = false
-    await TripDayActivityController.shared.adoptIfRunning(trips: trips)
+  }
+
+  @ViewBuilder private func row(_ trip: Loci_Trip_TripDraft) -> some View {
+    if store.showsChips, store.filter == .deleted {
+      // The row opens nothing, so Restore is a visible button as well as the swipe.
+      HStack {
+        content(trip)
+        Spacer()
+        Button("Restore") { Task { await store.restore(trip) } }
+          .buttonStyle(.borderless)
+          .tint(Color.lociForest)
+      }
+      .swipeActions(edge: .trailing) {
+        Button("Restore", systemImage: "arrow.uturn.backward") { Task { await store.restore(trip) } }.tint(Color.lociForest)
+      }
+    } else {
+      NavigationLink(value: AppRoute.trip(id: trip.id)) { content(trip) }
+        .tripRowActions(for: trip, store: store, renaming: $renaming)
+    }
+  }
+
+  private func content(_ trip: Loci_Trip_TripDraft) -> some View { TripRowLabel(trip: trip) }
+
+  private func load() async {
+    await store.load()
+    if store.allIsFresh { TripPrefetch.scheduleIfNeeded(trips: store.allTrips) }
+    await TripDayActivityController.shared.adoptIfRunning(trips: store.allTrips)
   }
 
   /// The first cached trip with a non-travel day dated today.
   private var todayTrip: (trip: Loci_Trip_TripDraft, day: Loci_Trip_TripDay)? {
-    for trip in trips {
+    for trip in store.allTrips {
       if let day = DayTimeline.today(in: trip) { return (trip, day) }
     }
     return nil

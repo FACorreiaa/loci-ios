@@ -177,7 +177,7 @@ struct AddToTripTests {
   // MARK: - Store
 
   @MainActor @Test func storePicksTheFirstTripAndDayAndKeepsTheDayAcrossAdds() async {
-    let store = AddToTripStore(poi: place(), cityName: "Lisbon", service: PreviewAddToTripService(trips: [trip(version: 1)]))
+    let store = isolatedStore(PreviewAddToTripService(trips: [trip(version: 1)]))
     await store.load()
     #expect(store.selectedTripID == "trip-1")
     #expect(store.selectedDayNumber == 1)
@@ -189,12 +189,90 @@ struct AddToTripTests {
   }
 
   @MainActor @Test func storeCreatesATripWhenThereAreNone() async {
-    let store = AddToTripStore(poi: place(), cityName: "Lisbon", service: PreviewAddToTripService(trips: []))
+    let store = isolatedStore(PreviewAddToTripService(trips: []))
     await store.load()
     #expect(store.trips.isEmpty)
     #expect(await store.createTrip(userID: nil))
     #expect(store.added?.dayNumber == 1)
     #expect(store.trips.first?.title == "Lisbon trip")
+  }
+
+  // MARK: - Kept first, and the lists after an add
+
+  /// A client that only lists; every other RPC fails.
+  private func stubClient(list: @escaping @Sendable (Loci_Trip_TripListFilter, Bool) async -> [Loci_Trip_TripDraft]) -> TripTrackingClient {
+    let unused = TripRPCError(code: nil, message: "unused")
+    return TripTrackingClient(
+      list: { filter, member throws(TripRPCError) in await list(filter, member) },
+      get: { _ throws(TripRPCError) in throw unused },
+      setKept: { _, _ throws(TripRPCError) in throw unused },
+      rename: { _, _, _ throws(TripRPCError) in throw unused },
+      delete: { _ throws(TripRPCError) in throw unused },
+      restoreDeleted: { _ throws(TripRPCError) in throw unused },
+      addDay: { _, _, _ throws(TripRPCError) in throw unused },
+      removeDay: { _, _, _ throws(TripRPCError) in throw unused },
+      setStopNote: { _, _, _, _ throws(TripRPCError) in throw unused },
+      versions: { _ throws(TripRPCError) in throw unused },
+      restoreVersion: { _, _, _ throws(TripRPCError) in throw unused },
+      copy: { _ throws(TripRPCError) in throw unused }
+    )
+  }
+
+  /// A store whose lists, cache and signal are its own, so a test touches no shared state.
+  @MainActor private func isolatedStore(_ service: AddToTripService) -> AddToTripStore {
+    let cache = LocalCache(root: FileManager.default.temporaryDirectory.appending(path: "loci-addtrip-\(UUID().uuidString)"))
+    let client = stubClient { _, _ in [] }
+    return AddToTripStore(poi: place(), cityName: "Lisbon", service: service, client: client, cache: cache, changes: TripListChanges())
+  }
+
+  private func kept(_ id: String) -> Loci_Trip_TripDraft {
+    var trip = trip()
+    trip.id = id
+    trip.savedAt = .init(date: Date(timeIntervalSince1970: 1_790_000_000))
+    return trip
+  }
+
+  private func draft(_ id: String) -> Loci_Trip_TripDraft {
+    var trip = trip()
+    trip.id = id
+    return trip
+  }
+
+  @MainActor @Test func keptTripsSortFirst() async {
+    let service = PreviewAddToTripService(trips: [draft("d1"), kept("k1"), draft("d2"), kept("k2")])
+    let store = isolatedStore(service)
+    await store.load()
+    #expect(store.trips.map(\.id) == ["k1", "k2", "d1", "d2"])
+    #expect(store.selectedTripID == "k1")
+  }
+
+  /// "all" is written by the time the signal fires, and the signal fires once.
+  @MainActor @Test func addInvalidatesFilteredLists() async throws {
+    let cache = LocalCache(root: FileManager.default.temporaryDirectory.appending(path: "loci-addtrip-\(UUID().uuidString)"))
+    let changes = TripListChanges()
+    var stale = Loci_Trip_ListTripsResponse()
+    stale.trips = [draft("d1")]
+    try await cache.put(stale, kind: .trips, id: "drafts")
+    try await cache.put(stale, kind: .trips, id: "kept-own")
+    try await cache.put(stale, kind: .trips, id: "all")
+
+    let refreshed = Recorder()
+    let client = stubClient { filter, member in
+      await refreshed.record(filter == .unspecified && member, signalCount: changes.count)
+      return [kept("k1")]
+    }
+    let service = PreviewAddToTripService(trips: [trip(version: 1)])
+    let store = AddToTripStore(poi: place(), cityName: "Lisbon", service: service, client: client, cache: cache, changes: changes)
+    await store.load()
+    let before = changes.count
+    #expect(await store.add())
+
+    #expect(await cache.get(Loci_Trip_ListTripsResponse.self, kind: .trips, id: "drafts") == nil)
+    #expect(await cache.get(Loci_Trip_ListTripsResponse.self, kind: .trips, id: "kept-own") == nil)
+    let all = await cache.get(Loci_Trip_ListTripsResponse.self, kind: .trips, id: "all")
+    #expect(all?.value.trips.map(\.id) == ["k1"])
+    #expect(await refreshed.calls == [Recorder.Call(isAll: true, signalCount: before)])
+    #expect(changes.count == before + 1)
   }
 
   // MARK: - Edit trip CTA
@@ -265,4 +343,15 @@ private final class ScriptedTripService: AddToTripService, @unchecked Sendable {
   }
 
   func createTrip(_ request: Loci_Trip_SaveTripRequest) async throws -> Loci_Trip_TripDraft { request.trip }
+}
+
+private actor Recorder {
+  struct Call: Equatable {
+    let isAll: Bool
+    let signalCount: Int
+  }
+
+  private(set) var calls: [Call] = []
+
+  func record(_ isAll: Bool, signalCount: Int) { calls.append(Call(isAll: isAll, signalCount: signalCount)) }
 }

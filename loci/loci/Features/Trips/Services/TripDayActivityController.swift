@@ -53,6 +53,13 @@ import UserNotifications
   private let fences = POIProximityMonitor(name: POIProximityMonitor.tripDayName)
 
   var isRunning: Bool { running != nil }
+
+  /// The trip of the day on the Lock Screen: the adopted one, or the one only
+  /// recorded so far (after a relaunch, before the lists adopt it).
+  var runningTripID: String? {
+    running?.tripId ?? UserDefaults.standard.string(forKey: Self.runningKey).flatMap(RunningRecord.init(raw:))?.tripId
+  }
+
   var liveActivitiesEnabled: Bool { ActivityAuthorizationInfo().areActivitiesEnabled }
 
   init() {

@@ -44,6 +44,15 @@ struct TripEditorView: View {
   @State private var commentAbout = ""
   /// A trip brief's `?swap=<stop>`: the stop to open the swap picker on, once.
   @State private var swapStopID: String?
+  /// Trip tracking: rename, history, delete, a stop's note and removing a day.
+  @State private var isRenamingTrip = false
+  /// What was typed in a sheet whose save failed; the sheet comes back with it once the alert is gone.
+  @State private var renameDraft: String?
+  @State private var pendingDraft: PendingDraft?
+  @State private var isShowingHistory = false
+  @State private var isConfirmingDelete = false
+  @State private var noting: TripEditorTrackingPresentations.NoteTarget?
+  @State private var removingDay: Loci_Trip_TripDay?
   @Environment(\.dismiss) private var dismiss
   private let tripActions: TripActionService = ConnectTripActionService()
 
@@ -65,6 +74,11 @@ struct TripEditorView: View {
     self.expandsPreferences = expandsPreferences
     _trip = State(initialValue: trip)
     _checklist = State(initialValue: checklist ?? TripChecklistStore(tripID: tripID))
+  }
+
+  enum PendingDraft {
+    case rename(String)
+    case note(String, String)
   }
 
   enum PickerTarget: Identifiable {
@@ -138,6 +152,9 @@ struct TripEditorView: View {
             .disabled(!canEdit)
           StayTransportSections(trip: trip, model: transport)
           ForEach(trip.days, id: \.id) { day in daySection(day, trip: trip) }
+          if isEditing, canEditDays(trip) {
+            Section { Button("Add day", systemImage: "plus") { enqueue { handle(await actions.addDay()) } } }
+          }
           if trip.hasStopChecks { CheckSourceNote() }
           if !trip.legs.isEmpty { legsSection(trip.legs) }
           TripExportSection(trip: trip, isPro: side.isPro)
@@ -160,6 +177,20 @@ struct TripEditorView: View {
       if let trip, !isOffline, isOwner {
         ToolbarItem(placement: .secondaryAction) { TripShareMenu(trip: trip).id(trip.id) }
       }
+      if let trip, !isOffline, canTrack(trip) {
+        ToolbarItem(placement: .secondaryAction) {
+          Button("Rename", systemImage: "pencil") {
+            renameDraft = nil
+            isRenamingTrip = true
+          }
+        }
+        ToolbarItem(placement: .secondaryAction) {
+          Button("History", systemImage: "clock.arrow.circlepath") { isShowingHistory = true }
+        }
+        ToolbarItem(placement: .secondaryAction) {
+          Button("Delete trip", systemImage: "trash", role: .destructive) { isConfirmingDelete = true }
+        }
+      }
       // A co-planner's asks become suggestions for the owner.
       if canChange, !isOffline {
         ToolbarItem(placement: .primaryAction) {
@@ -177,6 +208,22 @@ struct TripEditorView: View {
         )
       }
     }
+    .tripEditorTrackingPresentations(
+      TripEditorTrackingPresentations(
+        trip: trip,
+        isRenaming: $isRenamingTrip,
+        renameDraft: renameDraft,
+        isShowingHistory: $isShowingHistory,
+        isConfirmingDelete: $isConfirmingDelete,
+        noting: $noting,
+        removingDay: $removingDay,
+        onRename: { title in enqueue { handle(await actions.rename(to: title), draft: .rename(title)) } },
+        onRestored: { next in Task { await adopt(next, touchesLists: true) } },
+        onNote: { stopID, note in enqueue { handle(await actions.setNote(stopID: stopID, note: note), draft: .note(stopID, note)) } },
+        onRemoveDay: { day in enqueue { handle(await actions.removeDay(dayID: day.id)) } },
+        onDelete: { enqueue { handle(await actions.delete { dismiss() }) } }
+      )
+    )
     .alert("Rename stop", isPresented: $isRenaming, presenting: renaming) { stop in
       TextField("Name", text: $renameText)
       Button("Cancel", role: .cancel) {}
@@ -199,6 +246,8 @@ struct TripEditorView: View {
       }
     }
     .errorAlert($error)
+    .onChange(of: hasConflict) { presentPendingDraft() }
+    .onChange(of: error) { presentPendingDraft() }
     .errorAlert($checklist.error)
     .task { await load() }
     .askLociContext(AskLociScreen(screen: "trip_detail", trips: [tripID]))
@@ -258,6 +307,9 @@ struct TripEditorView: View {
           }
         }
         .swipeActions(edge: .leading) {
+          if canTrack(trip) {
+            Button("Note") { noting = .init(stop: stop) }.tint(.lociCoral)
+          }
           if canEdit {
             Button("Rename") {
               renameText = stop.name
@@ -305,6 +357,13 @@ struct TripEditorView: View {
           .buttonStyle(.borderless)
           .disabled(walkDay.stops.isEmpty)
           .accessibilityLabel("Walk day \(day.dayNumber)")
+        if isEditing, canEditDays(trip) {
+          Button("Remove day", systemImage: "minus.circle") { removingDay = day }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.borderless)
+            .disabled(!TripEditorGate.canRemoveDay(trip: trip))
+            .accessibilityLabel("Remove day \(day.dayNumber)")
+        }
         if DayTimeline.today(in: trip)?.id == day.id {
           Spacer()
           TodayControls(trip: trip, day: day).textCase(nil)
@@ -353,13 +412,19 @@ struct TripEditorView: View {
 
   /// GetTrip through the cache; also what the conflict alert's Reload runs.
   private func reload() async {
+    let old = trip
     var request = Loci_Trip_GetTripRequest()
     request.tripID = tripID
     let sent = request
     loaded = await cacheThrough(Loci_Trip_TripDraft.self, kind: .trip, id: tripID, onCached: { trip = $0.value }) {
       try await rpc("Could not load the trip.", sent) { await TripAPI.client.getTrip(request: $0, headers: [:]) }
     }
-    if let value = loaded?.value { trip = value } else if case .missing(let reason) = loaded { error = reason.userMessage }
+    if let value = loaded?.value {
+      trip = value
+      await actions.syncLists(from: old, to: value)
+    } else if case .missing(let reason) = loaded {
+      error = reason.userMessage
+    }
   }
 
   /// Edits need the server; a copy the server has not confirmed is read-only.
@@ -381,14 +446,6 @@ struct TripEditorView: View {
   /// The server sets `owner` only when someone else reads the trip: here, a member.
   private var isOwner: Bool { !(trip?.hasOwner ?? false) }
 
-  /// Take the server's trip as the new truth; the copy follows it.
-  private func adopt(_ next: Loci_Trip_TripDraft) async {
-    trip = next
-    loaded = .fresh(next)
-    guard !isOffline else { return }
-    try? await LocalCache.shared.put(next, kind: .trip, id: tripID)
-  }
-
   // MARK: - Edits
 
   /// Run an edit and adopt the trip the server returns; a stale `baseVersion`
@@ -408,45 +465,6 @@ struct TripEditorView: View {
         self.error = error.message
       }
     }
-  }
-
-  // MARK: - Plan (dates, stays, flights)
-
-  private func setDates(_ start: String, _ end: String) async {
-    guard let trip else { return }
-    var request = Loci_Trip_SetTripDatesRequest()
-    request.tripID = trip.id
-    request.startDate = start
-    request.endDate = end
-    request.baseVersion = trip.version
-    await apply("Could not save the dates.", request) { await TripAPI.client.setTripDates(request: $0, headers: [:]) }
-  }
-
-  private func setStay(_ stay: Loci_Trip_TripStay) async {
-    guard let trip else { return }
-    var request = Loci_Trip_SetStayRequest()
-    request.tripID = trip.id
-    request.stay = stay
-    request.baseVersion = trip.version
-    await apply("Could not save the hotel.", request) { await TripAPI.client.setStay(request: $0, headers: [:]) }
-  }
-
-  private func addFlight(_ flight: Loci_Trip_TripFlight) async {
-    guard let trip else { return }
-    var request = Loci_Trip_AddFlightRequest()
-    request.tripID = trip.id
-    request.flight = flight
-    request.baseVersion = trip.version
-    await apply("Could not save the flight.", request) { await TripAPI.client.addFlight(request: $0, headers: [:]) }
-  }
-
-  private func removeFlight(_ id: String) async {
-    guard let trip else { return }
-    var request = Loci_Trip_RemoveFlightRequest()
-    request.tripID = trip.id
-    request.flightID = id
-    request.baseVersion = trip.version
-    await apply("Could not remove the flight.", request) { await TripAPI.client.removeFlight(request: $0, headers: [:]) }
   }
 
   /// Preference edits run one after another: each needs the `version` the
@@ -563,6 +581,85 @@ struct TripEditorView: View {
 }
 
 extension TripEditorView {
+  /// The new trip-tracking controls: owner-only, confirmed, on a server that has them.
+  private func canTrack(_ trip: Loci_Trip_TripDraft) -> Bool {
+    !isOffline && TripEditorGate.canTrack(trip: trip, support: TripTrackingStore.shared.support, isConfirmed: isConfirmed)
+  }
+
+  private func canEditDays(_ trip: Loci_Trip_TripDraft) -> Bool {
+    !isOffline && TripEditorGate.canEditDays(trip: trip, support: TripTrackingStore.shared.support, isConfirmed: isConfirmed)
+  }
+
+  private var actions: TripEditorActions {
+    TripEditorActions(current: { self.trip }, adopt: { await adopt($0) }, reload: { await reload() })
+  }
+
+  /// A conflict has reloaded the trip and says so; a failure is shown.
+  /// `draft` is what a sheet had typed; it comes back once the alert is dismissed.
+  private func handle(_ outcome: TripEditorActions.Outcome, draft: PendingDraft? = nil) {
+    switch outcome {
+    case .conflict: hasConflict = true
+    case .failed(let message): error = message
+    case .done, .unchanged: break
+    }
+    // Only a failed save that has typed text sets it; no other failure clears it.
+    if outcome.keepsDraft, let draft { pendingDraft = draft }
+  }
+
+  /// A sheet whose save failed returns with the typed text, applied to the
+  /// trip as just reloaded.
+  private func presentPendingDraft() {
+    guard let draft = pendingDraft, !hasConflict, error == nil else { return }
+    pendingDraft = nil
+    switch draft {
+    case .rename(let title):
+      renameDraft = title
+      isRenamingTrip = true
+    case let .note(stopID, text):
+      guard let stop = trip?.days.flatMap(\.stops).first(where: { $0.id == stopID }) else { return }
+      noting = .init(stop: stop, draft: text)
+    }
+  }
+
+  // MARK: - Plan (dates, stays, flights)
+
+  private func setDates(_ start: String, _ end: String) async {
+    guard let trip else { return }
+    var request = Loci_Trip_SetTripDatesRequest()
+    request.tripID = trip.id
+    request.startDate = start
+    request.endDate = end
+    request.baseVersion = trip.version
+    await apply("Could not save the dates.", request) { await TripAPI.client.setTripDates(request: $0, headers: [:]) }
+  }
+
+  private func setStay(_ stay: Loci_Trip_TripStay) async {
+    guard let trip else { return }
+    var request = Loci_Trip_SetStayRequest()
+    request.tripID = trip.id
+    request.stay = stay
+    request.baseVersion = trip.version
+    await apply("Could not save the hotel.", request) { await TripAPI.client.setStay(request: $0, headers: [:]) }
+  }
+
+  private func addFlight(_ flight: Loci_Trip_TripFlight) async {
+    guard let trip else { return }
+    var request = Loci_Trip_AddFlightRequest()
+    request.tripID = trip.id
+    request.flight = flight
+    request.baseVersion = trip.version
+    await apply("Could not save the flight.", request) { await TripAPI.client.addFlight(request: $0, headers: [:]) }
+  }
+
+  private func removeFlight(_ id: String) async {
+    guard let trip else { return }
+    var request = Loci_Trip_RemoveFlightRequest()
+    request.tripID = trip.id
+    request.flightID = id
+    request.baseVersion = trip.version
+    await apply("Could not remove the flight.", request) { await TripAPI.client.removeFlight(request: $0, headers: [:]) }
+  }
+
   // MARK: - Suggestions (planning together)
 
   /// A trip planned together has suggestions. So does the owner's own trip
@@ -711,5 +808,17 @@ extension TripEditorView {
     swapStopID = nil
     guard canChange, trip.days.contains(where: { $0.stops.contains { $0.id == stopID } }) else { return }
     picking = .replace(stopID: stopID)
+  }
+}
+
+extension TripEditorView {
+  /// Take the server's trip as the new truth; the copy follows it, before the
+  /// lists are told (which waits on fetching "all").
+  private func adopt(_ next: Loci_Trip_TripDraft, touchesLists: Bool = false) async {
+    let old = trip
+    trip = next
+    loaded = .fresh(next)
+    if !isOffline { try? await LocalCache.shared.put(next, kind: .trip, id: tripID) }
+    await actions.syncLists(from: old, to: next, touchesLists: touchesLists)
   }
 }
