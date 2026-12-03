@@ -218,12 +218,7 @@ struct TripEditorView: View {
         noting: $noting,
         removingDay: $removingDay,
         onRename: { title in enqueue { handle(await actions.rename(to: title), draft: .rename(title)) } },
-        onRestored: { next in
-          Task {
-            await actions.listsChanged()
-            await adopt(next)
-          }
-        },
+        onRestored: { next in Task { await adopt(next, touchesLists: true) } },
         onNote: { stopID, note in enqueue { handle(await actions.setNote(stopID: stopID, note: note), draft: .note(stopID, note)) } },
         onRemoveDay: { day in enqueue { handle(await actions.removeDay(dayID: day.id)) } },
         onDelete: { enqueue { handle(await actions.delete { dismiss() }) } }
@@ -417,13 +412,19 @@ struct TripEditorView: View {
 
   /// GetTrip through the cache; also what the conflict alert's Reload runs.
   private func reload() async {
+    let old = trip
     var request = Loci_Trip_GetTripRequest()
     request.tripID = tripID
     let sent = request
     loaded = await cacheThrough(Loci_Trip_TripDraft.self, kind: .trip, id: tripID, onCached: { trip = $0.value }) {
       try await rpc("Could not load the trip.", sent) { await TripAPI.client.getTrip(request: $0, headers: [:]) }
     }
-    if let value = loaded?.value { trip = value } else if case .missing(let reason) = loaded { error = reason.userMessage }
+    if let value = loaded?.value {
+      trip = value
+      await actions.syncLists(from: old, to: value)
+    } else if case .missing(let reason) = loaded {
+      error = reason.userMessage
+    }
   }
 
   /// Edits need the server; a copy the server has not confirmed is read-only.
@@ -444,14 +445,6 @@ struct TripEditorView: View {
 
   /// The server sets `owner` only when someone else reads the trip: here, a member.
   private var isOwner: Bool { !(trip?.hasOwner ?? false) }
-
-  /// Take the server's trip as the new truth; the copy follows it.
-  private func adopt(_ next: Loci_Trip_TripDraft) async {
-    trip = next
-    loaded = .fresh(next)
-    guard !isOffline else { return }
-    try? await LocalCache.shared.put(next, kind: .trip, id: tripID)
-  }
 
   // MARK: - Edits
 
@@ -815,5 +808,17 @@ extension TripEditorView {
     swapStopID = nil
     guard canChange, trip.days.contains(where: { $0.stops.contains { $0.id == stopID } }) else { return }
     picking = .replace(stopID: stopID)
+  }
+}
+
+extension TripEditorView {
+  /// Take the server's trip as the new truth; the copy follows it.
+  private func adopt(_ next: Loci_Trip_TripDraft, touchesLists: Bool = false) async {
+    let old = trip
+    trip = next
+    loaded = .fresh(next)
+    await actions.syncLists(from: old, to: next, touchesLists: touchesLists)
+    guard !isOffline else { return }
+    try? await LocalCache.shared.put(next, kind: .trip, id: tripID)
   }
 }

@@ -12,7 +12,12 @@ import Testing
     var failure: TripRPCError?
     var listed: [Loci_Trip_TripDraft] = []
 
+    var probe: (@Sendable @MainActor () -> Int)?
+    var countsAtList: [Int] = []
+
     func record(_ call: String) { calls.append(call) }
+    func setProbe(_ probe: @escaping @Sendable @MainActor () -> Int) { self.probe = probe }
+    func recordCount() async { if let probe { countsAtList.append(await probe()) } }
     func fail(with error: TripRPCError?) { failure = error }
     func set(listed: [Loci_Trip_TripDraft]) { self.listed = listed }
   }
@@ -53,6 +58,7 @@ import Testing
     return TripTrackingClient(
       list: { filter, member throws(TripRPCError) in
         await server.record("list \(filter) \(member)")
+        await server.recordCount()
         return await server.listed
       },
       get: { _ throws(TripRPCError) in throw unused },
@@ -99,6 +105,8 @@ import Testing
     var invalidations = 0
     let cache = LocalCache(root: FileManager.default.temporaryDirectory.appending(path: "loci-editor-\(UUID().uuidString)"))
     var left = false
+    /// What the server answers a reload with.
+    var served: Loci_Trip_TripDraft?
     let changes = TripListChanges()
     let toasts: ActionToastCenter
 
@@ -119,6 +127,35 @@ import Testing
       changes: page.changes,
       cache: page.cache
     )
+  }
+
+  private final class Box { var editor: TripEditorActions? }
+
+  /// Editor actions wired as TripEditorView wires them: `adopt` and `reload`
+  /// both tell the lists through `syncLists`, the one choke point.
+  private func viewLike(_ page: Page, _ server: Server) async -> TripEditorActions {
+    let box = Box()
+    let editor = TripEditorActions(
+      client: tracking(server),
+      current: { page.trip },
+      adopt: { next in
+        let old = page.trip
+        page.trip = next
+        await box.editor?.syncLists(from: old, to: next)
+      },
+      reload: {
+        let old = page.trip
+        page.reloads += 1
+        if let served = page.served { page.trip = served }
+        if let served = page.served { await box.editor?.syncLists(from: old, to: served) }
+      },
+      invalidateFiltered: { page.invalidations += 1 },
+      toasts: page.toasts,
+      changes: page.changes,
+      cache: page.cache
+    )
+    box.editor = editor
+    return editor
   }
 
   private var plain: Loci_Trip_TripDraft { Self.trip(days: [[Self.stop("a", note: "old")], [Self.stop("b")]]) }
@@ -206,86 +243,94 @@ import Testing
 
     // The server keeps a draft on an edit: the trip it sends back has savedAt.
     let draft = Page(plain)
-    let keeping = TripEditorActions(
-      client: tracking(server),
-      current: { draft.trip },
-      adopt: { draft.trip = $0 },
-      reload: {},
-      invalidateFiltered: { draft.invalidations += 1 }
-    )
     var flipped = Self.trip(days: [[Self.stop("a")]], version: 3)
     flipped.savedAt.seconds = 1
     draft.trip = flipped
     // The fake answers with an unkept trip, so a kept trip going unkept also invalidates.
-    #expect(await keeping.setNote(stopID: "a", note: "x") == .done)
+    #expect(await viewLike(draft, server).setNote(stopID: "a", note: "x") == .done)
     #expect(draft.invalidations == 1)
   }
 
-  @Test func keptFlipRefreshesAllBeforeTheSignalBumps() async {
+  private func listed(_ server: Server) async {
+    var other = Loci_Trip_TripDraft()
+    other.id = "listed"
+    await server.set(listed: [other])
+  }
+
+  @Test func adoptThatFlipsAToKeptRefreshesAllBeforeTheSignalBumpsOnce() async {
+    // What apply(), the planner and applyProposal do: adopt, not an editor edit.
     let server = Server()
     let page = Page(plain)
-    // The fake answers with an unkept trip; the sent one is kept, so the edit flips it.
+    let changes = page.changes
+    await server.setProbe { changes.count }
+    await listed(server)
+    let editor = await viewLike(page, server)
+    var kept = plain
+    kept.savedAt.seconds = 1
+    await editor.syncLists(from: plain, to: kept)
+    #expect(await server.countsAtList == [0])
+    #expect(changes.count == 1)
+    #expect(page.invalidations == 1)
+    #expect(await cached(page, "all") == ["listed"])
+  }
+
+  @Test func adoptWithoutAFlipNeitherRefreshesNorBumps() async {
+    let server = Server()
+    let page = Page(plain)
+    let editor = await viewLike(page, server)
+    await editor.syncLists(from: plain, to: plain)
+    await editor.syncLists(from: nil, to: plain)
+    #expect(await server.calls.isEmpty)
+    #expect(page.changes.count < 1)
+  }
+
+  @Test func anEditThatKeepsADraftBumpsExactlyOnce() async {
+    let server = Server()
+    let page = Page(plain)
+    let changes = page.changes
+    await server.setProbe { changes.count }
+    await listed(server)
+    // The sent trip is kept and the fake answers unkept, so the edit flips it.
     var kept = plain
     kept.savedAt.seconds = 1
     page.trip = kept
-    var listed = Loci_Trip_TripDraft()
-    listed.id = "listed"
-    await server.set(listed: [listed])
-    let changes = page.changes
-    var seen: [Int] = []
-    let editor = TripEditorActions(
-      client: tracking(server),
-      current: { page.trip },
-      adopt: {
-        page.trip = $0
-        seen.append(changes.count)
-      },
-      reload: {},
-      invalidateFiltered: {},
-      toasts: page.toasts,
-      changes: changes,
-      cache: page.cache
-    )
+    let editor = await viewLike(page, server)
     #expect(await editor.setNote(stopID: "a", note: "x") == .done)
-    // "all" was written before adopt and before the bump.
-    #expect(seen == [0])
     #expect(changes.count == 1)
-    #expect(await cached(page, "all") == ["listed"])
+    #expect(await server.countsAtList == [0])
+    // A rename that flips also bumps once; one that does not flip bumps once too.
+    #expect(await editor.rename(to: "Name") == .done)
+    #expect(changes.count == 2)
+    page.trip = plain
+    #expect(await editor.rename(to: "Other") == .done)
+    #expect(changes.count == 3)
   }
 
   @Test func conflictReloadThatFlipsKeptRefreshesAllBeforeTheBump() async {
     let server = Server()
     await server.fail(with: TripRPCError(code: .aborted, message: "version"))
     let page = Page(plain)
-    var listed = Loci_Trip_TripDraft()
-    listed.id = "listed"
-    await server.set(listed: [listed])
     let changes = page.changes
-    let editor = TripEditorActions(
-      client: tracking(server),
-      current: { page.trip },
-      adopt: { page.trip = $0 },
-      reload: {
-        // The other device kept the trip.
-        page.trip?.savedAt.seconds = 1
-      },
-      invalidateFiltered: { page.invalidations += 1 },
-      toasts: page.toasts,
-      changes: changes,
-      cache: page.cache
-    )
+    await server.setProbe { changes.count }
+    await listed(server)
+    // The other device kept the trip.
+    var kept = plain
+    kept.savedAt.seconds = 1
+    page.served = kept
+    let editor = await viewLike(page, server)
     #expect(await editor.setNote(stopID: "a", note: "x") == .conflict)
-    #expect(await server.calls.contains("list unspecified true"))
     #expect(await cached(page, "all") == ["listed"])
     #expect(page.invalidations == 1)
     #expect(changes.count == 1)
+    #expect(await server.countsAtList == [0])
   }
 
   @Test func conflictReloadWithoutAFlipNeitherRefreshesNorBumps() async {
     let server = Server()
     await server.fail(with: TripRPCError(code: .aborted, message: "version"))
     let page = Page(plain)
-    let editor = actions(page, tracking(server))
+    page.served = plain
+    let editor = await viewLike(page, server)
     #expect(await editor.setNote(stopID: "a", note: "x") == .conflict)
     #expect(page.reloads == 1)
     #expect(!(await server.calls.contains("list unspecified true")))

@@ -83,18 +83,18 @@ nonisolated enum TripEditorGate {
     }
   }
 
-  /// Reloads the trip; if another device kept or un-kept it meanwhile, the lists
-  /// change too: filtered caches go, "all" is refreshed, then the signal bumps.
-  private func reloadAndSync() async {
-    let before = current()
-    await reload()
-    guard let before, let after = current(), after.hasSavedAt != before.hasSavedAt else { return }
-    if let invalidateFiltered { await invalidateFiltered() } else { await TripListCache.invalidateFiltered(cache: cache) }
-    await listsChanged()
-  }
-
-  /// A change made outside `edit` (a history restore): refresh "all", then tell the lists.
-  func listsChanged() async {
+  /// The one place the lists are told about a trip the editor just took from
+  /// the server (`TripEditorView.adopt` and `reload` call it). The server keeps
+  /// a draft on any edit, so a `hasSavedAt` change moves the trip between
+  /// lists: the filtered caches go, "all" is refreshed, then the signal bumps,
+  /// once. `touchesLists` forces it for a change the lists show with no flip
+  /// (a history restore).
+  func syncLists(from old: Loci_Trip_TripDraft?, to new: Loci_Trip_TripDraft, touchesLists: Bool = false) async {
+    let flipped = old.map { $0.hasSavedAt != new.hasSavedAt } ?? false
+    guard flipped || touchesLists else { return }
+    if flipped {
+      if let invalidateFiltered { await invalidateFiltered() } else { await TripListCache.invalidateFiltered(cache: cache) }
+    }
     await TripListCache.refreshAll(using: client, cache: cache)
     changes.bump()
   }
@@ -152,26 +152,20 @@ nonisolated enum TripEditorGate {
       if Task.isCancelled { return .unchanged }
       // Edit responses carry the trip but not who is looking at it.
       if next.viewerRole == .unspecified { next.viewerRole = start.viewerRole }
-      // The server keeps a draft on any edit, which moves it between lists.
-      // The filtered caches go first, then "all" is refreshed, and only then
-      // are the lists told, so Home's re-read sees the new list.
-      let kept = next.hasSavedAt != start.hasSavedAt
-      if kept {
-        if let invalidateFiltered { await invalidateFiltered() } else { await TripListCache.invalidateFiltered(cache: cache) }
-      }
-      if kept || touchesLists { await TripListCache.refreshAll(using: client, cache: cache) }
+      // `adopt` tells the lists when the edit flipped kept (`syncLists`). A
+      // change the lists show without a flip (rename) tells them here.
       await adopt(next)
-      if kept || touchesLists { changes.bump() }
+      if touchesLists && next.hasSavedAt == start.hasSavedAt { await syncLists(from: start, to: next, touchesLists: true) }
       return .done
     } catch {
       if error.isCancelled || Task.isCancelled { return .unchanged }
       if error.message == Self.staleMessage {
         // The target is gone from the trip: show it as it is now and say so.
-        await reloadAndSync()
+        await reload()
         return .failed(Self.staleMessage)
       }
       if error.isVersionConflict {
-        await reloadAndSync()
+        await reload()
         return .conflict
       }
       return .failed(error.message)
