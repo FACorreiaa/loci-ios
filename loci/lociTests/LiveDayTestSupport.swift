@@ -112,6 +112,9 @@ actor FakeTripServer {
     trip.version += 1
   }
 
+  /// A change that moves no version, as a tick is.
+  func change(_ change: @Sendable (inout Trip) -> Void) { change(&trip) }
+
   var saveCalls: [String] { log.filter { !$0.hasPrefix("get") } }
 
   nonisolated var client: TripEditClient {

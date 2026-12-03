@@ -2,6 +2,7 @@ import Connect
 import CoreLocation
 import Foundation
 import LociConnectProto
+import SwiftProtobuf
 import Testing
 
 @testable import loci
@@ -730,5 +731,31 @@ extension LiveDayStoreTests {
     await rig.server.editElsewhere { $0 = TripOrder.removing("b", from: $0) }
     await rig.store.start()
     #expect(rig.store.stops.map(\.id) == ["a", "c"])
+  }
+
+  @Test func aTickMadeElsewhereAfterAKeptOneReplacesIt() async {
+    let rig = rig(trip())
+    await rig.marks.failAlways(down)
+    await rig.store.mark(stopID: "a", .done)
+    let later = rig.clock.now().addingTimeInterval(60)
+    await rig.server.editElsewhere {
+      $0.days[0].stops[0].status = .skipped
+      $0.days[0].stops[0].statusAt = .init(date: later)
+    }
+    await rig.marks.failAlways(nil)
+    await rig.store.reload()
+    #expect(rig.store.stops[0].status == .skipped)
+    #expect(await rig.marks.sent.isEmpty)
+    #expect(rig.outbox.all(now: rig.clock.now()).isEmpty)
+  }
+
+  @Test func aTickWithNobodySignedInIsRefusedAndNotKept() async {
+    let account = Account()
+    account.id = ""
+    let rig = rig(trip(), account: account)
+    await rig.store.mark(stopID: "a", .done)
+    #expect(rig.store.stops[0].status == .open)
+    #expect(rig.store.notice == LiveDayStore.signedOutNotice)
+    #expect(rig.outbox.all(now: rig.clock.now()).isEmpty)
   }
 }

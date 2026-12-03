@@ -153,6 +153,8 @@ enum DesignPreview: String {
   case mascotStillBlack, mascotStillWhite
   /// The live day: three days in Barcelona on the map. `-liveDayVariant <name>` picks a state (LiveDayPreview.Variant).
   case liveDay
+  /// A finished itinerary whose trip has loaded: the live day, with the answer as its Overview.
+  case resultsLiveDay
 
   static var requested: DesignPreview? {
     #if DEBUG
@@ -168,6 +170,7 @@ enum DesignPreview: String {
     switch self {
     case .inSeason: InSeasonPreview()
     case .liveDay: LiveDayPreview()
+    case .resultsLiveDay: LiveDayPreview.results
     case .mascotStillBlack: MascotStillCapture(background: .black)
     case .mascotStillWhite: MascotStillCapture(background: .white)
     case .askLociTabs: MainTabView()

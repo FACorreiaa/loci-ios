@@ -2,6 +2,7 @@ import CoreLocation
 import Foundation
 import LociConnectProto
 import Observation
+import SwiftProtobuf
 
 /// One day of a trip as the live day screen reads it: the stops in order, the
 /// route through the open ones, where it starts, how it is travelled, and what
@@ -30,6 +31,8 @@ import Observation
   static let refetchMeters = 75.0
   /// And moving asks for that leg no more often than this.
   static let refetchSeconds: TimeInterval = 30
+
+  static let signedOutNotice = String(localized: "Sign in again to tick stops off.")
 
   /// The wait before kept ticks are tried again: 5 s, doubled each time they
   /// cannot be sent, up to 5 minutes.
@@ -91,6 +94,8 @@ import Observation
   /// The first leg on its way to where the phone has moved. Tests wait on it.
   @ObservationIgnored private(set) var followTask: Task<Void, Never>?
   @ObservationIgnored private var followedAt = Date.distantPast
+  /// Called when the server took a tick.
+  @ObservationIgnored var onMarked: (() -> Void)?
   /// A route asked for again once the directions provider allows it.
   @ObservationIgnored private var throttleTask: Task<Void, Never>?
   /// Kept ticks, or a trip that could not be read, tried again.
@@ -396,6 +401,7 @@ import Observation
     // The trip now carries the ticks made here, unless one was answered
     // while it was being read.
     if marksBefore == markCount { confirmed = [:] }
+    dropOlderTicks()
     scheduleRoute()
     await flushTicks()
   }
@@ -407,8 +413,14 @@ import Observation
   func mark(stopID: String, _ status: LiveStopStatus, at location: CLLocation? = nil) async {
     guard canEdit, !ReorderQueue.isBeingAdded(stopID), let stop = stops.first(where: { $0.id == stopID }), stop.status != status
     else { return }
+    let account = accountID()
+    // A tick nobody owns could be shown to, or sent by, the next account.
+    guard !account.isEmpty else {
+      ownNotice = Self.signedOutNotice
+      return
+    }
     let mark = StopMark(
-      accountID: accountID(),
+      accountID: account,
       tripID: queue.server.id,
       dayID: dayID,
       stopID: stopID,
@@ -447,6 +459,26 @@ import Observation
     if fresh != unsent { unsent = fresh }
   }
 
+  /// A stop ticked on the web or another phone after the tick kept here: the
+  /// later choice stands.
+  private func dropOlderTicks() {
+    for stop in queue.server.days.flatMap(\.stops) where stop.hasStatusAt {
+      guard let mark = unsent[stop.id], stop.statusAt.date > mark.markedAt else { continue }
+      outbox.remove(mark)
+      unsent[stop.id] = nil
+    }
+  }
+
+  /// The server took the tick.
+  private func confirm(_ mark: StopMark, _ response: Loci_Gamification_MarkStopResponse) {
+    markCount += 1
+    confirmed[mark.stopID] = mark.status
+    if unsent[mark.stopID] == mark { unsent[mark.stopID] = nil }
+    queue.noteStatus(mark.status, stopID: mark.stopID, at: mark.markedAt)
+    lastMark = response
+    onMarked?()
+  }
+
   /// Ticks that could not be sent, and a trip that could not be read, are
   /// tried again while the screen is up, with growing pauses.
   private func scheduleRetry() {
@@ -467,11 +499,8 @@ import Observation
     guard unsent[mark.stopID] == mark else { return }
     do {
       let response = try await marks.mark(mark)
-      markCount += 1
       outbox.remove(mark)
-      confirmed[mark.stopID] = mark.status
-      if unsent[mark.stopID] == mark { unsent[mark.stopID] = nil }
-      lastMark = response
+      confirm(mark, response)
       isOffline = false
       retryCount = 0
       await sendKept()
@@ -494,13 +523,9 @@ import Observation
     let account = accountID()
     let result = await outbox.flush(accountID: account, tripID: queue.server.id, using: marks) { self.accountID() == account }
     for answered in result.sent {
-      let mark = answered.mark
-      markCount += 1
-      confirmed[mark.stopID] = mark.status
-      if unsent[mark.stopID] == mark { unsent[mark.stopID] = nil }
       // A tick made while another was in flight is answered here, not in
       // its own `send`: its points and finished day must not be lost.
-      lastMark = answered.response
+      confirm(answered.mark, answered.response)
     }
     for mark in result.refused {
       takeBack(mark, name: stops.first { $0.id == mark.stopID }?.name ?? "")

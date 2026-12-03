@@ -16,8 +16,6 @@ struct LiveDayView: View {
     var detent = LiveSheetDetent.mid
     var showsStartPicker = false
     var selectedID: String?
-    /// The day to show, whatever the opening rule says.
-    var dayID: String?
     /// No street names or places on the map. Each is something a UI test
     /// has to read past, and there are hundreds.
     var bareMap = false

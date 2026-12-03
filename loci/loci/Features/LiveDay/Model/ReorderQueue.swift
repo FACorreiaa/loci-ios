@@ -2,6 +2,7 @@ import Connect
 import Foundation
 import LociConnectProto
 import Observation
+import SwiftProtobuf
 
 /// Putting a wanted order back on a day that changed elsewhere.
 nonisolated enum ReorderReplay {
@@ -176,6 +177,24 @@ nonisolated enum ReorderReplay {
     guard trip.id == server.id else { return }
     accept(trip)
     onSettled?()
+  }
+
+  /// A tick the server took. It answers with no trip, so the copy in hand is
+  /// told here; what is drawn from that copy offline then shows it.
+  func noteStatus(_ status: LiveStopStatus, stopID: String, at date: Date) {
+    guard let day = server.days.firstIndex(where: { $0.stops.contains { $0.id == stopID } }),
+      let index = server.days[day].stops.firstIndex(where: { $0.id == stopID })
+    else { return }
+    var next = server
+    next.days[day].stops[index].status = status.proto
+    if status == .open {
+      next.days[day].stops[index].clearStatusAt()
+    } else {
+      next.days[day].stops[index].statusAt = .init(date: date)
+    }
+    let old = server
+    server = next
+    onServerTrip?(old, next)
   }
 
   // MARK: Sending

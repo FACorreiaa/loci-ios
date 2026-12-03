@@ -62,7 +62,7 @@ struct SharedTripView: View {
         }
       }
     }
-    .navigationDestination(item: $copiedTripID) { TripEditorView(tripID: $0) }
+    .navigationDestination(item: $copiedTripID) { TripScreen(tripID: $0) }
     .errorAlert($error)
     .task { await load() }
   }

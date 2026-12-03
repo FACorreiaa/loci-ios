@@ -1,6 +1,7 @@
 import Connect
 import Foundation
 import LociConnectProto
+import SwiftProtobuf
 import Testing
 
 @testable import loci
@@ -27,6 +28,11 @@ import Testing
     }
   }
 
+  /// How often the lists were told that a draft was kept, or no longer is.
+  private final class Synced {
+    var flips = 0
+  }
+
   private struct Rig {
     let model: TripScreenModel
     let server: FakeTripServer
@@ -40,7 +46,9 @@ import Testing
     cached: Trip? = nil,
     answers: Result<Trip, APIError>? = nil,
     opensOn tab: TripScreenModel.Tab? = nil,
-    suggestions: Int? = nil
+    dayID: String? = nil,
+    suggestions: Int? = nil,
+    synced: Synced? = nil
   ) async -> Rig {
     let suite = UserDefaults(suiteName: "trip-screen-\(UUID().uuidString)") ?? .standard
     let root = FileManager.default.temporaryDirectory.appending(path: "trip-screen-\(UUID().uuidString)")
@@ -57,11 +65,13 @@ import Testing
       cache: RouteLegCache(directions: directions.closure, pacing: .init(limit: 10_000)),
       preferences: OriginStore(defaults: suite),
       outbox: StopMarkOutbox(defaults: suite),
+      accountID: { "me" },
       location: .fixed(.denied, access: .denied),
       tripCache: cache,
-      suggestions: { _ in suggestions }
+      suggestions: { _ in suggestions },
+      syncLists: { old, new in if old.hasSavedAt != new.hasSavedAt { synced?.flips += 1 } }
     )
-    let model = TripScreenModel(tripID: trip.id, opensOn: tab, environment: environment)
+    let model = TripScreenModel(tripID: trip.id, opensOn: tab, dayID: dayID, environment: environment)
     return Rig(model: model, server: server, marks: marks, loader: loader, cache: cache)
   }
 
@@ -198,6 +208,101 @@ import Testing
     #expect(rig.model.tab == .day)
     #expect(store.dayID == "d3")
     #expect(store.stops.map(\.id) == ["c"])
+  }
+
+  @Test func aLinkToADayOpensOnItAndToAnEmptyOneOnOverview() async throws {
+    let trip = Fixtures.trip([
+      Fixtures.day("d1", [Fixtures.stop("a")]),
+      Fixtures.day("d2", [Fixtures.stop("b")], number: 2),
+      Fixtures.day("d3", [], number: 3),
+    ])
+    let named = await rig(trip, dayID: "d2")
+    await named.model.load()
+    #expect(named.model.tab == .day)
+    #expect(try #require(named.model.store).dayID == "d2")
+    let empty = await rig(trip, dayID: "d3")
+    await empty.model.load()
+    #expect(empty.model.tab == .overview)
+  }
+
+  // MARK: Day and Overview edit the same trip
+
+  @Test func anEditOrUndoInOverviewShowsOnDayWhoseNextSaveMeetsNoConflict() async throws {
+    let rig = await rig(Fixtures.trip(stops: ["a", "b", "c"]))
+    await rig.model.load()
+    let store = try #require(rig.model.store)
+    await rig.model.show(.overview)
+
+    // Overview removes b, and then puts the trip back from its history.
+    await rig.server.editElsewhere { $0 = TripOrder.removing("b", from: $0) }
+    rig.model.adoptFromOverview(await rig.server.trip)
+    #expect(store.stops.map(\.id) == ["a", "c"])
+    await rig.server.editElsewhere { $0 = TripOrder.adding(Fixtures.stop("b"), dayID: "d1", afterStopID: "a", to: $0) }
+    rig.model.adoptFromOverview(await rig.server.trip)
+    #expect(store.stops.map(\.id) == ["a", "b", "c"])
+
+    await rig.model.show(.day)
+    store.drop(stopID: "c", toIndex: 0)
+    await store.leave()
+    #expect(await rig.server.saveCalls == ["reorder:d1:c,a,b:v3"])
+    #expect(store.notice == nil)
+  }
+
+  @Test func goingToOverviewHandsItTheOrderJustMadeOnDay() async throws {
+    let rig = await rig(Fixtures.trip(stops: ["a", "b", "c"]))
+    await rig.model.load()
+    let store = try #require(rig.model.store)
+    store.drop(stopID: "c", toIndex: 0)
+    await rig.model.show(.overview)
+    // What Overview is given (`TripScreen`), at the version the server has.
+    #expect(Fixtures.order(store.queue.server) == ["c", "a", "b"])
+    #expect(await rig.server.trip.version == store.queue.server.version)
+  }
+
+  @Test func anEditOnDayThatKeepsADraftTellsTheListsAndOneFromOverviewDoesNot() async throws {
+    let synced = Synced()
+    let rig = await rig(Fixtures.trip(stops: ["a", "b", "c"]), synced: synced)
+    await rig.model.load()
+    let store = try #require(rig.model.store)
+    // The server keeps a draft with the first edit made to it.
+    await rig.server.editElsewhere { $0.savedAt = .init(date: .now) }
+    store.remove(stopID: "a")
+    await store.leave()
+    #expect(await Support.eventually { synced.flips == 1 })
+
+    await rig.server.editElsewhere { $0.clearSavedAt() }
+    rig.model.adoptFromOverview(await rig.server.trip)
+    for _ in 0..<200 { await Task.yield() }
+    #expect(synced.flips == 1)
+  }
+
+  @Test func aTickOnADraftReadsTheTripBackOnceSoTheListsHearItIsKept() async throws {
+    let synced = Synced()
+    let rig = await rig(Fixtures.trip(stops: ["a", "b"]), synced: synced)
+    await rig.model.load()
+    let store = try #require(rig.model.store)
+    // MarkStop answers with no trip, and moves no version.
+    await rig.server.change {
+      $0.savedAt = .init(date: .now)
+      $0.days[0].stops[0].status = .done
+    }
+    await store.mark(stopID: "a", .done)
+    #expect(await Support.eventually { synced.flips == 1 })
+    #expect(store.stops[0].status == .done)
+    let reads = await rig.server.log.count
+    await store.mark(stopID: "b", .skipped)
+    for _ in 0..<200 { await Task.yield() }
+    #expect(await rig.server.log.count == reads)
+  }
+
+  @Test func aTickTheServerTookIsInThePhonesCopy() async throws {
+    let rig = await rig(Fixtures.trip(stops: ["a", "b"]))
+    await rig.model.load()
+    let store = try #require(rig.model.store)
+    await rig.server.failNextGets([TripRPCError(code: .unavailable, message: "offline")])
+    await store.mark(stopID: "a", .done)
+    #expect(await Support.eventually { await self.cachedTrip(rig)?.days[0].stops[0].status == .done })
+    #expect(await cachedTrip(rig)?.days[0].stops[0].hasStatusAt == true)
   }
 
   // MARK: Suggestions

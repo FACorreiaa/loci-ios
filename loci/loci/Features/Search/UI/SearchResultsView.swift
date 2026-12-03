@@ -10,6 +10,9 @@ import SwiftUI
 /// it restores the session the way web's `restoreOrHydrateSession` does:
 /// the live search, then this phone's copy, then GetChatSession, then a re-run.
 ///
+/// Once the trip behind a finished itinerary has loaded, the page is that
+/// trip's live day and the answer is its Overview (`ResultsDay`).
+///
 /// Drawn as a Muse chat (apps/_reviews/muse-chat-contract.md): the query is the
 /// user bubble, the answer and its places are the agent bubble.
 struct SearchResultsView: View {
@@ -39,6 +42,20 @@ struct SearchResultsView: View {
   @State private var awaitingRerun = false
   /// The session a re-run started; the page follows it from then on.
   @State private var followedSessionId: String?
+  /// The live day of the trip behind the answer.
+  @State private var day: ResultsDay
+  /// This page is the one in front, whichever of its sides shows.
+  @State private var isOnScreen = false
+  /// A push brought the traveller here for a message in the thread.
+  @State private var cameForMessage = false
+
+  /// Design previews hand in the answer and the day behind it.
+  init(link: SessionLink, rerunMessage: String? = nil, restored: SearchState? = nil, day: ResultsDay? = nil) {
+    self.link = link
+    self.rerunMessage = rerunMessage
+    _restored = State(initialValue: restored)
+    _day = State(initialValue: day ?? ResultsDay())
+  }
 
   /// The session this page shows: the link's, or the one a re-run started.
   private var sessionId: String { followedSessionId ?? link.sessionId }
@@ -57,7 +74,78 @@ struct SearchResultsView: View {
     return state.isActive && (controller.state.sessionId == sessionId || isRerunPending)
   }
 
+  private var showsDay: Bool { day.screen(state) == .day }
+
   var body: some View {
+    sides
+      .navigationTitle(link.destination.title)
+      .errorAlert($exportError)
+      .errorAlert($error)
+      .museFlash($flash, status: state?.status, places: state?.places.count ?? 0)
+      .task(id: reviews.isPromptDue) { await askForReviewIfDue() }
+      .task(id: sessionId) {
+        await restoreIfNeeded()
+        guard !sessionId.isEmpty else { return }
+        await thread.loadHistory(sessionId: sessionId)
+        // Opened from a chat push (cold or warm start): the message is loaded now.
+        if let refresh = router.takeThreadRefresh(for: sessionId) { await reveal(refresh) }
+      }
+      .task(id: ResultsDay.key(state)) {
+        await day.load(state) { isComposing || thread.card != nil || revealMessageId != nil || cameForMessage }
+      }
+      // A chat push for this page while it is on screen, or a tap on one that
+      // re-selects it: fetch the thread again so the new message appears.
+      .onChange(of: router.threadRefresh) { _, refresh in
+        guard refresh?.sessionId == sessionId, isOnScreen, let refresh = router.takeThreadRefresh(for: sessionId) else { return }
+        Task {
+          await thread.loadHistory(sessionId: sessionId)
+          await reveal(refresh)
+        }
+      }
+      // A re-run from "Search not found": follow the session the server names.
+      .onChange(of: controller.startedLink) { _, started in
+        guard awaitingRerun, let started else { return }
+        awaitingRerun = false
+        followedSessionId = started.sessionId
+        noteViewing()
+      }
+      .onAppear {
+        isOnScreen = true
+        noteViewing()
+      }
+      .onChange(of: showsDay) { noteViewing() }
+      .onDisappear {
+        isOnScreen = false
+        if controller.viewingSessionId == sessionId { controller.viewingSessionId = nil }
+      }
+  }
+
+  /// The Day shows none of the thread, so a message for it gets its banner.
+  private func noteViewing() {
+    guard isOnScreen else { return }
+    if !showsDay {
+      controller.viewingSessionId = sessionId
+    } else if controller.viewingSessionId == sessionId {
+      controller.viewingSessionId = nil
+    }
+  }
+
+  @ViewBuilder private var sides: some View {
+    if showsDay, let store = day.trip?.store {
+      LiveDayView(store: store, location: day.environment.location) { show(.overview) }
+        .toolbar { ToolbarItem(placement: .principal) { daySwitch } }
+    } else {
+      answer
+    }
+  }
+
+  @ViewBuilder private var daySwitch: some View {
+    if let trip = day.trip { TripTabPicker(model: trip) { show($0) } }
+  }
+
+  private func show(_ tab: TripScreenModel.Tab) { Task { await day.show(tab) } }
+
+  private var answer: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 12) {
         if let state {
@@ -84,16 +172,20 @@ struct SearchResultsView: View {
     .onChange(of: thread.confirmedWatchId) { _, id in if id != nil { scrollToEnd() } }
     .background(Color.museCanvas.ignoresSafeArea())
     .safeAreaInset(edge: .top, spacing: 0) {
-      MuseChatHeader(
-        activity: .resolve(state, flash: flash, isListening: isComposing),
-        leadingSystemImage: "chevron.left",
-        leadingLabel: "Back",
-        onLeading: { dismiss() },
-        onNewChat: newChat
-      )
+      VStack(spacing: 0) {
+        MuseChatHeader(
+          activity: .resolve(state, flash: flash, isListening: isComposing),
+          leadingSystemImage: "chevron.left",
+          leadingLabel: "Back",
+          onLeading: { dismiss() },
+          onNewChat: newChat
+        )
+        if day.screen(state) == .overview {
+          daySwitch.padding(.bottom, 8).frame(maxWidth: .infinity).background(Color.museCanvas)
+        }
+      }
     }
     .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
-    .navigationTitle(link.destination.title)
     // With the trip named, Ask Loci proposes changes to it ("add a coffee
     // stop on day 2") rather than answering in general.
     .askLociContext(
@@ -105,37 +197,6 @@ struct SearchResultsView: View {
     )
     .toolbarVisibility(.hidden, for: .navigationBar)
     .interactivePopEnabled()
-    .errorAlert($exportError)
-    .errorAlert($error)
-    .museFlash($flash, status: state?.status, places: state?.places.count ?? 0)
-    .task(id: reviews.isPromptDue) { await askForReviewIfDue() }
-    .task(id: sessionId) {
-      await restoreIfNeeded()
-      guard !sessionId.isEmpty else { return }
-      await thread.loadHistory(sessionId: sessionId)
-      // Opened from a chat push (cold or warm start): the message is loaded now.
-      if let refresh = router.takeThreadRefresh(for: sessionId) { reveal(refresh) }
-    }
-    // A chat push for this page while it is on screen, or a tap on one that
-    // re-selects it: fetch the thread again so the new message appears.
-    .onChange(of: router.threadRefresh) { _, refresh in
-      guard refresh?.sessionId == sessionId, controller.viewingSessionId == sessionId,
-        let refresh = router.takeThreadRefresh(for: sessionId)
-      else { return }
-      Task {
-        await thread.loadHistory(sessionId: sessionId)
-        reveal(refresh)
-      }
-    }
-    // A re-run from "Search not found": follow the session the server names.
-    .onChange(of: controller.startedLink) { _, started in
-      guard awaitingRerun, let started else { return }
-      awaitingRerun = false
-      followedSessionId = started.sessionId
-      controller.viewingSessionId = started.sessionId
-    }
-    .onAppear { controller.viewingSessionId = sessionId }
-    .onDisappear { if controller.viewingSessionId == sessionId { controller.viewingSessionId = nil } }
   }
 
   /// Ask for a rating once the finished-search flash has settled. Leaving the
@@ -260,7 +321,10 @@ struct SearchResultsView: View {
 
   /// Bring the pushed message into view; without an id this thread knows, the
   /// newest message is at the end.
-  private func reveal(_ refresh: ThreadRefresh) {
+  private func reveal(_ refresh: ThreadRefresh) async {
+    // The message is in the answer's thread, not on the day.
+    cameForMessage = true
+    await day.show(.overview)
     if let id = refresh.messageId.flatMap(thread.messageId(matching:)) {
       revealMessageId = id
     } else if !thread.messages.isEmpty {

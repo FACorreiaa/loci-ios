@@ -15,10 +15,10 @@ final class LiveDayUITests: XCTestCase {
 
   // MARK: Launching and finding
 
-  @MainActor private func launch(_ variant: String = "standard", textSize: String? = nil) throws -> XCUIApplication {
+  @MainActor private func launch(_ variant: String = "standard", screen: String = "liveDay", textSize: String? = nil) throws -> XCUIApplication {
     let app = XCUIApplication()
     // `-designPreview` screens exist only in Debug builds.
-    app.launchArguments = ["-designPreview", "liveDay", "-liveDayVariant", variant, "-liveDayFakeRoutes", "-liveDayBareMap"]
+    app.launchArguments = ["-designPreview", screen, "-liveDayVariant", variant, "-liveDayFakeRoutes", "-liveDayBareMap"]
     if let textSize { app.launchArguments += ["-UIPreferredContentSizeCategoryName", textSize] }
     app.launch()
     guard element("live-sheet-grabber", in: app).waitForExistence(timeout: 20) else {
@@ -115,6 +115,18 @@ final class LiveDayUITests: XCTestCase {
     XCTAssertTrue(row(boqueria, in: app).waitForExistence(timeout: 10), "The day did not come back")
     expect(row(boqueria, in: app), value: "A", "The order was lost on the way through Overview")
     expect(row(sagrada, in: app), value: "B", "The order was lost on the way through Overview")
+  }
+
+  /// The page a finished search shows: the day, and the answer as its Overview.
+  @MainActor func testAFinishedItineraryIsItsDayWithTheAnswerAsOverview() throws {
+    let app = try launch(screen: "resultsLiveDay")
+    app.segmentedControls.buttons["Overview"].tap()
+    XCTAssertTrue(app.buttons["New chat"].waitForExistence(timeout: 10), "The answer did not come up")
+    XCTAssertFalse(element("live-sheet-grabber", in: app).exists, "The day is still showing under the answer")
+    app.segmentedControls.buttons["Day"].tap()
+    XCTAssertTrue(element("live-sheet-grabber", in: app).waitForExistence(timeout: 10), "The day did not come back")
+    app.navigationBars.buttons.firstMatch.tap()
+    XCTAssertTrue(app.staticTexts["Discover"].waitForExistence(timeout: 10), "The back button did not leave the page")
   }
 
   // MARK: The sheet

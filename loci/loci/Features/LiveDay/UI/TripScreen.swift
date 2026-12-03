@@ -14,12 +14,17 @@ nonisolated struct LiveDayEnvironment: Sendable {
   var cache = RouteLegCache.shared
   var preferences = OriginStore()
   var outbox = StopMarkOutbox()
+  /// The account signed in: whose ticks these are.
+  var accountID: @MainActor @Sendable () -> String = { AuthSessionManager.shared.currentUserID ?? "" }
   var location = LiveDayLocationClient.live
   /// The phone's copy of the trip (kind `.trip`): the one Overview draws from,
   /// so the two agree offline. Nil in previews, which keep nothing.
   var tripCache: LocalCache? = .shared
   /// How many suggestions wait on a trip. Nil when nobody could say.
   var suggestions: @Sendable (_ tripID: String) async -> Int? = { _ in nil }
+  /// Tells My trips and Saved about a trip the server returned, as Overview
+  /// does: any edit keeps a draft, which moves it between lists.
+  var syncLists: @MainActor @Sendable (_ old: Trip, _ new: Trip) async -> Void = { _, _ in }
   /// The phone has no network. Design previews only: the app learns it from
   /// the cache and from a tick that could not be sent.
   var isOffline = false
@@ -32,33 +37,36 @@ nonisolated struct LiveDayEnvironment: Sendable {
       request.tripID = id
       return try await rpc("Could not load the trip.", request) { await TripAPI.client.getTrip(request: $0, headers: [:]) }
     },
-    suggestions: { id in try? await TripProposalsAPI.list(tripID: id).count }
+    suggestions: { id in try? await TripProposalsAPI.list(tripID: id).count },
+    syncLists: { old, new in await TripEditorActions(current: { new }, adopt: { _ in }, reload: {}).syncLists(from: old, to: new) }
   )
 }
 
 /// A trip: its day on the map, or its Overview.
 ///
-/// Overview is `TripEditorView`, unchanged. Day is the live day. Takes what
-/// the callers of `TripEditorView(tripID:swapStopID:)` pass, so swapping one
-/// for the other is a one-line change at each entry point.
+/// Day is the live day. Overview is `TripEditorView`, which nothing else
+/// opens: every link to a trip comes here. Both take the trip the other last
+/// had from the server, so neither sends a version the other has moved past.
 struct TripScreen: View {
   @State private var model: TripScreenModel
   private let environment: LiveDayEnvironment
   private let initial: LiveDayView.Initial
 
   /// `opensOn` is for a link that is about one side: a suggestion or a comment
-  /// opens on Overview, which is where they show.
+  /// opens on Overview, which is where they show. `dayID` is for one that
+  /// names a day.
   init(
     tripID: String,
     opensOn tab: TripScreenModel.Tab? = nil,
     swapStopID: String? = nil,
+    dayID: String? = nil,
     environment: LiveDayEnvironment = .live,
     initial: LiveDayView.Initial = LiveDayView.Initial()
   ) {
     self.environment = environment
     self.initial = initial
     _model = State(
-      initialValue: TripScreenModel(tripID: tripID, opensOn: tab, swapStopID: swapStopID, dayID: initial.dayID, environment: environment)
+      initialValue: TripScreenModel(tripID: tripID, opensOn: tab, swapStopID: swapStopID, dayID: dayID, environment: environment)
     )
   }
 
@@ -80,13 +88,7 @@ struct TripScreen: View {
     .navigationBarTitleDisplayMode(.inline)
     .toolbar {
       ToolbarItem(placement: .principal) {
-        Picker("Show", selection: Binding(get: { model.tab ?? .day }, set: { show($0) })) {
-          Text("Day").tag(TripScreenModel.Tab.day)
-          Text(verbatim: model.overviewTitle).accessibilityLabel(Text(verbatim: model.overviewSpoken)).tag(TripScreenModel.Tab.overview)
-        }
-        .pickerStyle(.segmented)
-        .fixedSize()
-        .disabled(model.store == nil)
+        TripTabPicker(model: model) { show($0) }
       }
     }
     .task { await model.load() }
@@ -98,7 +100,7 @@ struct TripScreen: View {
     if let trip = environment.overviewTrip {
       TripEditorView(tripID: model.tripID, trip: model.store?.trip ?? trip, checklist: .preview(tripID: model.tripID), isOffline: true)
     } else {
-      TripEditorView(tripID: model.tripID, swapStopID: model.swapStopID)
+      TripEditorView(tripID: model.tripID, trip: model.store?.queue.server, swapStopID: model.swapStopID) { model.adoptFromOverview($0) }
     }
   }
 
@@ -111,5 +113,21 @@ struct TripScreen: View {
 
   private func show(_ tab: TripScreenModel.Tab) {
     Task { await model.show(tab) }
+  }
+}
+
+/// The trip's two sides.
+struct TripTabPicker: View {
+  let model: TripScreenModel
+  let onShow: (TripScreenModel.Tab) -> Void
+
+  var body: some View {
+    Picker("Show", selection: Binding(get: { model.tab ?? .day }, set: { onShow($0) })) {
+      Text("Day").tag(TripScreenModel.Tab.day)
+      Text(verbatim: model.overviewTitle).accessibilityLabel(Text(verbatim: model.overviewSpoken)).tag(TripScreenModel.Tab.overview)
+    }
+    .pickerStyle(.segmented)
+    .fixedSize()
+    .disabled(model.store == nil)
   }
 }

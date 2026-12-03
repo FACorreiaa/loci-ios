@@ -26,8 +26,12 @@ import Observation
   /// Suggestions waiting on the trip, which only Overview shows.
   private(set) var suggestions = 0
 
+  /// Overview tells the lists about its own edits.
+  @ObservationIgnored private var isFromOverview = false
+  @ObservationIgnored private var hasReadAfterTick = false
   @ObservationIgnored private let environment: LiveDayEnvironment
-  /// The day to show, whatever the opening rule says.
+  /// The day a link named, instead of the opening rule's. An empty one, or
+  /// one spent travelling, starts on Overview like any other.
   @ObservationIgnored private let dayID: String?
 
   init(tripID: String, opensOn tab: Tab? = nil, swapStopID: String? = nil, dayID: String? = nil, environment: LiveDayEnvironment) {
@@ -83,17 +87,25 @@ import Observation
       store.queue.adopt(trip)
       return
     }
-    let opening = LiveDayFormat.opening(for: trip)
-    let forced = trip.days.first { $0.id == dayID }?.id
-    let shown: String?
-    switch opening {
-    case _ where forced != nil: shown = forced
-    case .day(let id): shown = id
+    var opening = LiveDayFormat.opening(for: trip)
     // A trip that opens on Overview still has a Day to switch to, if it has days.
-    case .overview: shown = trip.days.min { $0.dayNumber < $1.dayNumber }?.id
+    var shown = trip.days.min { $0.dayNumber < $1.dayNumber }?.id
+    if let named = trip.days.first(where: { $0.id == dayID }) {
+      opening = named.travelDay || named.stops.isEmpty ? .overview : .day(id: named.id)
+      shown = named.id
+    } else if case .day(let id) = opening {
+      shown = id
     }
     if let shown { makeStore(trip, dayID: shown) }
-    if tab == nil { tab = (opening == .overview && forced == nil) || store == nil ? .overview : .day }
+    if tab == nil { tab = opening == .overview || store == nil ? .overview : .day }
+  }
+
+  /// The trip as Overview has it now: an edit made there, its Undo, a version
+  /// put back from history.
+  func adoptFromOverview(_ trip: Trip) {
+    isFromOverview = true
+    defer { isFromOverview = false }
+    adopt(trip)
   }
 
   private func makeStore(_ trip: Trip, dayID: String) {
@@ -104,12 +116,18 @@ import Observation
       marks: environment.marks,
       cache: environment.cache,
       preferences: environment.preferences,
-      outbox: environment.outbox
+      outbox: environment.outbox,
+      accountID: environment.accountID
     )
-    store.queue.onServerTrip = { [weak self] _, new in
+    store.queue.onServerTrip = { [weak self] old, new in
       guard let self else { return }
-      Task { await self.keep(new) }
+      let tellsLists = !isFromOverview
+      Task {
+        await self.keep(new)
+        if tellsLists { await self.environment.syncLists(old, new) }
+      }
     }
+    store.onMarked = { [weak self] in self?.readDraftBack() }
     self.store = store
   }
 
@@ -120,9 +138,17 @@ import Observation
     try? await cache.put(server, kind: .trip, id: tripID)
   }
 
+  /// The server keeps a draft on its first tick, and a tick answers with no
+  /// trip to say so.
+  private func readDraftBack() {
+    guard let store, !hasReadAfterTick, !store.queue.server.hasSavedAt, store.canEdit else { return }
+    hasReadAfterTick = true
+    Task { await store.reload() }
+  }
+
   /// The Day screen shows no suggestions, so Overview says how many there are.
   private func countSuggestions() async {
-    guard let trip = store?.trip, !trip.members.isEmpty || trip.hasOwner else { return }
+    guard let trip = store?.trip, !trip.members.isEmpty || trip.hasOwner || trip.hasShutStop else { return }
     if let count = await environment.suggestions(trip.id) { suggestions = count }
   }
 

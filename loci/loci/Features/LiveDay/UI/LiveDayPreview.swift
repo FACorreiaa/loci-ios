@@ -43,6 +43,13 @@ struct LiveDayPreview: View {
 
   let variant: Variant
 
+  /// A finished itinerary with a trip behind it: the Day, and the answer as
+  /// its Overview. `-designPreview resultsLiveDay`.
+  static var results: some View {
+    let trip = Loci_Trip_TripDraft.previewBarcelona
+    return ResultsLiveDayPreview(trip: trip, day: ResultsDay(environment: environment(for: .standard, trip: trip)))
+  }
+
   @State private var path = ["trip"]
   private let environment: LiveDayEnvironment
   private let trip: Loci_Trip_TripDraft
@@ -61,7 +68,13 @@ struct LiveDayPreview: View {
         NavigationStack(path: $path) {
           Color.lociPaper.ignoresSafeArea().navigationTitle("Trips")
             .navigationDestination(for: String.self) { _ in
-              TripScreen(tripID: trip.id, environment: environment, initial: initial)
+              TripScreen(
+                tripID: trip.id,
+                opensOn: variant == .noStops ? .day : nil,
+                dayID: variant == .noStops ? "bcn-day-1" : nil,
+                environment: environment,
+                initial: initial
+              )
             }
         }
       }
@@ -80,7 +93,6 @@ struct LiveDayPreview: View {
       case .high, .allDone, .readOnly, .offline: LiveDayView.Initial(detent: .high)
       case .startPicker: LiveDayView.Initial(showsStartPicker: true)
       case .selected: LiveDayView.Initial(selectedID: "bcn-1-0")
-      case .noStops: LiveDayView.Initial(dayID: "bcn-day-1")
       default: LiveDayView.Initial()
       }
     initial.bareMap = ProcessInfo.processInfo.arguments.contains("-liveDayBareMap")
@@ -93,7 +105,7 @@ struct LiveDayPreview: View {
   static let nearby = LocationFix.at(latitude: 41.3962, longitude: 2.1748)
   static let lisbon = LocationFix.at(latitude: 38.7139, longitude: -9.1394)
 
-  private static func environment(for variant: Variant, trip: Loci_Trip_TripDraft) -> LiveDayEnvironment {
+  static func environment(for variant: Variant, trip: Loci_Trip_TripDraft) -> LiveDayEnvironment {
     let suite = "loci-live-day-preview"
     UserDefaults.standard.removePersistentDomain(forName: suite)
     let defaults = UserDefaults(suiteName: suite) ?? .standard
@@ -134,6 +146,7 @@ struct LiveDayPreview: View {
       cache: cache(isOffline: isOffline),
       preferences: preferences,
       outbox: StopMarkOutbox(defaults: defaults),
+      accountID: { "preview" },
       location: location,
       tripCache: nil,
       isOffline: isOffline,
@@ -190,6 +203,30 @@ struct LiveDayPreview: View {
       break
     }
     return trip
+  }
+}
+
+private struct ResultsLiveDayPreview: View {
+  let trip: Loci_Trip_TripDraft
+  let day: ResultsDay
+
+  @State private var path = ["answer"]
+
+  var body: some View {
+    NavigationStack(path: $path) {
+      Color.lociPaper.ignoresSafeArea().navigationTitle("Discover")
+        .navigationDestination(for: String.self) { _ in
+          SearchResultsView(
+            link: SessionLink(destination: .itinerary, sessionId: "preview"),
+            restored: SearchState.resultsSample.with {
+              $0.sessionId = "preview"
+              $0.savedTripID = trip.id
+            },
+            day: day
+          )
+        }
+        .appRouteDestinations()
+    }
   }
 }
 
