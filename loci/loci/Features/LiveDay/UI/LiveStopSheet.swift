@@ -158,7 +158,7 @@ struct LiveStopSheet: View {
           store.setMode(mode)
           LiveDayAnalytics.modeChanged(mode)
         }
-        Text(verbatim: summary).lociCoordStyle(10).padding(.horizontal, 4)
+        Text(verbatim: summary).lociCoordStyle(10, relativeTo: .caption).padding(.horizontal, 4)
           // One line at any text size: it shrinks to fit rather than take the map's room.
           .lineLimit(1).minimumScaleFactor(0.5)
           .accessibilityIdentifier("live-summary")
@@ -199,7 +199,7 @@ private struct LiveNextStop: View {
         LiveStopBadge(letter: LiveDayFormat.letter(index), role: .next, isDoubtful: stop.isDoubtful)
         VStack(alignment: .leading, spacing: 2) {
           Text(verbatim: [String(localized: "Next"), LiveDayFormat.leg(leg.route) ?? "…"].joined(separator: " · "))
-            .font(.lociCoord(10)).textCase(.uppercase).tracking(0.8).foregroundStyle(Color.lociPrimary)
+            .font(.lociCoord(10, relativeTo: .caption)).textCase(.uppercase).tracking(0.8).foregroundStyle(Color.lociPrimary)
           Text(verbatim: stop.name).font(.lociHeadline(16)).foregroundStyle(Color.lociInk).lineLimit(2).multilineTextAlignment(.leading)
         }
         Spacer(minLength: 4)
@@ -320,6 +320,8 @@ struct LiveStopList: View {
       .listStyle(.plain)
       .accessibilityIdentifier("live-stop-list")
       .scrollContentBackground(.hidden)
+      // The last row rests clear of the fade above the tab bar.
+      .contentMargins(.bottom, 24, for: .scrollContent)
       .environment(\.defaultMinListRowHeight, 0)
       // The system's own handle: a row is picked up at once, without a long press.
       .environment(\.editMode, .constant(store.canReorder ? .active : .inactive))

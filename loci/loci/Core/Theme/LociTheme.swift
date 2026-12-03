@@ -168,7 +168,10 @@ public extension Font {
   static func lociBody(_ size: CGFloat = 16) -> Font { .custom("DM Sans", size: size, relativeTo: .body) }
   static func lociCaption(_ size: CGFloat = 12) -> Font { .custom("DM Sans", size: size, relativeTo: .caption) }
   /// Space Mono, for coordinates, sequence numbers and status. Pair with `.textCase(.uppercase)` and tracking.
-  static func lociCoord(_ size: CGFloat = 11) -> Font { .custom("Space Mono", size: size, relativeTo: .caption2) }
+  /// `.caption2` stops shrinking at 11 points; `.caption` follows every text size.
+  static func lociCoord(_ size: CGFloat = 11, relativeTo style: Font.TextStyle = .caption2) -> Font {
+    .custom("Space Mono", size: size, relativeTo: style)
+  }
 
   /// Muse chat type. DM Sans at 17 has a ~22pt line, matching iOS `.body` 17/22.
   static let museBody = Font.custom("DM Sans", size: 17, relativeTo: .body)
@@ -187,7 +190,7 @@ public extension View {
   }
 
   /// Space Mono label styling: uppercase with tracking.
-  func lociCoordStyle(_ size: CGFloat = 11) -> some View {
-    self.font(.lociCoord(size)).textCase(.uppercase).tracking(1.2).foregroundStyle(Color.lociMutedInk)
+  func lociCoordStyle(_ size: CGFloat = 11, relativeTo style: Font.TextStyle = .caption2) -> some View {
+    self.font(.lociCoord(size, relativeTo: style)).textCase(.uppercase).tracking(1.2).foregroundStyle(Color.lociMutedInk)
   }
 }

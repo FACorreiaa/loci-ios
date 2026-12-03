@@ -15,10 +15,11 @@ final class LiveDayUITests: XCTestCase {
 
   // MARK: Launching and finding
 
-  @MainActor private func launch(_ variant: String = "standard") throws -> XCUIApplication {
+  @MainActor private func launch(_ variant: String = "standard", textSize: String? = nil) throws -> XCUIApplication {
     let app = XCUIApplication()
     // `-designPreview` screens exist only in Debug builds.
     app.launchArguments = ["-designPreview", "liveDay", "-liveDayVariant", variant, "-liveDayFakeRoutes", "-liveDayBareMap"]
+    if let textSize { app.launchArguments += ["-UIPreferredContentSizeCategoryName", textSize] }
     app.launch()
     guard element("live-sheet-grabber", in: app).waitForExistence(timeout: 20) else {
       throw XCTSkip("Design previews need a Debug build")
@@ -228,7 +229,7 @@ final class LiveDayUITests: XCTestCase {
     XCTAssertTrue(hotel.waitForExistence(timeout: 10), "The start picker did not open again")
     // "Somewhere else" is under the fold of the half-height picker.
     let onMap = element("live-origin-pick-on-map", in: app)
-    for _ in 0..<3 where !onMap.exists || !onMap.isHittable { app.collectionViews.firstMatch.swipeUp() }
+    for _ in 0..<3 where !onMap.exists || !onMap.isHittable { element("live-origin-list", in: app).swipeUp() }
     XCTAssertTrue(onMap.isHittable, "\"Pick a point on the map\" cannot be reached")
     onMap.tap()
     XCTAssertTrue(app.staticTexts["Tap the map where the route starts"].waitForExistence(timeout: 10), "Nothing says the map is waiting for a tap")
@@ -261,32 +262,33 @@ final class LiveDayUITests: XCTestCase {
 
   // MARK: Accessibility
 
-  /// The audit, less what it reports that is not a fault of these views.
-  /// Everything it reports is printed, kept or not, so a run's log shows it.
-  @MainActor private func audit(_ app: XCUIApplication) throws {
-    try app.performAccessibilityAudit { issue in
+  /// The audit, less what it reports that these views cannot change: a
+  /// system control, or an issue with no element to look at. Everything it
+  /// reports is printed, kept or not, so a run's log shows it.
+  @MainActor private func audit(_ app: XCUIApplication, for types: XCUIAccessibilityAuditType = .all) throws {
+    try app.performAccessibilityAudit(for: types) { issue in
       let label = issue.element?.label ?? ""
       print("AUDIT|\(issue.compactDescription)|\(issue.element?.identifier ?? "-")|\(label)|\(issue.element.map { "\($0.frame)" } ?? "no element")")
-      // Some issues name no element: there is nothing to look at or fix them
-      // against. The text colours used here are 4.9:1 or better on paper by
-      // the WCAG formula, and a stop's letter is said in its row's label.
+      // Nothing to look at or fix it against.
       guard let element = issue.element else { return true }
       switch issue.auditType {
       case .hitRegion:
-        // Apple's attribution link on the map.
+        // Apple's own attribution link on the map.
         return label == "Legal"
       case .dynamicType:
-        // A toolbar's own button: bars keep their size, and offer the large-content viewer.
+        // A navigation bar's own button: the system keeps bars at their size
+        // and offers the large-content viewer instead.
         if element.elementType == .button, app.navigationBars.buttons[label].exists { return true }
-        // The app's coordinate style (Space Mono on caption2), used everywhere: the
-        // system does not shrink caption2 under 11 points, which reads as "partially".
-        return !label.isEmpty && label == label.uppercased()
+        // The picker's last header: the audit's larger sizes push it under the
+        // fold, where the system's list stops measuring it. It does grow:
+        // `testTheStartPickersLastHeaderGrowsWithTheText`.
+        return label == "Somewhere else"
       case .contrast:
-        // A letter on its disc: 16:1 on ink, 5.4:1 on coral. The audit reads
-        // the corners of the letter's square, which lie off the disc.
-        if label.count == 1 { return true }
-        // Rows scrolled under the tab bar's glass are read through it.
-        return element.frame.maxY > app.tabBars.firstMatch.frame.minY - 24
+        // Seen through the system tab bar's glass, which fades what scrolls
+        // under it. `testAccessibilityAuditOfTheDay` looks at the same rows
+        // again once they are scrolled clear.
+        let bar = app.tabBars.firstMatch
+        return bar.exists && element.frame.maxY > bar.frame.minY - 24
       default:
         return false
       }
@@ -297,6 +299,10 @@ final class LiveDayUITests: XCTestCase {
     let app = try launch()
     XCTAssertTrue(row(sagrada, in: app).waitForExistence(timeout: 10))
     try audit(app)
+    let add = element("live-add-stop", in: app)
+    for _ in 0..<4 where !element("live-walk", in: app).isHittable { element("live-stop-list", in: app).swipeUp() }
+    XCTAssertTrue(add.isHittable, "The rows under the tab bar cannot be scrolled clear")
+    try audit(app, for: .contrast)
   }
 
   @MainActor func testAccessibilityAuditOfTheStartPicker() throws {
@@ -304,8 +310,24 @@ final class LiveDayUITests: XCTestCase {
     XCTAssertTrue(element("live-origin-hotel", in: app).waitForExistence(timeout: 10), "The start picker did not open")
     // Fully open, so no row is cut by the half-height sheet's edge: the list
     // scrolls, and the audit reads a cut row as clipped text.
-    app.collectionViews.firstMatch.swipeUp()
-    RunLoop.current.run(until: Date().addingTimeInterval(1))
+    let list = element("live-origin-list", in: app)
+    let half = list.frame.height
+    list.swipeUp()
+    XCTAssertTrue(eventually { list.frame.height > half + 100 }, "The start picker did not open fully")
     try audit(app)
+  }
+
+  @MainActor func testTheStartPickersLastHeaderGrowsWithTheText() throws {
+    func headerHeight(_ app: XCUIApplication) -> CGFloat {
+      let list = element("live-origin-list", in: app)
+      XCTAssertTrue(list.waitForExistence(timeout: 10), "The start picker did not open")
+      let header = app.staticTexts["Somewhere else"]
+      for _ in 0..<4 where !header.exists || !header.isHittable { list.swipeUp() }
+      XCTAssertTrue(header.exists, "\"Somewhere else\" cannot be reached")
+      return header.frame.height
+    }
+    let usual = headerHeight(try launch("startPicker"))
+    let large = headerHeight(try launch("startPicker", textSize: "UICTContentSizeCategoryAccessibilityL"))
+    XCTAssertGreaterThan(large, usual * 1.2, "The header does not follow the text size")
   }
 }

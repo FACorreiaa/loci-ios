@@ -36,7 +36,7 @@ struct FromRow: View {
               .background(Color.lociMuted, in: Circle())
               .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
-              Text("Start").lociCoordStyle(10).lineLimit(1)
+              Text("Start").lociCoordStyle(10, relativeTo: .caption).lineLimit(1)
               Text(verbatim: origin?.name ?? String(localized: "Choose a start"))
                 .font(.lociHeadline(15)).foregroundStyle(Color.lociInk).multilineTextAlignment(.leading)
             }
@@ -78,11 +78,11 @@ struct FromRow: View {
 
       if let fallback = origin?.fallback {
         Label {
-          Text(verbatim: fallback.message)
+          Text(verbatim: fallback.message).foregroundStyle(Color.lociInk)
         } icon: {
-          Image(systemName: "info.circle")
+          Image(systemName: "info.circle").foregroundStyle(Color.lociLantern)
         }
-        .font(.lociCaption(12)).foregroundStyle(Color.lociLantern)
+        .font(.lociCaption(12))
       }
       if access == .denied, origin?.fallback == .denied, let url = URL(string: UIApplication.openSettingsURLString) {
         Link(destination: url) {
@@ -138,6 +138,7 @@ struct OriginPicker: View {
           header("Somewhere else")
         }
       }
+      .accessibilityIdentifier("live-origin-list")
       .listStyle(.insetGrouped).scrollContentBackground(.hidden)
       .background(Color.lociPaper.ignoresSafeArea())
       .navigationTitle("Start from").navigationBarTitleDisplayMode(.inline)
@@ -148,6 +149,8 @@ struct OriginPicker: View {
   /// The system's header grey is too faint on paper.
   private func header(_ title: LocalizedStringKey) -> some View {
     Text(title).font(.lociCaption(13)).foregroundStyle(Color.lociMutedInk)
+      // Takes the lines it needs at large text sizes.
+      .fixedSize(horizontal: false, vertical: true)
   }
 
   private func row(_ choice: OriginChoice?, title: String, detail: String?, symbol: String?, letter: String? = nil) -> some View {

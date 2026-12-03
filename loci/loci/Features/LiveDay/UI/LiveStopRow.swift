@@ -67,7 +67,7 @@ struct LiveStopRow: View {
       if let line = legLine {
         // The arrow is part of the line, so it wraps with it.
         Text("\(Image(systemName: isLegDashed ? "ellipsis" : "arrow.down")) \(line)")
-          .font(.lociCoord(10)).textCase(.uppercase).tracking(0.8)
+          .font(.lociCoord(10, relativeTo: .caption)).textCase(.uppercase).tracking(0.8)
           .foregroundStyle(role == .next ? Color.lociPrimary : Color.lociMutedInk)
           // Second to the name: it grows less, so it keeps to one line.
           .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
@@ -79,7 +79,12 @@ struct LiveStopRow: View {
         .multilineTextAlignment(.leading)
         .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
       if let note {
-        Text(verbatim: note).font(.lociCaption(12)).foregroundStyle(stop.isDoubtful && stop.status == .open ? Color.lociLantern : Color.lociMutedInk)
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+          // The colour is on the symbol: small amber words are too faint on paper.
+          if isDoubtNoted { Image(systemName: "exclamationmark.circle").foregroundStyle(Color.lociLantern).accessibilityHidden(true) }
+          Text(verbatim: note).foregroundStyle(isDoubtNoted ? Color.lociInk : Color.lociMutedInk)
+        }
+        .font(.lociCaption(12))
       }
     }
   }
@@ -174,6 +179,9 @@ struct LiveStopRow: View {
     guard let leg else { return nil }
     return LiveDayFormat.leg(leg.route) ?? "…"
   }
+
+  /// The note says the position could not be checked.
+  private var isDoubtNoted: Bool { stop.isDoubtful && stop.status == .open && stop.place != nil && !isBeingAdded }
 
   /// One quiet line under the name, for whatever most needs saying.
   private var note: String? {

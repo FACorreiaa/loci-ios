@@ -257,7 +257,7 @@ struct LiveStopBadge: View {
       if role == .done {
         Image(systemName: "checkmark").font(.system(size: size * 0.42, weight: .bold)).foregroundStyle(ink)
       } else {
-        Text(letter).font(.lociCoord(isSelected && onMap ? 13 : 11)).foregroundStyle(ink)
+        LiveBadgeLetter(letter: letter, size: isSelected && onMap ? 13 : 11, color: ink).frame(width: size * 0.7, height: size * 0.7)
       }
     }
     .frame(width: size, height: size)
@@ -289,6 +289,29 @@ struct LiveStopBadge: View {
     case .next, .upcoming: onMap ? .lociPaper : .clear
     case .done, .skipped, .offRoute: .lociBorder
     }
+  }
+}
+
+/// The letter on a stop's disc, drawn as part of it rather than as words:
+/// VoiceOver hears it with the stop's name, from the row or the pin. It
+/// follows the text size and shrinks to stay on the disc.
+private struct LiveBadgeLetter: View {
+  let letter: String
+  let size: CGFloat
+  let color: Color
+
+  var body: some View {
+    Canvas { context, area in
+      let text = context.resolve(Text(letter).font(.lociCoord(size, relativeTo: .caption)).foregroundStyle(color))
+      let needs = text.measure(in: CGSize(width: 200, height: 200))
+      guard needs.width > 0, needs.height > 0 else { return }
+      let scale = min(1, area.width / needs.width)
+      context.translateBy(x: area.width / 2, y: area.height / 2)
+      context.scaleBy(x: scale, y: scale)
+      context.draw(text, at: .zero, anchor: .center)
+    }
+    .allowsHitTesting(false)
+    .accessibilityHidden(true)
   }
 }
 
