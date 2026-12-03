@@ -53,6 +53,8 @@ struct AddToTripSheet: View {
       .sensoryFeedback(.success, trigger: store.added != nil)
       .onAppear { Analytics.screen("add_to_trip") }
     }
+    // The editor and list deletes inside raise an Undo toast the tab bar's host cannot show here.
+    .actionToastHost()
     .adaptiveDetents([.medium, .large])
     .presentationDragIndicator(.visible)
   }
