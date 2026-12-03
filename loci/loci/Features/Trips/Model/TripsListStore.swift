@@ -36,10 +36,6 @@ final class TripsListStore {
   private(set) var notice: String?
   private(set) var error: String?
 
-  /// Runs after a row action changed the server's lists, for a screen that
-  /// shows its own copy of them (Saved).
-  var onMutation: (@MainActor () async -> Void)?
-
   private let client: TripTrackingClient
   private let tracking: TripTrackingStore
   private let toasts: ActionToastCenter
@@ -156,10 +152,7 @@ final class TripsListStore {
     do {
       let current = try await client.get(trip.id)
       _ = try await client.rename(trip.id, title, current.version)
-      await TripListCache.invalidateFiltered(cache: cache)
-      await load()
-      changes.bump()
-      await onMutation?()
+      await listsChanged()
     } catch {
       if error.isVersionConflict {
         await load()
@@ -176,20 +169,15 @@ final class TripsListStore {
     guard canAct(on: trip) else { return }
     do {
       _ = try await client.copy(trip.id)
-      await TripListCache.invalidateFiltered(cache: cache)
-      await load()
-      changes.bump()
-      await onMutation?()
+      await listsChanged()
     } catch {
-      await TripListCache.invalidateFiltered(cache: cache)
-      await load()
-      changes.bump()
-      await onMutation?()
+      await listsChanged()
       fail(error)
     }
   }
 
-  /// Deletes, then offers Undo (`TripDeletion`, shared with the editor).
+  /// Deletes, then offers Undo (`TripDeletion`, shared with the editor). The
+  /// row goes at once; Undo's bump brings it back.
   func delete(_ trip: Loci_Trip_TripDraft) async {
     guard canAct(on: trip) else { return }
     let id = trip.id
@@ -202,17 +190,9 @@ final class TripsListStore {
       leave: { [self] in
         trips.removeAll { $0.id == id }
         allTrips.removeAll { $0.id == id }
-      },
-      afterUndo: { [self] in
-        await load()
-        await onMutation?()
       }
     )
-    if let failure {
-      fail(failure)
-      return
-    }
-    await onMutation?()
+    if let failure { fail(failure) }
   }
 
   func restore(_ trip: Loci_Trip_TripDraft) async {
@@ -224,14 +204,10 @@ final class TripsListStore {
       return
     }
     trips.removeAll { $0.id == trip.id }
-    await TripListCache.invalidateFiltered(cache: cache)
-    await load()
-    changes.bump()
-    await onMutation?()
+    await listsChanged()
   }
 
-  /// Keeps a draft or moves a kept trip back to drafts; reloads the current
-  /// chip and "all".
+  /// Keeps a draft or moves a kept trip back to drafts.
   func setKept(_ trip: Loci_Trip_TripDraft, _ kept: Bool) async {
     guard canAct(on: trip) else { return }
     do {
@@ -240,10 +216,16 @@ final class TripsListStore {
       fail(error)
       return
     }
+    await listsChanged()
+  }
+
+  /// After a row action: the filtered caches go, "all" is fetched and written,
+  /// then the signal bumps, once. The signal is what reloads the screens (My
+  /// trips and Saved, this store's own rows included), so nothing here reloads.
+  private func listsChanged() async {
     await TripListCache.invalidateFiltered(cache: cache)
-    await load()
+    await TripListCache.refreshAll(using: client, cache: cache)
     changes.bump()
-    await onMutation?()
   }
 
   private func fail(_ failure: TripRPCError) {

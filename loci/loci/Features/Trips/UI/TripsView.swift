@@ -57,7 +57,8 @@ public struct TripsView: View {
       RenameTripSheet(trip: trip) { title in Task { await store.rename(trip, to: title) } }
     }
     .task(id: store.loadKey) { await load() }
-    // Another page changed the lists (the editor's delete, Undo, history restore).
+    // A trip mutation, from a row here or another page (the editor's delete,
+    // Undo, history restore): the only trigger that reloads the rows.
     .onChange(of: TripListChanges.shared.count) { Task { await load() } }
   }
 

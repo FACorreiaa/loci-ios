@@ -14,6 +14,7 @@ import Testing
     var renameError: TripRPCError?
     var version: Int64 = 7
     var restoreError: TripRPCError?
+    var copyError: TripRPCError?
     var blocked: Set<Loci_Trip_TripListFilter> = []
 
     func record(_ call: String) { calls.append(call) }
@@ -31,6 +32,7 @@ import Testing
 
     func failRestore(_ error: TripRPCError) { restoreError = error }
     func failRename(_ error: TripRPCError) { renameError = error }
+    func failCopy(_ error: TripRPCError) { copyError = error }
   }
 
   private nonisolated static func trip(_ id: String, owner: Bool = true, kept: Bool = true) -> Loci_Trip_TripDraft {
@@ -77,6 +79,7 @@ import Testing
       restoreVersion: { _, _, _ throws(TripRPCError) in throw TripRPCError(code: nil, message: "unused") },
       copy: { id throws(TripRPCError) in
         await server.record("copy \(id)")
+        if let error = await server.copyError { throw error }
         return Self.trip("copy-of-\(id)")
       }
     )
@@ -144,8 +147,13 @@ import Testing
     #expect(rig.toasts.current?.actionTitle == "Undo")
 
     await rig.server.set(.kept, [Self.trip("a"), Self.trip("b")])
+    await rig.server.set(.unspecified, [Self.trip("a"), Self.trip("b")])
     await rig.toasts.performAction()
     #expect(await rig.server.calls.contains("restore a"))
+    #expect(await rig.cache.get(Loci_Trip_ListTripsResponse.self, kind: .trips, id: "all")?.value.trips.map(\.id) == ["a", "b"])
+    #expect(rig.changes.count == 2)
+    // The store does not reload itself; the view does, on the bump.
+    await rig.store.load()
     #expect(rig.store.trips.map(\.id) == ["a", "b"])
   }
 
@@ -155,12 +163,13 @@ import Testing
     await rig.store.delete(trip)
     #expect(rig.changes.count == 1)
     await rig.toasts.performAction()
-    #expect(rig.changes.count >= 2)
-    let before = rig.changes.count
+    #expect(rig.changes.count == 2)
     await rig.store.setKept(trip, true)
     await rig.store.duplicate(trip)
     await rig.store.rename(trip, to: "x")
-    #expect(rig.changes.count >= before + 3)
+    await rig.store.restore(trip)
+    // Once each: the bump is the only reload trigger, so a second one reloads twice.
+    #expect(rig.changes.count == 6)
   }
 
   @Test func undoStillRestoresAfterTheEditorIsDismissed() async {
@@ -187,6 +196,31 @@ import Testing
     #expect(await rig.server.calls.isEmpty)
     #expect(rig.toasts.current == nil)
     #expect(rig.store.canAct(on: Self.trip("own")))
+  }
+
+  /// The store fetches "all" once and bumps once; the screen's single reload
+  /// comes from the bump, not from the store.
+  @Test func renameRefreshesAllOnceThenBumpsOnce() async {
+    let rig = await rig()
+    let changes = rig.changes
+    await rig.server.setProbe { changes.count }
+    await rig.server.set(.unspecified, [Self.trip("a")])
+    await rig.store.rename(Self.trip("a"), to: "Lisbon")
+    #expect(await rig.server.calls == ["get a", "rename a Lisbon 7", "list unspecified true"])
+    #expect(await rig.server.countsAtAllList == [0])
+    #expect(rig.changes.count == 1)
+    #expect(await rig.cache.get(Loci_Trip_ListTripsResponse.self, kind: .trips, id: "all")?.value.trips.map(\.id) == ["a"])
+  }
+
+  @Test func rowActionsDropTheFilteredCachesButNotAll() async {
+    let rig = await rig()
+    await rig.server.set(.kept, [Self.trip("k")])
+    await rig.server.set(.unspecified, [Self.trip("k")])
+    await rig.store.load()
+    #expect(await rig.cache.get(Loci_Trip_ListTripsResponse.self, kind: .trips, id: "kept") != nil)
+    await rig.store.setKept(Self.trip("k"), false)
+    #expect(await rig.cache.get(Loci_Trip_ListTripsResponse.self, kind: .trips, id: "kept") == nil)
+    #expect(await rig.cache.get(Loci_Trip_ListTripsResponse.self, kind: .trips, id: "all") != nil)
   }
 
   @Test func renameFetchesTheTripFirstAndUsesItsVersion() async {
@@ -218,10 +252,11 @@ import Testing
     #expect(await rig.cache.get(Loci_Trip_ListTripsResponse.self, kind: .trips, id: "kept")?.value.trips.map(\.id) == ["k"])
   }
 
-  @Test func setKeptReloadsTheCurrentChipAndAll() async {
+  @Test func setKeptRefreshesAllWithoutReloadingTheChip() async {
     let rig = await rig()
     await rig.store.setKept(Self.trip("a"), false)
-    #expect(await rig.server.calls == ["setKept a false", "list kept true", "list unspecified true"])
+    #expect(await rig.server.calls == ["setKept a false", "list unspecified true"])
+    #expect(rig.changes.count == 1)
   }
 
   @Test func setKeptBumpsOnlyAfterAllIsRefreshed() async {
@@ -237,12 +272,14 @@ import Testing
     #expect(cached?.map(\.hasSavedAt) == [false])
   }
 
-  @Test func duplicateFailureReloadsWithoutRetrying() async {
+  @Test func duplicateFailureRefreshesWithoutRetrying() async {
     let rig = await rig()
+    await rig.server.failCopy(TripRPCError(code: .unavailable, message: "offline"))
     await rig.store.duplicate(Self.trip("a"))
-    let calls = await rig.server.calls
-    #expect(calls.filter { $0 == "copy a" }.count == 1)
-    #expect(calls.contains("list kept true"))
+    // The server may have made the copy, so the lists are told; nothing is retried.
+    #expect(await rig.server.calls == ["copy a", "list unspecified true"])
+    #expect(rig.changes.count == 1)
+    #expect(rig.store.error == "offline")
   }
 
   @Test func renameTitleIsTrimmedAndBounded() {

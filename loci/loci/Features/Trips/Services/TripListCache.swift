@@ -40,9 +40,9 @@ nonisolated enum TripListCache {
     for listID in await cache.ids(kind: .trips) where listID != "all" { await cache.remove(kind: .trips, id: listID) }
   }
 
-  /// Fetches the unfiltered list with shared trips and writes "all", for a
-  /// mutation made where My trips is not loading it (Undo, the editor). Call it
-  /// before bumping `TripListChanges`, so a reader sees the new list.
+  /// Fetches the unfiltered list with shared trips and writes "all". Every
+  /// mutation calls it before bumping `TripListChanges`, so a reader sees the
+  /// new list; Home calls it on load. Offline it leaves the copy as it was.
   @MainActor static func refreshAll(using client: TripTrackingClient, cache: LocalCache = .shared) async {
     guard let all = try? await client.list(.unspecified, true) else { return }
     try? await store(all, filter: .unspecified, includeMember: true, cache: cache)

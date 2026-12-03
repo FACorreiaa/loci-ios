@@ -109,18 +109,15 @@ struct SavedView: View {
         Text(tripActions.notice ?? "")
       }
       .task(id: savedTrips.loadKey) { await load() }
-      // Another page changed the lists (the editor's delete, Undo, history restore).
+      // A trip mutation, here (a kept trip's row action) or on another page (the
+      // editor's delete, Undo, history restore): the only trigger that reloads.
       .onChange(of: TripListChanges.shared.count) { Task { await load() } }
       .sheet(item: $renaming) { trip in
         RenameTripSheet(trip: trip) { title in Task { await tripActions.rename(trip, to: title) } }
       }
       // A card confirmed in Ask Loci, over this page.
       .onChange(of: AskLociController.shared.changes) { Task { await refresh() } }
-      .onAppear {
-        // A kept trip's rename, delete or undo changes the lists this page shows.
-        tripActions.onMutation = { [savedTrips] in await savedTrips.load() }
-        openPending()
-      }
+      .onAppear(perform: openPending)
       .onChange(of: router.pendingLink) { openPending() }
     }
   }

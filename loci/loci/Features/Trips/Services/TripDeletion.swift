@@ -6,15 +6,15 @@ import LociConnectProto
 @MainActor enum TripDeletion {
   /// Deletes, drops the trip from the cached lists, calls `leave` (rows go,
   /// the editor pops), tells the lists, then offers Undo. Returns the failure,
-  /// if any; nothing else happens then. `afterUndo` runs once Undo succeeded.
+  /// if any; nothing else happens then. A successful Undo bumps the signal
+  /// again, which is what brings the trip back to the lists on screen.
   static func delete(
     id: String,
     client: TripTrackingClient,
     cache: LocalCache,
     toasts: ActionToastCenter,
     changes: TripListChanges,
-    leave: @MainActor () -> Void,
-    afterUndo: @escaping @MainActor () async -> Void = {}
+    leave: @MainActor () -> Void
   ) async -> TripRPCError? {
     do {
       try await client.delete(id)
@@ -33,11 +33,10 @@ import LociConnectProto
         return
       }
       await TripListCache.invalidateFiltered(cache: cache)
-      // Home's Today band, prefetch, visit logging and taste fences read "all",
-      // and only My trips writes it; refresh it whichever page is showing.
+      // Home's Today band, prefetch, visit logging and taste fences read "all";
+      // write it before the bump, whichever page is showing.
       await TripListCache.refreshAll(using: client, cache: cache)
       changes.bump()
-      await afterUndo()
     }
     return nil
   }
