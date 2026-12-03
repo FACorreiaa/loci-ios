@@ -273,6 +273,98 @@ import Testing
     #expect(viewer.store.plan.map(\.toStopID) == ["a", "b", "c"])
   }
 
+  @Test func draggingAmongTheOpenStopsSavesTheWholeDaysOrder() async {
+    var trip = trip(["a", "x", "b", "c"])
+    trip.days[0].stops[1].status = .done
+    let rig = rig(trip)
+    #expect(rig.store.openStops.map(\.id) == ["a", "b", "c"])
+    #expect(rig.store.foldedStops.map(\.id) == ["x"])
+
+    // The third open row is dragged to the top.
+    rig.store.moveOpen(fromOffsets: IndexSet(integer: 2), toOffset: 0)
+    #expect(rig.store.stops.map(\.id) == ["c", "a", "x", "b"])
+    await rig.store.leave()
+    #expect(await rig.server.saveCalls == ["reorder:d1:c,a,x,b:v1"])
+  }
+
+  @Test func removingAStopJoinsItsNeighboursAndIsOffWhileOffline() async {
+    let rig = rig(trip())
+    rig.store.updateLocation(.denied)
+    rig.store.remove(stopID: "b")
+    #expect(rig.store.stops.map(\.id) == ["a", "c"])
+    #expect(rig.store.plan.map(\.toStopID) == ["a", "c"])
+    #expect(rig.store.plan.last?.fromStopID == "a")
+
+    await rig.store.leave()
+    #expect(await rig.server.saveCalls == ["remove:b:v1"])
+
+    rig.store.setOffline(true)
+    rig.store.remove(stopID: "a")
+    rig.store.add(Fixtures.stop("X", north: 5))
+    #expect(rig.store.stops.map(\.id) == ["a", "c"])
+  }
+
+  @Test func anAddedStopJoinsTheRouteAndCannotBeTickedUntilTheServerNamesIt() async throws {
+    let rig = rig(trip())
+    rig.store.updateLocation(.denied)
+    await rig.server.saves.hold()
+    rig.store.add(Fixtures.stop("X", north: 5))
+    let added = try #require(rig.store.stops.last)
+    #expect(ReorderQueue.isBeingAdded(added.id))
+    #expect(rig.store.plan.map(\.toStopID) == ["a", "b", "c", added.id])
+
+    await rig.store.mark(stopID: added.id, .done)
+    #expect(rig.store.stops.last?.status == .open)
+    #expect(await rig.marks.sent.isEmpty)
+
+    await rig.server.saves.open()
+    await rig.store.leave()
+    #expect(rig.store.stops.map(\.id) == ["a", "b", "c", "x"])
+  }
+
+  // MARK: Modes
+
+  @Test func bikeIsNotOfferedWhereThereAreNoCyclingRoutesAndIsNotAskedAgain() async {
+    let rig = rig(trip())
+    await rig.directions.failMode(.bike)
+    rig.store.updateLocation(.denied)
+    #expect(rig.store.modes == TravelMode.allCases)
+    await settle(rig.store)
+
+    #expect(rig.store.hasNoCycling)
+    #expect(rig.store.modes == [.walk, .car, .transit])
+    let asked = await rig.directions.count(.bike)
+
+    rig.store.drop(stopID: "c", toIndex: 0)
+    await rig.store.leave()
+    await settle(rig.store)
+    #expect(await rig.directions.count(.bike) == asked)
+  }
+
+  @Test func anOfflinePhoneDoesNotReadAsNoCycling() async {
+    let rig = rig(trip())
+    await rig.directions.failAlways(.failed)
+    rig.store.updateLocation(.denied)
+    await settle(rig.store)
+    #expect(!rig.store.hasNoCycling)
+    #expect(rig.store.modes == TravelMode.allCases)
+  }
+
+  @Test func aDayKeptOnBikeFallsBackToWalkWhereThereIsNoCycling() async {
+    let first = rig(trip())
+    first.preferences.save(LiveDayPreference(origin: nil, mode: .bike), tripID: "t1", dayID: "d1")
+    let rig = rig(trip(), like: first)
+    #expect(rig.store.mode == .bike)
+    await rig.directions.failMode(.bike)
+    rig.store.updateLocation(.denied)
+    await settle(rig.store)
+
+    #expect(rig.store.mode == .walk)
+    #expect(rig.store.route.allSatisfy { $0.route?.isEstimate == false })
+    // What the traveller chose is kept for a place that has cycling.
+    #expect(rig.preferences.preference(tripID: "t1", dayID: "d1").mode == .bike)
+  }
+
   // MARK: Ticks
 
   @Test func aTickShowsAtOnceIsKeptOnThePhoneAndLeavesTheRoute() async {

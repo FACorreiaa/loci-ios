@@ -208,6 +208,26 @@ nonisolated enum TripOrder {
     return next
   }
 
+  /// The trip without a stop. Unchanged when no day has it.
+  static func removing(_ stopID: String, from trip: Loci_Trip_TripDraft) -> Loci_Trip_TripDraft {
+    guard let index = trip.days.firstIndex(where: { $0.stops.contains { $0.id == stopID } }) else { return trip }
+    var next = trip
+    next.days[index].stops = renumbered(stops(of: next.days[index]).filter { $0.id != stopID })
+    return next
+  }
+
+  /// The trip with a stop put into a day: after `afterStopID` when the day
+  /// has it, else at the end.
+  static func adding(_ stop: Loci_Trip_TripStop, dayID: String, afterStopID: String?, to trip: Loci_Trip_TripDraft) -> Loci_Trip_TripDraft {
+    guard let index = trip.days.firstIndex(where: { $0.id == dayID }) else { return trip }
+    var next = trip
+    var current = stops(of: next.days[index])
+    let after = afterStopID.flatMap { id in current.firstIndex { $0.id == id } }
+    current.insert(stop, at: after.map { $0 + 1 } ?? current.count)
+    next.days[index].stops = renumbered(current)
+    return next
+  }
+
   /// `ids` with one stop taken to `toIndex`, counted once it is lifted out.
   static func dropping(_ stopID: String, at toIndex: Int, in ids: [String]) -> [String] {
     guard let from = ids.firstIndex(of: stopID) else { return ids }
@@ -215,6 +235,21 @@ nonisolated enum TripOrder {
     next.remove(at: from)
     next.insert(stopID, at: min(max(toIndex, 0), next.count))
     return next
+  }
+
+  /// Where a stop dragged among the open stops lands in the whole day: the
+  /// index for `dropping`, counted with the stop lifted out. Done and skipped
+  /// stops are folded away on screen, so the drag only says where the stop
+  /// goes among the open ones (`openIndex`, counted with it lifted out). It
+  /// lands right after the open stop that now precedes it, or right before
+  /// the first open stop when it leads; the folded stops keep their
+  /// neighbours. Nil when nothing moves.
+  static func indexAmongAll(dropping stopID: String, atOpenIndex openIndex: Int, open: [String], in ids: [String]) -> Int? {
+    let wanted = dropping(stopID, at: openIndex, in: open)
+    guard wanted != open, let place = wanted.firstIndex(of: stopID) else { return nil }
+    let rest = ids.filter { $0 != stopID }
+    if place > 0 { return rest.firstIndex(of: wanted[place - 1]).map { $0 + 1 } }
+    return wanted.count > 1 ? rest.firstIndex(of: wanted[1]) : nil
   }
 
   private static func renumbered(_ stops: [Loci_Trip_TripStop]) -> [Loci_Trip_TripStop] {

@@ -43,17 +43,31 @@ nonisolated enum ReorderReplay {
     /// A stop taken to another day. `toIndex` is MoveStop's: the index once
     /// the stop has been taken out.
     case move(stopID: String, toDayID: String, toIndex: Int)
+    case remove(stopID: String)
+    /// A new stop, after `afterStopID` or at the end of the day. Until the
+    /// server answers it is shown under the id it carries here.
+    case add(dayID: String, stop: Loci_Trip_TripStop, afterStopID: String?)
   }
 
   /// One request to the server.
   nonisolated enum Save: Equatable, Sendable {
     case reorder(dayID: String, wanted: [String])
     case move(stopID: String, toDayID: String, toIndex: Int)
+    case remove(stopID: String)
+    case add(dayID: String, stop: Loci_Trip_TripStop, afterStopID: String?)
   }
+
+  /// What a stop added here is called until the server names it. A row with
+  /// such an id is on its way: it cannot be dragged or ticked yet.
+  nonisolated static let addedPrefix = "adding-"
+
+  nonisolated static func isBeingAdded(_ stopID: String) -> Bool { stopID.hasPrefix(addedPrefix) }
 
   static let debounce = Duration.milliseconds(600)
   static let conflictNotice = String(localized: "This trip changed somewhere else. Showing the latest order.")
   static let failedNotice = String(localized: "Couldn't save the new order. Showing the last saved one.")
+  static let removeFailedNotice = String(localized: "Couldn't remove that stop. It is back in the day.")
+  static let addFailedNotice = String(localized: "Couldn't add that stop. Try again.")
 
   /// The last trip the server returned.
   private(set) var server: Trip
@@ -75,6 +89,7 @@ nonisolated enum ReorderReplay {
   /// The wait after the last drop is over: what is pending may go.
   @ObservationIgnored private var isDue = false
   @ObservationIgnored private var isFlushing = false
+  @ObservationIgnored private var addCount = 0
 
   init(
     trip: Trip,
@@ -104,7 +119,7 @@ nonisolated enum ReorderReplay {
   /// A stop let go at `toIndex` of `dayID`'s list, counted with the stop
   /// lifted out. Shown at once, saved after the wait.
   func drop(stopID: String, toIndex: Int, dayID: String) {
-    guard canEdit, let order = TripOrder.stopIDs(dayID: dayID, in: trip) else { return }
+    guard canEdit, !Self.isBeingAdded(stopID), let order = TripOrder.stopIDs(dayID: dayID, in: trip) else { return }
     guard TripOrder.dropping(stopID, at: toIndex, in: order) != order else { return }
     pending.append(.drop(dayID: dayID, stopID: stopID, toIndex: toIndex))
     schedule()
@@ -114,11 +129,30 @@ nonisolated enum ReorderReplay {
   /// before it.
   func move(stopID: String, toDayID: String, toIndex: Int) {
     let shown = trip
-    guard canEdit, let from = TripOrder.dayID(ofStop: stopID, in: shown), from != toDayID,
+    guard canEdit, !Self.isBeingAdded(stopID), let from = TripOrder.dayID(ofStop: stopID, in: shown), from != toDayID,
       shown.days.contains(where: { $0.id == toDayID })
     else { return }
     pending.append(.move(stopID: stopID, toDayID: toDayID, toIndex: toIndex))
     schedule()
+  }
+
+  /// Takes a stop off the trip. Shown at once; sent in turn, after the
+  /// reorders made before it, so it cannot race them.
+  func remove(stopID: String) {
+    guard canEdit, !Self.isBeingAdded(stopID), TripOrder.dayID(ofStop: stopID, in: trip) != nil else { return }
+    pending.append(.remove(stopID: stopID))
+    sendSoon()
+  }
+
+  /// Adds a stop to a day, after `afterStopID` or at its end. Shown at once
+  /// under a name of its own; the server's answer replaces it.
+  func add(_ stop: Loci_Trip_TripStop, dayID: String, afterStopID: String? = nil) {
+    guard canEdit, trip.days.contains(where: { $0.id == dayID }) else { return }
+    var stop = stop
+    addCount += 1
+    stop.id = "\(Self.addedPrefix)\(addCount)"
+    pending.append(.add(dayID: dayID, stop: stop, afterStopID: afterStopID))
+    sendSoon()
   }
 
   /// Sends what is pending now, without the wait, and returns when the queue
@@ -158,6 +192,15 @@ nonisolated enum ReorderReplay {
     }
   }
 
+  /// For an edit with nothing to merge: what is pending goes now, in order.
+  private func sendSoon() {
+    timerCount += 1
+    timer?.cancel()
+    timer = nil
+    isDue = true
+    startDrain()
+  }
+
   private func startDrain() {
     guard drain == nil, !pending.isEmpty else { return }
     drain = Task { await self.runDrain() }
@@ -180,6 +223,12 @@ nonisolated enum ReorderReplay {
       case let .move(stopID, toDayID, toIndex):
         pending.removeFirst()
         return .move(stopID: stopID, toDayID: toDayID, toIndex: toIndex)
+      case .remove(let stopID):
+        pending.removeFirst()
+        return .remove(stopID: stopID)
+      case let .add(dayID, stop, afterStopID):
+        pending.removeFirst()
+        return .add(dayID: dayID, stop: stop, afterStopID: afterStopID)
       case .drop(let dayID, _, _):
         let current = TripOrder.stopIDs(dayID: dayID, in: server)
         var wanted = current ?? []
@@ -211,7 +260,7 @@ nonisolated enum ReorderReplay {
       } else if !error.isCancelled {
         // `saving` clears, so the screen is back on the server's order, with
         // any later drop still on top and tried on its own.
-        notice = Self.failedNotice
+        notice = Self.failedNotice(for: save)
       }
     }
   }
@@ -222,7 +271,7 @@ nonisolated enum ReorderReplay {
     do {
       accept(try await client.trip(server.id))
     } catch {
-      if !error.isCancelled { notice = Self.failedNotice }
+      if !error.isCancelled { notice = Self.failedNotice(for: save) }
       return
     }
     switch Self.replayed(save, on: server) {
@@ -246,7 +295,26 @@ nonisolated enum ReorderReplay {
       try await client.reorder(server.id, dayID, wanted, server.version)
     case let .move(stopID, toDayID, toIndex):
       try await client.move(server.id, stopID, toDayID, toIndex, server.version)
+    case .remove(let stopID):
+      try await client.remove(server.id, stopID, server.version)
+    case let .add(dayID, stop, afterStopID):
+      try await client.add(server.id, dayID, Self.unnamed(stop), afterStopID, server.version)
     }
+  }
+
+  private static func failedNotice(for save: Save) -> String {
+    switch save {
+    case .reorder, .move: failedNotice
+    case .remove: removeFailedNotice
+    case .add: addFailedNotice
+    }
+  }
+
+  /// The stop as the server is sent it: without the id it was shown under.
+  nonisolated private static func unnamed(_ stop: Loci_Trip_TripStop) -> Loci_Trip_TripStop {
+    var stop = stop
+    stop.id = ""
+    return stop
   }
 
   private func accept(_ next: Trip) {
@@ -282,6 +350,14 @@ nonisolated enum ReorderReplay {
       }
       if from == toDayID { return .alreadyThere }
       return .send(.move(stopID: stopID, toDayID: toDayID, toIndex: min(max(toIndex, 0), target.count)))
+    case .remove(let stopID):
+      // Someone else took it off already.
+      return TripOrder.dayID(ofStop: stopID, in: trip) == nil ? .alreadyThere : .send(save)
+    case let .add(dayID, stop, afterStopID):
+      guard let current = TripOrder.stopIDs(dayID: dayID, in: trip) else { return .impossible }
+      // The stop it was to follow is gone: the end of the day will do.
+      let after = afterStopID.flatMap { current.contains($0) ? $0 : nil }
+      return .send(.add(dayID: dayID, stop: stop, afterStopID: after))
     }
   }
 
@@ -292,6 +368,10 @@ nonisolated enum ReorderReplay {
       return TripOrder.applying(order: ReorderReplay.merge(wanted: wanted, server: current), dayID: dayID, to: trip)
     case let .move(stopID, toDayID, toIndex):
       return TripOrder.applyingMove(stopID: stopID, toDayID: toDayID, toIndex: toIndex, to: trip)
+    case .remove(let stopID):
+      return TripOrder.removing(stopID, from: trip)
+    case let .add(dayID, stop, afterStopID):
+      return TripOrder.adding(stop, dayID: dayID, afterStopID: afterStopID, to: trip)
     }
   }
 
@@ -302,6 +382,10 @@ nonisolated enum ReorderReplay {
       return TripOrder.applying(order: TripOrder.dropping(stopID, at: toIndex, in: current), dayID: dayID, to: trip)
     case let .move(stopID, toDayID, toIndex):
       return TripOrder.applyingMove(stopID: stopID, toDayID: toDayID, toIndex: toIndex, to: trip)
+    case .remove(let stopID):
+      return TripOrder.removing(stopID, from: trip)
+    case let .add(dayID, stop, afterStopID):
+      return TripOrder.adding(stop, dayID: dayID, afterStopID: afterStopID, to: trip)
     }
   }
 }

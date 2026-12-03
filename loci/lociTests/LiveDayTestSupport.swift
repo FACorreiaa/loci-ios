@@ -119,8 +119,17 @@ actor FakeTripServer {
           TripOrder.applyingMove(stopID: stop, toDayID: day, toIndex: index, to: trip)
         }
       },
-      remove: { _, _, _ throws(TripRPCError) in throw TripRPCError(code: .unimplemented, message: "not used") },
-      add: { _, _, _, _, _ throws(TripRPCError) in throw TripRPCError(code: .unimplemented, message: "not used") }
+      remove: { _, stop, version throws(TripRPCError) in
+        try await self.save("remove:\(stop):v\(version)", version: version) { trip in TripOrder.removing(stop, from: trip) }
+      },
+      add: { _, day, stop, after, version throws(TripRPCError) in
+        // The server names the stop: here, after what it is called.
+        try await self.save("add:\(stop.name)(\(stop.id))->\(day)@\(after ?? "end"):v\(version)", version: version) { trip in
+          var named = stop
+          named.id = stop.name.lowercased()
+          return TripOrder.adding(named, dayID: day, afterStopID: after, to: trip)
+        }
+      }
     )
   }
 
@@ -149,10 +158,13 @@ actor FakeDirections {
   private(set) var calls: [LegKey] = []
   private var failures: [DirectionsError] = []
   private var alwaysFail: DirectionsError?
+  private var missingMode: TravelMode?
   let gate = Gate()
 
   func failNext(_ errors: [DirectionsError]) { failures = errors }
   func failAlways(_ error: DirectionsError?) { alwaysFail = error }
+  /// A mode with no routes at all, as cycling is in most of the world.
+  func failMode(_ mode: TravelMode?) { missingMode = mode }
 
   func count(_ mode: TravelMode) -> Int { calls.filter { $0.mode == mode }.count }
 
@@ -167,6 +179,7 @@ actor FakeDirections {
     calls.append(LegKey(from: from, to: to, mode: mode))
     await gate.pass()
     if let alwaysFail { throw alwaysFail }
+    if mode == missingMode { throw .failed }
     if !failures.isEmpty { throw failures.removeFirst() }
     return RouteLeg(coordinates: [from, to], meters: Self.real.meters, seconds: Self.real.seconds)
   }

@@ -351,6 +351,111 @@ struct ReorderReplayTests {
     #expect(ReorderQueue.replayed(.reorder(dayID: "gone", wanted: ["a"]), on: trip) == .impossible)
   }
 
+  // MARK: Removing and adding
+
+  @Test func aRemovalShowsAtOnceAndGoesOutAfterTheReorderMadeBeforeIt() async {
+    let rig = rig()
+    rig.queue.drop(stopID: "a", toIndex: 2, dayID: "d1")
+    rig.queue.remove(stopID: "b")
+    #expect(Fixtures.order(rig.queue.trip) == ["c", "a"])
+
+    // Nothing to merge a removal with: it does not wait, and takes the drop along.
+    #expect(await settled(rig.queue))
+    #expect(await rig.server.saveCalls == ["reorder:d1:b,c,a:v1", "remove:b:v2"])
+    #expect(Fixtures.order(rig.queue.server) == ["c", "a"])
+    #expect(rig.queue.notice == nil)
+  }
+
+  @Test func aRemovalNeverOverlapsASave() async {
+    let rig = rig()
+    await rig.server.saves.hold()
+    rig.queue.drop(stopID: "a", toIndex: 2, dayID: "d1")
+    await rig.delay.fire(afterAsks: 1)
+    await rig.server.saves.arrived(1)
+
+    rig.queue.remove(stopID: "c")
+    for _ in 0..<200 { await Task.yield() }
+    #expect(await rig.server.saveCalls == ["reorder:d1:b,c,a:v1"])
+    #expect(Fixtures.order(rig.queue.trip) == ["b", "a"])
+
+    await rig.server.saves.open()
+    #expect(await settled(rig.queue))
+    #expect(await rig.server.saveCalls == ["reorder:d1:b,c,a:v1", "remove:c:v2"])
+  }
+
+  @Test func aRemovalThatFailsPutsTheStopBackAndSaysSo() async {
+    let rig = rig()
+    await rig.server.failNextSaves([down])
+    rig.queue.remove(stopID: "b")
+    #expect(await settled(rig.queue))
+    #expect(Fixtures.order(rig.queue.trip) == ["a", "b", "c"])
+    #expect(rig.queue.notice == ReorderQueue.removeFailedNotice)
+  }
+
+  @Test func aRemovalAfterAConflictIsSentAgainUnlessTheStopIsAlreadyGone() async {
+    let moved = rig()
+    await moved.server.editElsewhere { $0 = TripOrder.applying(order: ["c", "b", "a"], dayID: "d1", to: $0) }
+    moved.queue.remove(stopID: "b")
+    #expect(await settled(moved.queue))
+    #expect(await moved.server.saveCalls == ["remove:b:v1", "remove:b:v2"])
+    #expect(Fixtures.order(moved.queue.trip) == ["c", "a"])
+    #expect(moved.queue.notice == nil)
+
+    let gone = rig()
+    await gone.server.editElsewhere { $0 = TripOrder.removing("b", from: $0) }
+    gone.queue.remove(stopID: "b")
+    #expect(await settled(gone.queue))
+    #expect(await gone.server.saveCalls == ["remove:b:v1"])
+    #expect(Fixtures.order(gone.queue.trip) == ["a", "c"])
+    #expect(gone.queue.notice == nil)
+  }
+
+  @Test func anAddedStopShowsAtOnceAndTakesTheNameTheServerGivesIt() async throws {
+    let rig = rig()
+    await rig.server.saves.hold()
+    rig.queue.add(Fixtures.stop("X"), dayID: "d1", afterStopID: "a")
+    let shown = Fixtures.order(rig.queue.trip)
+    #expect(shown.count == 4)
+    #expect(shown[0] == "a")
+    #expect(ReorderQueue.isBeingAdded(shown[1]))
+    #expect(rig.queue.trip.days[0].stops.map(\.orderIndex) == [0, 1, 2, 3])
+
+    // Until the server names it, it cannot be dragged, moved or removed.
+    rig.queue.drop(stopID: shown[1], toIndex: 0, dayID: "d1")
+    rig.queue.remove(stopID: shown[1])
+    #expect(Fixtures.order(rig.queue.trip) == shown)
+
+    await rig.server.saves.open()
+    #expect(await settled(rig.queue))
+    // Sent without the id it was shown under.
+    #expect(await rig.server.saveCalls == ["add:X()->d1@a:v1"])
+    #expect(Fixtures.order(rig.queue.trip) == ["a", "x", "b", "c"])
+    #expect(rig.queue.server.version == 2)
+  }
+
+  @Test func anAddThatFailsLeavesTheDayAsItWasAndSaysSo() async {
+    let rig = rig()
+    await rig.server.failNextSaves([down])
+    rig.queue.add(Fixtures.stop("X"), dayID: "d1")
+    rig.queue.add(Fixtures.stop("Y"), dayID: "nope")
+    #expect(await settled(rig.queue))
+    #expect(Fixtures.order(rig.queue.trip) == ["a", "b", "c"])
+    #expect(rig.queue.notice == ReorderQueue.addFailedNotice)
+    #expect(await rig.server.saveCalls.count == 1)
+  }
+
+  @Test func anAddReplaysAtTheEndWhenTheStopItFollowedIsGone() {
+    let trip = Fixtures.trip(stops: ["a", "c"])
+    let stop = Fixtures.stop("X")
+    #expect(
+      ReorderQueue.replayed(.add(dayID: "d1", stop: stop, afterStopID: "b"), on: trip) == .send(.add(dayID: "d1", stop: stop, afterStopID: nil))
+    )
+    #expect(
+      ReorderQueue.replayed(.add(dayID: "d1", stop: stop, afterStopID: "a"), on: trip) == .send(.add(dayID: "d1", stop: stop, afterStopID: "a"))
+    )
+    #expect(ReorderQueue.replayed(.add(dayID: "gone", stop: stop, afterStopID: nil), on: trip) == .impossible)
+  }
+
   // MARK: Who can edit
 
   @Test func onlyTheOwnerReorders() async {
@@ -362,6 +467,8 @@ struct ReorderReplayTests {
 
     rig.queue.drop(stopID: "a", toIndex: 2, dayID: "d1")
     rig.queue.move(stopID: "a", toDayID: "d1", toIndex: 0)
+    rig.queue.remove(stopID: "a")
+    rig.queue.add(Fixtures.stop("X"), dayID: "d1")
     #expect(Fixtures.order(rig.queue.trip) == ["a", "b", "c"])
     #expect(!rig.queue.hasUnsaved)
     await rig.queue.flush()

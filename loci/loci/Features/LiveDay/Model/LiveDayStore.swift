@@ -46,6 +46,9 @@ import Observation
   /// Set by a tick that could not reach the server, or by the app's network
   /// watcher. Reordering is off meanwhile; ticks are kept and sent later.
   private(set) var isOffline = false
+  /// Apple gave no cycling route for a whole route it could walk: there are
+  /// none here, so Bike is not offered and not asked about again.
+  private(set) var hasNoCycling = false
   /// What the server said to the last tick: points, a finished day, badges.
   private(set) var lastMark: Loci_Gamification_MarkStopResponse?
 
@@ -130,6 +133,9 @@ import Observation
     return RouteTotals(answered)
   }
 
+  /// The modes offered. Bike is left out where Apple has no cycling routes.
+  var modes: [TravelMode] { TravelMode.allCases.filter { $0 != .bike || !hasNoCycling } }
+
   /// Only the owner ticks and reorders.
   var canEdit: Bool { queue.canEdit }
 
@@ -157,7 +163,7 @@ import Observation
     guard dayID != self.dayID, queue.trip.days.contains(where: { $0.id == dayID }) else { return }
     self.dayID = dayID
     let preference = preferences.preference(tripID: queue.server.id, dayID: dayID)
-    mode = preference.mode
+    mode = preference.mode == .bike && hasNoCycling ? .walk : preference.mode
     chosenOrigin = preference.origin
     scheduleRoute()
   }
@@ -212,10 +218,49 @@ import Observation
     drop(stopID: stops[from].id, toIndex: destination > from ? destination - 1 : destination)
   }
 
+  /// The stops still to see, in order: the rows that can be dragged. Done
+  /// and skipped stops are folded away above them.
+  var openStops: [LiveStop] { stops.filter { $0.status == .open } }
+
+  /// Done and skipped stops, in the day's order.
+  var foldedStops: [LiveStop] { stops.filter { $0.status != .open } }
+
+  /// A stop let go at `toIndex` of the open stops, counted with it lifted
+  /// out. The whole day's order is what is saved: the stop goes right after
+  /// the open stop it now follows, and the folded ones stay put.
+  func dropAmongOpen(stopID: String, toIndex: Int) {
+    let ids = stops.map(\.id)
+    guard let index = TripOrder.indexAmongAll(dropping: stopID, atOpenIndex: toIndex, open: openStops.map(\.id), in: ids) else { return }
+    drop(stopID: stopID, toIndex: index)
+  }
+
+  /// SwiftUI's `onMove` over the open stops.
+  func moveOpen(fromOffsets source: IndexSet, toOffset destination: Int) {
+    let open = openStops
+    guard let from = source.first, open.indices.contains(from) else { return }
+    dropAmongOpen(stopID: open[from].id, toIndex: destination > from ? destination - 1 : destination)
+  }
+
   /// To the end of another day.
   func moveStop(_ stopID: String, toDayID: String) {
     guard canReorder, let target = TripOrder.stopIDs(dayID: toDayID, in: queue.trip) else { return }
     queue.move(stopID: stopID, toDayID: toDayID, toIndex: target.count)
+    scheduleRoute()
+  }
+
+  /// Takes a stop off the day. It goes out in the same queue as the
+  /// reorders, after them. A tick still waiting for it is dropped.
+  func remove(stopID: String) {
+    guard canReorder, stops.contains(where: { $0.id == stopID }) else { return }
+    if let mark = unsent.removeValue(forKey: stopID) { outbox.remove(mark) }
+    queue.remove(stopID: stopID)
+    scheduleRoute()
+  }
+
+  /// Adds a stop to the day shown, after `afterStopID` or at the end.
+  func add(_ stop: Loci_Trip_TripStop, afterStopID: String? = nil) {
+    guard canReorder else { return }
+    queue.add(stop, dayID: dayID, afterStopID: afterStopID)
     scheduleRoute()
   }
 
@@ -242,7 +287,8 @@ import Observation
   /// Marks a stop open, done or skipped. The screen changes at once. Offline,
   /// the tick is kept and sent later; refused, it is taken back and said.
   func mark(stopID: String, _ status: LiveStopStatus, at location: CLLocation? = nil) async {
-    guard canEdit, let stop = stops.first(where: { $0.id == stopID }), stop.status != status else { return }
+    guard canEdit, !ReorderQueue.isBeingAdded(stopID), let stop = stops.first(where: { $0.id == stopID }), stop.status != status
+    else { return }
     let mark = StopMark(
       tripID: queue.server.id,
       dayID: dayID,
@@ -357,13 +403,31 @@ import Observation
       }
     }
 
-    for other in TravelMode.allCases where other != selected {
+    for other in TravelMode.allCases where other != selected && !(other == .bike && hasNoCycling) {
       for leg in plan where needsFetch(leg.key(other)) {
         guard mine == routeCount else { return }
         let answer = await cache.leg(from: leg.from.coordinate, to: leg.to.coordinate, mode: other)
         guard mine == routeCount else { return }
         legs[leg.key(other)] = answer
       }
+    }
+    guard mine == routeCount, !hasNoCycling, Self.cyclingIsMissing(plan: plan, legs: legs) else { return }
+    hasNoCycling = true
+    // A day kept on Bike from somewhere that had it.
+    if mode == .bike {
+      mode = .walk
+      scheduleRoute()
+    }
+  }
+
+  /// Every bike leg came back as an estimate while the same legs could be
+  /// walked for real. An offline phone has no real walking legs either, so
+  /// it never reads as "no cycling here".
+  nonisolated static func cyclingIsMissing(plan: [PlannedLeg], legs: [LegKey: RouteLeg]) -> Bool {
+    guard !plan.isEmpty else { return false }
+    return plan.allSatisfy { leg in
+      guard let bike = legs[leg.key(.bike)], let walk = legs[leg.key(.walk)] else { return false }
+      return bike.isEstimate && !walk.isEstimate
     }
   }
 

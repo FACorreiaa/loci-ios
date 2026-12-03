@@ -150,6 +150,42 @@ struct TripOrderTests {
   }
 }
 
+struct DropAmongOpenTests {
+  /// The day after dragging `stop` to `openIndex` of the open stops.
+  private func day(_ ids: [String], open: [String], drag stop: String, to openIndex: Int) -> [String]? {
+    TripOrder.indexAmongAll(dropping: stop, atOpenIndex: openIndex, open: open, in: ids).map { TripOrder.dropping(stop, at: $0, in: ids) }
+  }
+
+  @Test func doneStopsAtTheStartStayThere() {
+    // x and y are done; the rows shown are a, b, c.
+    let ids = ["x", "y", "a", "b", "c"]
+    #expect(day(ids, open: ["a", "b", "c"], drag: "c", to: 0) == ["x", "y", "c", "a", "b"])
+    #expect(day(ids, open: ["a", "b", "c"], drag: "a", to: 2) == ["x", "y", "b", "c", "a"])
+  }
+
+  @Test func aDoneStopInTheMiddleKeepsItsNeighbours() {
+    let ids = ["a", "x", "b", "c"]
+    // c goes right after a, the open stop it now follows; x still follows them.
+    #expect(day(ids, open: ["a", "b", "c"], drag: "c", to: 1) == ["a", "c", "x", "b"])
+    // a goes right after b.
+    #expect(day(ids, open: ["a", "b", "c"], drag: "a", to: 1) == ["x", "b", "a", "c"])
+    // b leads: right before a, the open stop that now follows it.
+    #expect(day(ids, open: ["a", "b", "c"], drag: "b", to: 0) == ["b", "a", "x", "c"])
+  }
+
+  @Test func doneStopsAtTheEndStayLast() {
+    let ids = ["a", "b", "c", "x", "y"]
+    #expect(day(ids, open: ["a", "b", "c"], drag: "a", to: 2) == ["b", "c", "a", "x", "y"])
+    #expect(day(ids, open: ["a", "b", "c"], drag: "c", to: 0) == ["c", "a", "b", "x", "y"])
+  }
+
+  @Test func aDropThatMovesNothingIsNil() {
+    #expect(day(["a", "x", "b"], open: ["a", "b"], drag: "a", to: 0) == nil)
+    #expect(day(["x", "a"], open: ["a"], drag: "a", to: 0) == nil)
+    #expect(day(["a", "b"], open: ["a", "b"], drag: "gone", to: 1) == nil)
+  }
+}
+
 struct RouteEstimateTests {
   private let from = LiveDayFixtures.baixa
   // 0.01 degrees of latitude: 1,111.95 m on a 6,371 km sphere.
