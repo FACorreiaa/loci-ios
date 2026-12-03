@@ -219,8 +219,10 @@ struct TripEditorView: View {
         removingDay: $removingDay,
         onRename: { title in enqueue { handle(await actions.rename(to: title), draft: .rename(title)) } },
         onRestored: { next in
-          TripListChanges.shared.bump()
-          Task { await adopt(next) }
+          Task {
+            await actions.listsChanged()
+            await adopt(next)
+          }
         },
         onNote: { stopID, note in enqueue { handle(await actions.setNote(stopID: stopID, note: note), draft: .note(stopID, note)) } },
         onRemoveDay: { day in enqueue { handle(await actions.removeDay(dayID: day.id)) } },
@@ -445,8 +447,6 @@ struct TripEditorView: View {
 
   /// Take the server's trip as the new truth; the copy follows it.
   private func adopt(_ next: Loci_Trip_TripDraft) async {
-    // Kept or not decides which lists show it.
-    if let trip, trip.hasSavedAt != next.hasSavedAt { TripListChanges.shared.bump() }
     trip = next
     loaded = .fresh(next)
     guard !isOffline else { return }

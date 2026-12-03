@@ -76,11 +76,27 @@ nonisolated enum TripEditorGate {
   }
 
   func rename(to title: String) async -> Outcome {
-    await edit { trip, client throws(TripRPCError) in
+    await edit(touchesLists: true) { trip, client throws(TripRPCError) in
       let next = RenameTripSheet.trimmed(title)
       guard RenameTripSheet.isValid(next), next != trip.title else { return nil }
       return try await client.rename(trip.id, next, trip.version)
-    } onDone: { self.changes.bump() }
+    }
+  }
+
+  /// Reloads the trip; if another device kept or un-kept it meanwhile, the lists
+  /// change too: filtered caches go, "all" is refreshed, then the signal bumps.
+  private func reloadAndSync() async {
+    let before = current()
+    await reload()
+    guard let before, let after = current(), after.hasSavedAt != before.hasSavedAt else { return }
+    if let invalidateFiltered { await invalidateFiltered() } else { await TripListCache.invalidateFiltered(cache: cache) }
+    await listsChanged()
+  }
+
+  /// A change made outside `edit` (a history restore): refresh "all", then tell the lists.
+  func listsChanged() async {
+    await TripListCache.refreshAll(using: client, cache: cache)
+    changes.bump()
   }
 
   /// After the last day, as it is on the trip now.
@@ -127,8 +143,8 @@ nonisolated enum TripEditorGate {
   private static let stale = TripRPCError(code: .aborted, message: staleMessage)
 
   private func edit(
-    _ send: (Loci_Trip_TripDraft, TripTrackingClient) async throws(TripRPCError) -> Loci_Trip_TripDraft?,
-    onDone: (() -> Void)? = nil
+    touchesLists: Bool = false,
+    _ send: (Loci_Trip_TripDraft, TripTrackingClient) async throws(TripRPCError) -> Loci_Trip_TripDraft?
   ) async -> Outcome {
     guard let start = current() else { return .unchanged }
     do {
@@ -137,22 +153,25 @@ nonisolated enum TripEditorGate {
       // Edit responses carry the trip but not who is looking at it.
       if next.viewerRole == .unspecified { next.viewerRole = start.viewerRole }
       // The server keeps a draft on any edit, which moves it between lists.
-      // The filtered caches go first; `adopt` then tells the lists to reload.
-      if next.hasSavedAt != start.hasSavedAt {
+      // The filtered caches go first, then "all" is refreshed, and only then
+      // are the lists told, so Home's re-read sees the new list.
+      let kept = next.hasSavedAt != start.hasSavedAt
+      if kept {
         if let invalidateFiltered { await invalidateFiltered() } else { await TripListCache.invalidateFiltered(cache: cache) }
       }
+      if kept || touchesLists { await TripListCache.refreshAll(using: client, cache: cache) }
       await adopt(next)
-      onDone?()
+      if kept || touchesLists { changes.bump() }
       return .done
     } catch {
       if error.isCancelled || Task.isCancelled { return .unchanged }
       if error.message == Self.staleMessage {
         // The target is gone from the trip: show it as it is now and say so.
-        await reload()
+        await reloadAndSync()
         return .failed(Self.staleMessage)
       }
       if error.isVersionConflict {
-        await reload()
+        await reloadAndSync()
         return .conflict
       }
       return .failed(error.message)

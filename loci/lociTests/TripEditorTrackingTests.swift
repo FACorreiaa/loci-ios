@@ -221,6 +221,77 @@ import Testing
     #expect(draft.invalidations == 1)
   }
 
+  @Test func keptFlipRefreshesAllBeforeTheSignalBumps() async {
+    let server = Server()
+    let page = Page(plain)
+    // The fake answers with an unkept trip; the sent one is kept, so the edit flips it.
+    var kept = plain
+    kept.savedAt.seconds = 1
+    page.trip = kept
+    var listed = Loci_Trip_TripDraft()
+    listed.id = "listed"
+    await server.set(listed: [listed])
+    let changes = page.changes
+    var seen: [Int] = []
+    let editor = TripEditorActions(
+      client: tracking(server),
+      current: { page.trip },
+      adopt: {
+        page.trip = $0
+        seen.append(changes.count)
+      },
+      reload: {},
+      invalidateFiltered: {},
+      toasts: page.toasts,
+      changes: changes,
+      cache: page.cache
+    )
+    #expect(await editor.setNote(stopID: "a", note: "x") == .done)
+    // "all" was written before adopt and before the bump.
+    #expect(seen == [0])
+    #expect(changes.count == 1)
+    #expect(await cached(page, "all") == ["listed"])
+  }
+
+  @Test func conflictReloadThatFlipsKeptRefreshesAllBeforeTheBump() async {
+    let server = Server()
+    await server.fail(with: TripRPCError(code: .aborted, message: "version"))
+    let page = Page(plain)
+    var listed = Loci_Trip_TripDraft()
+    listed.id = "listed"
+    await server.set(listed: [listed])
+    let changes = page.changes
+    let editor = TripEditorActions(
+      client: tracking(server),
+      current: { page.trip },
+      adopt: { page.trip = $0 },
+      reload: {
+        // The other device kept the trip.
+        page.trip?.savedAt.seconds = 1
+      },
+      invalidateFiltered: { page.invalidations += 1 },
+      toasts: page.toasts,
+      changes: changes,
+      cache: page.cache
+    )
+    #expect(await editor.setNote(stopID: "a", note: "x") == .conflict)
+    #expect(await server.calls.contains("list unspecified true"))
+    #expect(await cached(page, "all") == ["listed"])
+    #expect(page.invalidations == 1)
+    #expect(changes.count == 1)
+  }
+
+  @Test func conflictReloadWithoutAFlipNeitherRefreshesNorBumps() async {
+    let server = Server()
+    await server.fail(with: TripRPCError(code: .aborted, message: "version"))
+    let page = Page(plain)
+    let editor = actions(page, tracking(server))
+    #expect(await editor.setNote(stopID: "a", note: "x") == .conflict)
+    #expect(page.reloads == 1)
+    #expect(!(await server.calls.contains("list unspecified true")))
+    #expect(page.changes.count < 1)
+  }
+
   @Test func editorConflictReloadsAndSaysSo() async {
     let server = Server()
     await server.fail(with: TripRPCError(code: .failedPrecondition, message: "version conflict"))
@@ -300,7 +371,8 @@ import Testing
     let editor = actions(page, tracking(server))
     #expect(await editor.rename(to: "   ") == .unchanged)
     #expect(await editor.rename(to: "  Lisbon in May ") == .done)
-    #expect(await server.calls == ["rename trip-1 Lisbon in May v3"])
+    // A rename refreshes "all" for Home before it tells the lists.
+    #expect(await server.calls == ["rename trip-1 Lisbon in May v3", "list unspecified true"])
   }
 
   private func seed(_ page: Page, _ trips: [Loci_Trip_TripDraft]) async {
