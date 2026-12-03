@@ -244,7 +244,8 @@ struct LiveStopBadge: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
-    let size = diameter + (isSelected && onMap ? 8 : 0)
+    // Larger text grows the disc, up to a point: past it the pins hide the streets.
+    let size = min(diameter, 40) + (isSelected && onMap ? 8 : 0)
     ZStack {
       Circle().fill(fill)
       if role == .done {
@@ -293,9 +294,9 @@ struct LiveHotelPin: View {
 
   var body: some View {
     Image(systemName: "bed.double.fill")
-      .font(.system(size: side * 0.42, weight: .semibold))
+      .font(.system(size: min(side, 40) * 0.42, weight: .semibold))
       .foregroundStyle(Color.lociInk)
-      .frame(width: side, height: side)
+      .frame(width: min(side, 40), height: min(side, 40))
       .background(Color.lociCard, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
       .overlay {
         RoundedRectangle(cornerRadius: 7, style: .continuous)

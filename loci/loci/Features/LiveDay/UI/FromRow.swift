@@ -115,7 +115,7 @@ struct OriginPicker: View {
       .listStyle(.insetGrouped).scrollContentBackground(.hidden)
       .background(Color.lociPaper.ignoresSafeArea())
       .navigationTitle("Start from").navigationBarTitleDisplayMode(.inline)
-      .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+      .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.tint(Color.lociInk) } }
     }
   }
 

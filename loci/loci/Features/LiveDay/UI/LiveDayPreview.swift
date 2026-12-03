@@ -1,6 +1,7 @@
 import Connect
 import CoreLocation
 import LociConnectProto
+import SwiftProtobuf
 import SwiftUI
 
 /// The live day on a simulator with no server: three days in Barcelona, a
@@ -68,6 +69,8 @@ struct LiveDayPreview: View {
       Tab("Saved", systemImage: "bookmark") { Color.lociPaper.ignoresSafeArea() }
     }
     .tint(Color.lociPrimary)
+    // `-liveDayDark`: dark without touching the simulator's own setting.
+    .preferredColorScheme(ProcessInfo.processInfo.arguments.contains("-liveDayDark") ? .dark : nil)
   }
 
   private var initial: LiveDayView.Initial {
@@ -76,6 +79,7 @@ struct LiveDayPreview: View {
     case .high, .allDone, .readOnly, .offline: LiveDayView.Initial(detent: .high)
     case .startPicker: LiveDayView.Initial(showsStartPicker: true)
     case .selected: LiveDayView.Initial(selectedID: "bcn-1-0")
+    case .noStops: LiveDayView.Initial(dayID: "bcn-day-1")
     default: LiveDayView.Initial()
     }
   }
@@ -154,6 +158,7 @@ struct LiveDayPreview: View {
     case .overview:
       trip.days[0].stops = []
       trip.days[0].travelDay = true
+      if let today = DayTimeline.utcMidnight(ofDayContaining: Date()) { trip.days[0].date = .init(date: today) }
     default:
       break
     }

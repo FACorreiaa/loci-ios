@@ -16,6 +16,8 @@ struct LiveDayView: View {
     var detent = LiveSheetDetent.mid
     var showsStartPicker = false
     var selectedID: String?
+    /// The day to show, whatever the opening rule says.
+    var dayID: String?
   }
 
   let store: LiveDayStore

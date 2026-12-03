@@ -143,8 +143,10 @@ struct TripScreen: View {
     }
     let opening = LiveDayFormat.opening(for: trip)
     // A trip that opens on Overview still has a Day to switch to, if it has days.
+    let forced = trip.days.first { $0.id == initial.dayID }?.id
     let dayID: String?
     switch opening {
+    case _ where forced != nil: dayID = forced
     case .day(let id): dayID = id
     case .overview: dayID = trip.days.min { $0.dayNumber < $1.dayNumber }?.id
     }
@@ -159,7 +161,7 @@ struct TripScreen: View {
         outbox: environment.outbox
       )
     }
-    if tab == nil { tab = opening == .overview || store == nil ? .overview : .day }
+    if tab == nil { tab = (opening == .overview && forced == nil) || store == nil ? .overview : .day }
   }
 
   // MARK: Day and Overview

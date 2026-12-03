@@ -85,9 +85,10 @@ private struct ModeTab: View {
       HStack(spacing: 5) {
         Image(systemName: mode.symbol).font(.system(size: 14, weight: .semibold)).imageScale(.medium)
         Text(verbatim: text).font(.lociCaption(13).weight(isSelected ? .semibold : .regular)).monospacedDigit().lineLimit(1)
+          .minimumScaleFactor(0.8)
       }
       .foregroundStyle(isSelected ? Color.lociInk : Color.lociMutedInk)
-      .padding(.horizontal, 8)
+      .padding(.horizontal, fillsWidth ? 4 : 10)
       .frame(maxWidth: fillsWidth ? .infinity : nil, minHeight: 38)
       .background {
         if isSelected {

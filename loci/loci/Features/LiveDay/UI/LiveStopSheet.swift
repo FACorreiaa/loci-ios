@@ -513,7 +513,7 @@ private struct LiveHandoffRow: View {
           }
         }
         .font(.lociCaption(13).weight(.semibold))
-        .buttonStyle(.bordered).tint(Color.lociInk)
+        .buttonStyle(.bordered).tint(Color.lociInk).foregroundStyle(Color.lociInk)
         if let note = google?.note, !isTransit {
           Text(verbatim: String(localized: "Google Maps: \(note)")).font(.lociCaption(12)).foregroundStyle(Color.lociMutedInk)
         }
