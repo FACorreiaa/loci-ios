@@ -29,11 +29,30 @@ import Observation
   var selectedDayNumber: Int32?
 
   private let service: AddToTripService
+  private let client: TripTrackingClient
+  private let cache: LocalCache
+  private let changes: TripListChanges
 
-  init(poi: Loci_Poi_POIDetailedInfo, cityName: String, service: AddToTripService = ConnectAddToTripService()) {
+  init(
+    poi: Loci_Poi_POIDetailedInfo,
+    cityName: String,
+    service: AddToTripService = ConnectAddToTripService(),
+    client: TripTrackingClient = .live,
+    cache: LocalCache = .shared,
+    changes: TripListChanges = .shared
+  ) {
     self.poi = poi
     self.cityName = cityName
     self.service = service
+    self.client = client
+    self.cache = cache
+    self.changes = changes
+  }
+
+  /// Kept trips first, since those are the itineraries the user saved; each
+  /// group keeps the server's order.
+  nonisolated static func keptFirst(_ trips: [Loci_Trip_TripDraft]) -> [Loci_Trip_TripDraft] {
+    trips.filter(\.hasSavedAt) + trips.filter { !$0.hasSavedAt }
   }
 
   var placeName: String { TripStopBuilder.name(for: poi) }
@@ -45,7 +64,7 @@ import Observation
 
   func load() async {
     do {
-      trips = try await service.trips()
+      trips = Self.keptFirst(try await service.trips())
       phase = .loaded
       if selectedTrip == nil { selectedTripID = trips.first?.id }
     } catch {
@@ -63,6 +82,7 @@ import Observation
       let result = try await AddToTripFlow.add(poi, tripID: tripID, dayNumber: dayNumber, service: service)
       adopt(result.trip)
       added = result
+      await tellTheLists()
       Analytics.capture(.tripStopAdded, ["source": "place_detail"])
       return true
     } catch {
@@ -83,6 +103,7 @@ import Observation
       trips.insert(trip, at: 0)
       selectedTripID = trip.id
       added = AddedStop(trip: trip, dayNumber: trip.days.first?.dayNumber ?? 1)
+      await tellTheLists()
       Analytics.capture(.tripStopAdded, ["source": "place_detail", "new_trip": true])
       return true
     } catch {
@@ -90,6 +111,15 @@ import Observation
       self.error = error.userMessage
       return false
     }
+  }
+
+  /// The server keeps a draft on any edit, so an add can move a trip into
+  /// Kept: drop the filtered lists, rewrite "all", and only then signal, so a
+  /// reader that reloads on the signal sees the new "all".
+  private func tellTheLists() async {
+    await TripListCache.invalidateFiltered(cache: cache)
+    await TripListCache.refreshAll(using: client, cache: cache)
+    changes.bump()
   }
 
   /// Keep the list's copy current, so the day rows show the new stop count.

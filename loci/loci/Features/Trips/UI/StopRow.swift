@@ -24,6 +24,8 @@ struct StopRow: View {
         Text(stop.name).font(.lociHeadline(16)).foregroundStyle(Color.lociInk)
         if stop.hasCheck, let line = StopCheckLine(stop.check, dayDate: dayDate) { CheckStamp(line: line) }
         if !stop.notes.isEmpty { Text(stop.notes).font(.lociCaption()).foregroundStyle(Color.lociMutedInk).lineLimit(2) }
+        // The traveller's own note; every role sees it.
+        if !stop.userNote.isEmpty { Text(stop.userNote).font(.lociBody()).foregroundStyle(Color.lociInk) }
         if isEditing {
           Stepper("\(duration) min", value: $duration, in: 15...480, step: 15).font(.lociCaption())
         } else if stop.hasDurationMinutes {

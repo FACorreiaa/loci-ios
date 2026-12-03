@@ -18,6 +18,10 @@ struct StopCard: View {
   @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.openURL) private var openURL
   @State private var showingMatch = false
+  @State private var addingToTrip = false
+
+  /// Hotel cards have their own stay picker, so they offer no Add to trip.
+  private var offersAddToTrip: Bool { destination != .hotels }
 
   /// At accessibility sizes the photo sits above the text, which gets the full width and more lines.
   private var isLarge: Bool { typeSize.isAccessibilitySize }
@@ -70,6 +74,7 @@ struct StopCard: View {
       if let onDismiss {
         Button("Not for me", systemImage: "hand.thumbsdown", action: onDismiss)
       }
+      if offersAddToTrip { Button("Add to trip", systemImage: "suitcase") { addingToTrip = true } }
       if let menu { menu.items(openURL: openURL) }
     }
     // The long-press menu is easy to miss, so the same items sit under a
@@ -90,8 +95,10 @@ struct StopCard: View {
     .accessibilityActions {
       if stop.showsMatchOnCard { Button("Why it fits you") { showingMatch = true } }
       if let onDismiss { Button("Not for me", action: onDismiss) }
+      if offersAddToTrip { Button("Add to trip") { addingToTrip = true } }
     }
     .sheet(isPresented: $showingMatch) { MatchReasonsSheet(place: stop) }
+    .sheet(isPresented: $addingToTrip) { AddToTripSheet(stop: stop, cityName: "") }
   }
 }
 
