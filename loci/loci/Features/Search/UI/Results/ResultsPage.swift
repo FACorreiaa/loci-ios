@@ -56,6 +56,10 @@ struct ResultsPage: View {
 
   private var showsDays: Bool { state.destination == .itinerary }
 
+  /// The trip behind the page: named by the answer, or found by its session
+  /// when the itinerary was reopened or made on another device.
+  private var tripID: String? { state.savedTripID ?? edit.trip?.id }
+
   /// "Not for me" for places Loci recommended; nil for the rest, so their
   /// cards offer nothing the server would reject.
   private func dismissHandler(_ stop: Loci_Poi_POIDetailedInfo) -> (() -> Void)? {
@@ -298,7 +302,7 @@ struct ResultsPage: View {
         if !summary.isEmpty { Text(summary).font(.lociBody(15)).foregroundStyle(Color.lociMutedInk) }
       }
     }
-    if let tripID = state.savedTripID, !state.isActive {
+    if let tripID, !state.isActive {
       TripSavedBanner(cityName: cityName) { editingTrip = true }
         .sheet(isPresented: $editingTrip) { TripEditorSheet(tripID: tripID) }
     }
@@ -355,7 +359,7 @@ struct ResultsPage: View {
         summary: summary,
         side: side,
         sessionID: state.sessionId,
-        tripID: state.savedTripID
+        tripID: tripID
       )
       .id(Anchor.kit)
     }

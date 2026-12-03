@@ -185,9 +185,11 @@ import UserNotifications
   private func arrived(at identifier: String) async {
     guard let running else { return }
     // Reaching a stop on the spot scores it (the server checks the fix).
-    if let reached = running.slots.first(where: { $0.stop.poi.stableID == identifier }), let place = reached.coordinate {
+    if let reached = running.slots.first(where: { DayTimeline.place(of: $0.stop)?.stableID == identifier }),
+      let place = DayTimeline.place(of: reached.stop)
+    {
       let visit = SpotVisit(
-        poiID: reached.stop.poi.id,
+        poiID: place.id,
         poiName: reached.stop.name,
         cityName: running.cityName,
         latitude: place.latitude,
@@ -197,7 +199,7 @@ import UserNotifications
       ProgressReporter.arrived(visit, location: CLLocationManager().location)
     }
     let index = Self.effectiveIndex(slots: running.slots, manualIndex: manualIndex, now: Date())
-    guard let next = running.slots.first(where: { $0.index == index + 1 }), next.stop.poi.stableID == identifier else { return }
+    guard let next = running.slots.first(where: { $0.index == index + 1 }), DayTimeline.place(of: next.stop)?.stableID == identifier else { return }
     await advance()
   }
 
@@ -255,7 +257,7 @@ import UserNotifications
 
   /// The stops a geofence can be put around.
   nonisolated static func fenceable(_ slots: [TimelineSlot]) -> [Loci_Poi_POIDetailedInfo] {
-    slots.compactMap { $0.coordinate != nil && $0.stop.hasPoi ? $0.stop.poi : nil }
+    slots.compactMap { DayTimeline.place(of: $0.stop) }
   }
 
   // MARK: - Reminders

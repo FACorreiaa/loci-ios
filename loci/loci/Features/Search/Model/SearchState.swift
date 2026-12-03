@@ -253,8 +253,11 @@ nonisolated extension SearchState {
       savedTripID = Self.tripID(from: event) ?? savedTripID
       status = .completed
       return .completed
-    case .route, .gastronomy, .actionProposal, .accessibleRoute, .hotelComparison:
-      break  // route, gastronomy, trip actions, walking legs and hotel reports handled above
+    case .route, .gastronomy, .actionProposal, .accessibleRoute, .hotelComparison, .tripEdit, .tripPick:
+      // Route, gastronomy, trip actions, walking legs and hotel reports are
+      // handled above. Trip edits and picks only reach an app that says it
+      // can show them, and this one doesn't yet.
+      break
     }
     return nil
   }
@@ -413,6 +416,8 @@ nonisolated extension Loci_Chat_StreamEvent.OneOf_Payload {
     case .actionProposal: "action_proposal"
     case .accessibleRoute: "accessible_route"
     case .hotelComparison: "hotel_comparison"
+    case .tripEdit: "trip_edit"
+    case .tripPick: "trip_pick"
     }
   }
 }

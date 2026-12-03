@@ -92,9 +92,29 @@ nonisolated enum DayTimeline {
     slots.first { $0.index == slot.index + 1 }
   }
 
+  /// Where a stop is: its own pin, which the server also fills from the stored
+  /// place, else the place's (an older server sends only that). A place pasted
+  /// from a map link has nothing but its own pin.
   static func coordinate(of stop: Loci_Trip_TripStop) -> CLLocationCoordinate2D? {
+    if stop.hasLatitude, stop.hasLongitude, stop.latitude != 0 || stop.longitude != 0 {
+      return CLLocationCoordinate2D(latitude: stop.latitude, longitude: stop.longitude)
+    }
     guard stop.hasPoi, stop.poi.hasLatitude, stop.poi.hasLongitude, stop.poi.latitude != 0 || stop.poi.longitude != 0 else { return nil }
     return CLLocationCoordinate2D(latitude: stop.poi.latitude, longitude: stop.poi.longitude)
+  }
+
+  /// The place to route to, fence and record a visit at: the stop's stored
+  /// place with its gaps (id, name, pin, city) filled from the stop. Nil when
+  /// nothing says where it is.
+  static func place(of stop: Loci_Trip_TripStop, cityName: String = "") -> Loci_Poi_POIDetailedInfo? {
+    guard let coordinate = coordinate(of: stop) else { return nil }
+    var place = stop.hasPoi ? stop.poi : Loci_Poi_POIDetailedInfo()
+    if place.id.isEmpty { place.id = stop.poiID }
+    if place.name.isEmpty { place.name = stop.name }
+    if place.city.isEmpty { place.city = cityName }
+    place.latitude = coordinate.latitude
+    place.longitude = coordinate.longitude
+    return place
   }
 
   private static func distance(from a: Loci_Trip_TripStop, to b: Loci_Trip_TripStop, legs: [Loci_Trip_TripLeg]) -> Double? {
