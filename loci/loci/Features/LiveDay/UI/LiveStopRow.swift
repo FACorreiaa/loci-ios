@@ -30,37 +30,34 @@ struct LiveStopRow: View {
   @Environment(\.dynamicTypeSize) private var typeSize
 
   var body: some View {
-    Group {
-      if typeSize.isAccessibilitySize {
-        // The name gets the full width; the tick moves under it, still whole.
-        VStack(alignment: .leading, spacing: 6) {
-          HStack(alignment: .top, spacing: 10) {
-            LiveStopBadge(letter: letter, role: role, isDoubtful: stop.isDoubtful)
-            words
-          }
-          HStack(spacing: 4) {
-            Spacer(minLength: 0)
-            controls
-          }
-        }
+    let isLarge = typeSize.isAccessibilitySize
+    HStack(alignment: isLarge ? .top : .center, spacing: isLarge ? 6 : 10) {
+      HStack(alignment: isLarge ? .top : .center, spacing: 10) {
+        LiveStopBadge(letter: letter, role: role, isDoubtful: stop.isDoubtful)
+        words
+        Spacer(minLength: 0)
+      }
+      // One thing to VoiceOver: what the stop is, with everything it can do
+      // as actions. The tick and the menu beside it stay reachable by touch.
+      .accessibilityElement(children: .ignore)
+      .accessibilityLabel(Text(verbatim: spoken))
+      .accessibilityValue(Text(verbatim: letter))
+      .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+      .accessibilityAction(.default, actions.select)
+      .accessibilityActions { spokenActions }
+      .accessibilityIdentifier("live-stop-\(stop.id)")
+      // Large text: the tick stays beside the name, the menu goes under it.
+      if isLarge {
+        VStack(spacing: 0) { controls }
       } else {
-        HStack(alignment: .center, spacing: 10) {
-          LiveStopBadge(letter: letter, role: role, isDoubtful: stop.isDoubtful)
-          words
-          Spacer(minLength: 4)
-          controls
-        }
+        controls
       }
     }
     .padding(.vertical, 4)
     .contentShape(Rectangle())
     .onTapGesture(perform: actions.select)
     .opacity(isBeingAdded ? 0.55 : 1)
-    .accessibilityElement(children: .ignore)
-    .accessibilityLabel(Text(verbatim: spoken))
-    .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
-    .accessibilityAction(.default, actions.select)
-    .accessibilityActions { spokenActions }
+    .accessibilityElement(children: .contain)
   }
 
   // MARK: Pieces
@@ -68,11 +65,12 @@ struct LiveStopRow: View {
   private var words: some View {
     VStack(alignment: .leading, spacing: 2) {
       if let line = legLine {
-        HStack(spacing: 4) {
-          Image(systemName: isLegDashed ? "ellipsis" : "arrow.down").font(.system(size: 9, weight: .bold))
-          Text(verbatim: line).font(.lociCoord(10)).textCase(.uppercase).tracking(0.8)
-        }
-        .foregroundStyle(role == .next ? Color.lociPrimary : Color.lociMutedInk)
+        // The arrow is part of the line, so it wraps with it.
+        Text("\(Image(systemName: isLegDashed ? "ellipsis" : "arrow.down")) \(line)")
+          .font(.lociCoord(10)).textCase(.uppercase).tracking(0.8)
+          .foregroundStyle(role == .next ? Color.lociPrimary : Color.lociMutedInk)
+          // Second to the name: it grows less, so it keeps to one line.
+          .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
       }
       Text(verbatim: stop.name)
         .font(.lociHeadline(16))
@@ -98,9 +96,12 @@ struct LiveStopRow: View {
           .contentShape(Rectangle())
       }
       .buttonStyle(.borderless)
+      .accessibilityLabel(Text(verbatim: tickLabel))
+      .accessibilityIdentifier("live-tick-\(stop.id)")
     } else if stop.status != .open {
       Image(systemName: tickSymbol).font(.system(size: 22)).foregroundStyle(Color.lociMutedInk)
         .frame(width: LociTheme.minTapTarget, height: LociTheme.minTapTarget)
+        .accessibilityHidden(true)
     }
     if hasMenu, !isBeingAdded {
       Menu {
@@ -108,10 +109,12 @@ struct LiveStopRow: View {
       } label: {
         Image(systemName: "ellipsis")
           .font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.lociMutedInk)
-          .frame(width: 32, height: LociTheme.minTapTarget)
+          .frame(width: LociTheme.minTapTarget, height: LociTheme.minTapTarget)
           .contentShape(Rectangle())
       }
       .buttonStyle(.borderless)
+      .accessibilityLabel(Text(verbatim: String(localized: "More for \(stop.name)")))
+      .accessibilityIdentifier("live-menu-\(stop.id)")
     }
   }
 
@@ -189,6 +192,14 @@ struct LiveStopRow: View {
     case .open: "circle"
     case .done: "checkmark.circle.fill"
     case .skipped: "forward.end.circle"
+    }
+  }
+
+  private var tickLabel: String {
+    switch stop.status {
+    case .open: String(localized: "Mark \(stop.name) done")
+    case .done: String(localized: "Mark \(stop.name) not done")
+    case .skipped: String(localized: "Bring \(stop.name) back")
     }
   }
 

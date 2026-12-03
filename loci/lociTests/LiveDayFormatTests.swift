@@ -119,6 +119,15 @@ struct LiveSheetDetentTests {
     #expect(LiveSheetDetent.settling(from: 600, predicted: 640, in: 700, low: 150) == .high)
     #expect(LiveSheetDetent.settling(from: 430, predicted: 0, in: 700, low: 150) == .low)
   }
+
+  @Test func largeTextGetsATallerMiddle() {
+    #expect(LiveSheetDetent.mid.height(in: 700, low: 150, roomy: true) == 504)
+    // The ends do not move, and the middle stays between them.
+    #expect(LiveSheetDetent.low.height(in: 700, low: 150, roomy: true) == 150)
+    #expect(LiveSheetDetent.high.height(in: 700, low: 150, roomy: true) == 644)
+    // A drag let go at 470 is nearer the taller middle than the top.
+    #expect(LiveSheetDetent.settling(from: 470, predicted: 470, in: 700, low: 150, roomy: true) == .mid)
+  }
 }
 
 struct LiveMapWindowTests {

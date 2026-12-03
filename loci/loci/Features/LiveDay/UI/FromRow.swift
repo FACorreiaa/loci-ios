@@ -23,30 +23,58 @@ struct FromRow: View {
   let onChange: () -> Void
   let onAllow: () -> Void
 
+  @Environment(\.dynamicTypeSize) private var typeSize
+
   var body: some View {
     VStack(alignment: .leading, spacing: 6) {
-      Button(action: onChange) {
-        HStack(spacing: 10) {
-          Image(systemName: origin?.choice.symbol ?? "location.slash")
-            .font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.lociInk)
-            .frame(width: 26, height: 26)
-            .background(Color.lociMuted, in: Circle())
-            .accessibilityHidden(true)
-          VStack(alignment: .leading, spacing: 1) {
-            Text("Start").lociCoordStyle(10)
-            Text(verbatim: origin?.name ?? String(localized: "Choose a start"))
-              .font(.lociHeadline(15)).foregroundStyle(Color.lociInk).multilineTextAlignment(.leading)
+      HStack(spacing: 6) {
+        Button(action: onChange) {
+          HStack(spacing: 10) {
+            Image(systemName: origin?.choice.symbol ?? "location.slash")
+              .font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.lociInk)
+              .frame(width: 26, height: 26)
+              .background(Color.lociMuted, in: Circle())
+              .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+              Text("Start").lociCoordStyle(10).lineLimit(1)
+              Text(verbatim: origin?.name ?? String(localized: "Choose a start"))
+                .font(.lociHeadline(15)).foregroundStyle(Color.lociInk).multilineTextAlignment(.leading)
+            }
+            Spacer(minLength: 8)
+            // With the offer beside it, the offer is the row's trailing mark.
+            if access != .undetermined {
+              Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.lociMutedInk)
+                .accessibilityHidden(true)
+            }
           }
-          Spacer(minLength: 8)
-          Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.lociMutedInk)
-            .accessibilityHidden(true)
+          .frame(minHeight: LociTheme.minTapTarget)
+          .contentShape(Rectangle())
         }
-        .frame(minHeight: LociTheme.minTapTarget)
-        .contentShape(Rectangle())
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: String(localized: "Route starts from \(origin?.name ?? String(localized: "nowhere yet"))")))
+        .accessibilityHint("Changes where the route starts")
+        .accessibilityIdentifier("live-start")
+
+        // The one place that offers to ask for location, in the row it changes.
+        if access == .undetermined {
+          Button(action: onAllow) {
+            HStack(spacing: 5) {
+              Image(systemName: "location")
+              if !typeSize.isAccessibilitySize { Text(isAsking ? "Asking…" : "Use my location").lineLimit(1) }
+            }
+            .font(.lociCaption(13).weight(.semibold)).foregroundStyle(Color.lociInk)
+            .padding(.horizontal, 12)
+            .frame(minWidth: LociTheme.minTapTarget, minHeight: 34)
+            .background(Color.lociMuted, in: Capsule())
+            .frame(minHeight: LociTheme.minTapTarget)
+            .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain).disabled(isAsking)
+          .accessibilityLabel("Start from where I am")
+          .accessibilityHint("Asks to use your location")
+          .accessibilityIdentifier("live-start-allow")
+        }
       }
-      .buttonStyle(.plain)
-      .accessibilityLabel(Text(verbatim: String(localized: "Route starts from \(origin?.name ?? String(localized: "nowhere yet"))")))
-      .accessibilityHint("Changes where the route starts")
 
       if let fallback = origin?.fallback {
         Label {
@@ -56,14 +84,7 @@ struct FromRow: View {
         }
         .font(.lociCaption(12)).foregroundStyle(Color.lociLantern)
       }
-      if access == .undetermined {
-        Button(action: onAllow) {
-          Label(isAsking ? "Asking…" : "Start from where I am", systemImage: "location")
-            .font(.lociCaption(13).weight(.semibold))
-            .frame(minHeight: LociTheme.minTapTarget)
-        }
-        .buttonStyle(.borderless).tint(Color.lociInk).disabled(isAsking)
-      } else if access == .denied, origin?.fallback == .denied, let url = URL(string: UIApplication.openSettingsURLString) {
+      if access == .denied, origin?.fallback == .denied, let url = URL(string: UIApplication.openSettingsURLString) {
         Link(destination: url) {
           Label("Turn on location in Settings", systemImage: "gear").font(.lociCaption(13).weight(.semibold))
             .frame(minHeight: LociTheme.minTapTarget)
@@ -98,18 +119,23 @@ struct OriginPicker: View {
         }
         let stops = Array(store.stops.enumerated()).filter { $0.element.coordinate != nil }
         if !stops.isEmpty {
-          Section("A stop of the day") {
+          Section {
             ForEach(stops, id: \.element.id) { index, stop in
               row(.stop(id: stop.id), title: stop.name, detail: nil, symbol: nil, letter: LiveDayFormat.letter(index))
             }
+          } header: {
+            header("A stop of the day")
           }
         }
-        Section("Somewhere else") {
+        Section {
           action(String(localized: "Search for a place"), symbol: "magnifyingglass", perform: onSearch)
           action(String(localized: "Pick a point on the map"), symbol: "mappin.and.ellipse", perform: onPickOnMap)
+            .accessibilityIdentifier("live-origin-pick-on-map")
           if let chosen = store.chosenOrigin, isElsewhere(chosen), let origin = store.origin, origin.choice == chosen {
             row(chosen, title: origin.name, detail: String(localized: "Chosen for this day"), symbol: chosen.symbol)
           }
+        } header: {
+          header("Somewhere else")
         }
       }
       .listStyle(.insetGrouped).scrollContentBackground(.hidden)
@@ -117,6 +143,11 @@ struct OriginPicker: View {
       .navigationTitle("Start from").navigationBarTitleDisplayMode(.inline)
       .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.tint(Color.lociInk) } }
     }
+  }
+
+  /// The system's header grey is too faint on paper.
+  private func header(_ title: LocalizedStringKey) -> some View {
+    Text(title).font(.lociCaption(13)).foregroundStyle(Color.lociMutedInk)
   }
 
   private func row(_ choice: OriginChoice?, title: String, detail: String?, symbol: String?, letter: String? = nil) -> some View {
@@ -143,7 +174,10 @@ struct OriginPicker: View {
     }
     .buttonStyle(.plain)
     .listRowBackground(Color.lociCard)
+    // The letter is drawn, not read: say it with the name.
+    .accessibilityLabel(Text(verbatim: [letter.map { String(localized: "Stop \($0)") }, title, detail].compactMap(\.self).joined(separator: ", ")))
     .accessibilityAddTraits(isChosen ? .isSelected : [])
+    .accessibilityIdentifier("live-origin-\(Self.identifier(choice))")
   }
 
   private func action(_ title: String, symbol: String, perform: @escaping () -> Void) -> some View {
@@ -163,6 +197,17 @@ struct OriginPicker: View {
     }
     .buttonStyle(.plain)
     .listRowBackground(Color.lociCard)
+  }
+
+  private static func identifier(_ choice: OriginChoice?) -> String {
+    switch choice {
+    case nil: "automatic"
+    case .myLocation: "my-location"
+    case .hotel: "hotel"
+    case .stop(let id): "stop-\(id)"
+    case .place: "place"
+    case .mapPoint: "map-point"
+    }
   }
 
   private func isElsewhere(_ choice: OriginChoice) -> Bool {

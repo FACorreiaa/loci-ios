@@ -12,20 +12,22 @@ nonisolated enum LiveSheetDetent: Int, CaseIterable, Sendable {
 
   /// Its height in a space `container` tall, where `low` is what the header
   /// and the next stop need.
-  func height(in container: CGFloat, low: CGFloat) -> CGFloat {
+  /// `roomy` is for large text, where half the screen holds too little.
+  func height(in container: CGFloat, low: CGFloat, roomy: Bool = false) -> CGFloat {
     switch self {
     case .low: min(low, container)
-    case .mid: min(max(low + 120, container * 0.6), container)
+    case .mid: min(max(low + 120, container * (roomy ? 0.72 : 0.6)), container)
     case .high: max(min(low, container), container - 56)
     }
   }
 
   /// Where a drag that was let go at `height`, heading for `predicted`, comes
   /// to rest: the height nearest to where it was going.
-  static func settling(from height: CGFloat, predicted: CGFloat, in container: CGFloat, low: CGFloat) -> LiveSheetDetent {
+  static func settling(from height: CGFloat, predicted: CGFloat, in container: CGFloat, low: CGFloat, roomy: Bool = false) -> LiveSheetDetent {
     // A flick counts for more than where the finger happened to be.
     let target = height + (predicted - height) * 0.6
-    return allCases.min { abs($0.height(in: container, low: low) - target) < abs($1.height(in: container, low: low) - target) } ?? .mid
+    func gap(_ detent: LiveSheetDetent) -> CGFloat { abs(detent.height(in: container, low: low, roomy: roomy) - target) }
+    return allCases.min { gap($0) < gap($1) } ?? .mid
   }
 
   var spoken: String {
@@ -54,8 +56,10 @@ struct LiveSheetPanel<Header: View, Peek: View, Content: View>: View {
   @State private var lowHeight: CGFloat = 150
   @GestureState private var dragged: CGFloat = 0
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.dynamicTypeSize) private var typeSize
 
-  private var resting: CGFloat { detent.height(in: container, low: lowHeight) }
+  private var roomy: Bool { typeSize.isAccessibilitySize }
+  private var resting: CGFloat { detent.height(in: container, low: lowHeight, roomy: roomy) }
 
   private var height: CGFloat {
     let floor = LiveSheetDetent.low.height(in: container, low: lowHeight)
@@ -114,6 +118,7 @@ struct LiveSheetPanel<Header: View, Peek: View, Content: View>: View {
       .accessibilityElement()
       .accessibilityLabel("Stop list")
       .accessibilityValue(Text(verbatim: detent.spoken))
+      .accessibilityIdentifier("live-sheet-grabber")
       .accessibilityHint("Swipe up or down to resize")
       .accessibilityAdjustableAction { direction in
         switch direction {
@@ -130,7 +135,7 @@ struct LiveSheetPanel<Header: View, Peek: View, Content: View>: View {
       .onEnded { value in
         let released = resting - value.translation.height
         let predicted = resting - value.predictedEndTranslation.height
-        detent = LiveSheetDetent.settling(from: released, predicted: predicted, in: container, low: lowHeight)
+        detent = LiveSheetDetent.settling(from: released, predicted: predicted, in: container, low: lowHeight, roomy: roomy)
       }
   }
 }
@@ -154,6 +159,9 @@ struct LiveStopSheet: View {
           LiveDayAnalytics.modeChanged(mode)
         }
         Text(verbatim: summary).lociCoordStyle(10).padding(.horizontal, 4)
+          // One line at any text size: it shrinks to fit rather than take the map's room.
+          .lineLimit(1).minimumScaleFactor(0.5)
+          .accessibilityIdentifier("live-summary")
       }
       .padding(.horizontal, LociTheme.defaultPadding)
       .padding(.bottom, 8)
@@ -206,6 +214,7 @@ private struct LiveNextStop: View {
           }
           .buttonStyle(.borderless)
           .accessibilityLabel(Text(verbatim: String(localized: "Mark \(stop.name) done")))
+          .accessibilityIdentifier("live-next-tick")
         }
       }
       .contentShape(Rectangle())
@@ -293,6 +302,7 @@ struct LiveStopList: View {
               .contentShape(Rectangle())
           }
           .buttonStyle(.plain)
+          .accessibilityIdentifier("live-add-stop")
           .liveRow()
         }
         if store.mode != .transit { LiveHandoffRow(store: store, actions: actions, isTransit: false) }
@@ -303,10 +313,12 @@ struct LiveStopList: View {
               .contentShape(Rectangle())
           }
           .buttonStyle(.plain)
+          .accessibilityIdentifier("live-walk")
           .liveRow()
         }
       }
       .listStyle(.plain)
+      .accessibilityIdentifier("live-stop-list")
       .scrollContentBackground(.hidden)
       .environment(\.defaultMinListRowHeight, 0)
       // The system's own handle: a row is picked up at once, without a long press.
@@ -413,6 +425,7 @@ struct LiveFoldLine: View {
     .accessibilityLabel(Text(verbatim: Self.text(stops)))
     .accessibilityValue(isOpen ? "Shown" : "Hidden")
     .accessibilityHint("Shows or hides the stops already dealt with")
+    .accessibilityIdentifier("live-fold")
   }
 
   /// "1 done", "2 done, 1 skipped", "1 skipped".

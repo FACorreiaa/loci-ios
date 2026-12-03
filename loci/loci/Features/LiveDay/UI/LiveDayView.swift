@@ -18,6 +18,9 @@ struct LiveDayView: View {
     var selectedID: String?
     /// The day to show, whatever the opening rule says.
     var dayID: String?
+    /// No street names or places on the map. Each is something a UI test
+    /// has to read past, and there are hundreds.
+    var bareMap = false
   }
 
   let store: LiveDayStore
@@ -34,6 +37,7 @@ struct LiveDayView: View {
   /// The part of the map the bar, the day switcher and the sheet leave free.
   @State private var mapWindow: LiveMapWindow?
   @State private var walkingDay: WalkDay?
+  private let bareMap: Bool
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.openURL) private var openURL
 
@@ -46,6 +50,7 @@ struct LiveDayView: View {
   init(store: LiveDayStore, location: LiveDayLocationClient = .live, initial: Initial = Initial(), onOverview: (() -> Void)? = nil) {
     self.store = store
     self.onOverview = onOverview
+    bareMap = initial.bareMap
     _location = State(initialValue: LiveDayLocation(client: location))
     _detent = State(initialValue: initial.detent)
     _selectedID = State(initialValue: initial.selectedID)
@@ -55,7 +60,7 @@ struct LiveDayView: View {
   var body: some View {
     GeometryReader { proxy in
       ZStack(alignment: .bottom) {
-        LiveDayMap(store: store, selectedID: $selectedID, camera: $camera, isPickingStart: isPickingStart) { coordinate in
+        LiveDayMap(store: store, selectedID: $selectedID, camera: $camera, isPickingStart: isPickingStart, isBare: bareMap) { coordinate in
           choose(.mapPoint(latitude: coordinate.latitude, longitude: coordinate.longitude))
           isPickingStart = false
           detent = .mid
@@ -129,6 +134,7 @@ struct LiveDayView: View {
             .overlay { Circle().strokeBorder(Color.lociBorder) }
         }
         .accessibilityLabel("Show the whole route")
+        .accessibilityIdentifier("live-fit-route")
       }
       .padding(.horizontal, LociTheme.defaultPadding).padding(.top, 8)
     }
@@ -215,7 +221,7 @@ struct LiveDayView: View {
     return LiveMapWindow(
       size: CGSize(width: proxy.size.width, height: proxy.size.height + insets.top + insets.bottom),
       top: insets.top + 60,
-      bottom: min(panelHeight, proxy.size.height * 0.62) + insets.bottom + 12
+      bottom: min(panelHeight, proxy.size.height * 0.74) + insets.bottom + 12
     )
   }
 
@@ -252,6 +258,8 @@ struct LiveDaySwitcher: View {
     .background(Color.lociPaper, in: Capsule())
     .overlay { Capsule().strokeBorder(Color.lociBorder) }
     .clipShape(Capsule())
+    // Over the map: it grows with the text, up to a point.
+    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     .accessibilityElement(children: .contain)
     .accessibilityLabel("Days of the trip")
   }
@@ -274,6 +282,7 @@ struct LiveDaySwitcher: View {
         .buttonStyle(.plain)
         .accessibilityLabel(Text(verbatim: spoken(day)))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityIdentifier("live-day-\(day.id)")
       }
     }
     .padding(3)

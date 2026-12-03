@@ -59,6 +59,8 @@ struct LiveDayMap: View {
   @Binding var camera: MapCameraPosition
   /// The traveller is choosing a start: the next tap on the map is it.
   var isPickingStart = false
+  /// Imagery only, for UI tests: see `LiveDayView.Initial.bareMap`.
+  var isBare = false
   var onPick: (CLLocationCoordinate2D) -> Void = { _ in }
 
   @State private var mapPointsPerPoint: Double?
@@ -85,7 +87,7 @@ struct LiveDayMap: View {
           here: store.location.coordinate
         )
       }
-      .mapStyle(.standard(elevation: .flat, emphasis: .muted, pointsOfInterest: .including([.publicTransport])))
+      .mapStyle(isBare ? .imagery : .standard(elevation: .flat, emphasis: .muted, pointsOfInterest: .including([.publicTransport])))
       .mapControls {
         MapCompass()
         MapScaleView()
@@ -105,7 +107,7 @@ struct LiveDayMap: View {
         including: isPickingStart ? .all : .subviews
       )
     }
-    .accessibilityLabel("Map of the day's route")
+    .accessibilityIdentifier("live-map")
   }
 
   /// A frame around the whole day: every stop, the start and the hotel.
@@ -192,7 +194,11 @@ struct LiveDayMapContent: MapContent {
     ForEach(pins) { pin in
       Annotation(pin.name, coordinate: spread[pin.id] ?? pin.coordinate, anchor: .center) {
         LiveStopBadge(letter: pin.letter, role: pin.role, isDoubtful: pin.isDoubtful, isSelected: pin.id == selectedID, onMap: true)
+          .accessibilityElement()
           .accessibilityLabel(pin.name)
+          .accessibilityValue(pin.letter)
+          .accessibilityAddTraits(pin.id == selectedID ? [.isButton, .isSelected] : .isButton)
+          .accessibilityIdentifier("live-pin-\(pin.id)")
       }
       .annotationTitles(.hidden)
       .tag(pin.id)

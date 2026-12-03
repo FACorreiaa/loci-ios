@@ -74,14 +74,17 @@ struct LiveDayPreview: View {
   }
 
   private var initial: LiveDayView.Initial {
-    switch variant {
-    case .low: LiveDayView.Initial(detent: .low)
-    case .high, .allDone, .readOnly, .offline: LiveDayView.Initial(detent: .high)
-    case .startPicker: LiveDayView.Initial(showsStartPicker: true)
-    case .selected: LiveDayView.Initial(selectedID: "bcn-1-0")
-    case .noStops: LiveDayView.Initial(dayID: "bcn-day-1")
-    default: LiveDayView.Initial()
-    }
+    var initial =
+      switch variant {
+      case .low: LiveDayView.Initial(detent: .low)
+      case .high, .allDone, .readOnly, .offline: LiveDayView.Initial(detent: .high)
+      case .startPicker: LiveDayView.Initial(showsStartPicker: true)
+      case .selected: LiveDayView.Initial(selectedID: "bcn-1-0")
+      case .noStops: LiveDayView.Initial(dayID: "bcn-day-1")
+      default: LiveDayView.Initial()
+      }
+    initial.bareMap = ProcessInfo.processInfo.arguments.contains("-liveDayBareMap")
+    return initial
   }
 
   // MARK: The phone and the server
@@ -128,13 +131,37 @@ struct LiveDayPreview: View {
         response.weekScore = Int64(mark.markedAt.timeIntervalSince1970)
         return response
       },
-      cache: isOffline ? RouteLegCache(directions: { _, _, _ throws(DirectionsError) in throw .failed }) : .shared,
+      cache: cache(isOffline: isOffline),
       preferences: preferences,
       outbox: StopMarkOutbox(defaults: defaults),
       location: location,
       usesCache: false,
       isOffline: isOffline,
       overviewTrip: trip
+    )
+  }
+
+  /// `-liveDayFakeRoutes`: legs worked out on the phone, the same every run,
+  /// so a UI test needs no network and never meets Apple's throttle.
+  private static func cache(isOffline: Bool) -> RouteLegCache {
+    if isOffline { return RouteLegCache(directions: { _, _, _ throws(DirectionsError) in throw .failed }) }
+    guard ProcessInfo.processInfo.arguments.contains("-liveDayFakeRoutes") else { return .shared }
+    return RouteLegCache(
+      directions: { from, to, mode throws(DirectionsError) in
+        let meters = CLLocation(latitude: from.latitude, longitude: from.longitude)
+          .distance(from: CLLocation(latitude: to.latitude, longitude: to.longitude)) * 1.3
+        let speed: Double =
+          switch mode {
+          case .walk: 1.3
+          case .bike: 4.5
+          case .car: 7
+          case .transit: 5
+          }
+        // An elbow, as a street corner would make.
+        let corner = CLLocationCoordinate2D(latitude: from.latitude, longitude: to.longitude)
+        return RouteLeg(coordinates: mode == .transit ? [] : [from, corner, to], meters: meters, seconds: meters / speed)
+      },
+      pacing: RouteLegCache.Pacing(limit: 10_000)
     )
   }
 

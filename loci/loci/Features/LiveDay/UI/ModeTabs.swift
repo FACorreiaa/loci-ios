@@ -50,12 +50,13 @@ struct ModeTabs: View {
   @Environment(\.dynamicTypeSize) private var typeSize
 
   var body: some View {
-    Group {
-      if typeSize.isAccessibilitySize {
-        // Four tabs no longer fit side by side: they scroll, each at its full size.
-        ScrollView(.horizontal) { row(equalWidths: false) }.scrollIndicators(.hidden)
-      } else {
-        row(equalWidths: true)
+    // Large text: the chosen mode keeps its time, the others are their icon.
+    // VoiceOver reads every time either way.
+    let isLarge = typeSize.isAccessibilitySize
+    HStack(spacing: 2) {
+      ForEach(modes, id: \.self) { mode in
+        ModeTab(mode: mode, total: total(mode), isSelected: mode == selected, showsText: !isLarge || mode == selected) { onSelect(mode) }
+          .layoutPriority(isLarge && mode == selected ? 1 : 0)
       }
     }
     .padding(3)
@@ -63,33 +64,27 @@ struct ModeTabs: View {
     .accessibilityElement(children: .contain)
     .accessibilityLabel("How you're getting around")
   }
-
-  private func row(equalWidths: Bool) -> some View {
-    HStack(spacing: 2) {
-      ForEach(modes, id: \.self) { mode in
-        ModeTab(mode: mode, total: total(mode), isSelected: mode == selected, fillsWidth: equalWidths) { onSelect(mode) }
-      }
-    }
-  }
 }
 
 private struct ModeTab: View {
   let mode: TravelMode
   let total: ModeTotal
   let isSelected: Bool
-  let fillsWidth: Bool
+  let showsText: Bool
   let action: () -> Void
 
   var body: some View {
     Button(action: action) {
       HStack(spacing: 5) {
         Image(systemName: mode.symbol).font(.system(size: 14, weight: .semibold)).imageScale(.medium)
-        Text(verbatim: text).font(.lociCaption(13).weight(isSelected ? .semibold : .regular)).monospacedDigit().lineLimit(1)
-          .minimumScaleFactor(0.8)
+        if showsText {
+          Text(verbatim: text).font(.lociCaption(13).weight(isSelected ? .semibold : .regular)).monospacedDigit().lineLimit(1)
+            .minimumScaleFactor(0.6)
+        }
       }
       .foregroundStyle(isSelected ? Color.lociInk : Color.lociMutedInk)
-      .padding(.horizontal, fillsWidth ? 4 : 10)
-      .frame(maxWidth: fillsWidth ? .infinity : nil, minHeight: 38)
+      .padding(.horizontal, 4)
+      .frame(maxWidth: .infinity, minHeight: LociTheme.minTapTarget - 6)
       .background {
         if isSelected {
           RoundedRectangle(cornerRadius: LociTheme.cornerRadius - 3, style: .continuous).fill(Color.lociCard)
@@ -101,6 +96,7 @@ private struct ModeTab: View {
     .buttonStyle(.plain)
     .accessibilityLabel(Text(verbatim: spoken))
     .accessibilityAddTraits(isSelected ? .isSelected : [])
+    .accessibilityIdentifier("live-mode-\(mode.rawValue)")
   }
 
   private var text: String {
