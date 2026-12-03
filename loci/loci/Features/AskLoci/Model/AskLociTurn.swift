@@ -85,8 +85,8 @@ nonisolated struct AskLociTurn: Equatable, Sendable, Identifiable {
       degraded = finished.degraded
     case let .hotelReport(report):
       addHotelReport(report)
-    case nil:
-      break
+    case .tripEdited, nil:
+      break  // trip edits only reach an app that says it can show them
     }
   }
 
