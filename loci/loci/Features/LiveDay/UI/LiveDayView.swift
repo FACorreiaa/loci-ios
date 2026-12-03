@@ -1,0 +1,361 @@
+import Accessibility
+import CoreLocation
+import LociConnectProto
+import MapKit
+import SwiftUI
+
+/// One day of a trip as a map you can reorder, walk and tick off: the route
+/// on real streets behind a sheet of its stops.
+///
+/// The sheet is part of the screen, not a system sheet, so going back, the
+/// tabs and Ask Loci all keep working with it up.
+struct LiveDayView: View {
+  /// How the screen opens. Design previews use it to show a state that
+  /// otherwise takes a tap or a drag to reach.
+  struct Initial {
+    var detent = LiveSheetDetent.mid
+    var showsStartPicker = false
+    var selectedID: String?
+  }
+
+  let store: LiveDayStore
+  /// Takes the traveller to the trip's Overview. Nil hides the offer.
+  var onOverview: (() -> Void)?
+
+  @State private var location: LiveDayLocation
+  @State private var detent: LiveSheetDetent
+  @State private var selectedID: String?
+  @State private var camera = MapCameraPosition.automatic
+  @State private var sheet: Sheet?
+  @State private var isPickingStart = false
+  @State private var panelHeight: CGFloat = 0
+  /// The part of the map the bar, the day switcher and the sheet leave free.
+  @State private var mapWindow: LiveMapWindow?
+  @State private var walkingDay: WalkDay?
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.openURL) private var openURL
+
+  enum Sheet: String, Identifiable {
+    case startPicker, startSearch, addStop
+
+    var id: String { rawValue }
+  }
+
+  init(store: LiveDayStore, location: LiveDayLocationClient = .live, initial: Initial = Initial(), onOverview: (() -> Void)? = nil) {
+    self.store = store
+    self.onOverview = onOverview
+    _location = State(initialValue: LiveDayLocation(client: location))
+    _detent = State(initialValue: initial.detent)
+    _selectedID = State(initialValue: initial.selectedID)
+    _sheet = State(initialValue: initial.showsStartPicker ? .startPicker : nil)
+  }
+
+  var body: some View {
+    GeometryReader { proxy in
+      ZStack(alignment: .bottom) {
+        LiveDayMap(store: store, selectedID: $selectedID, camera: $camera, isPickingStart: isPickingStart) { coordinate in
+          choose(.mapPoint(latitude: coordinate.latitude, longitude: coordinate.longitude))
+          isPickingStart = false
+          detent = .mid
+        }
+        .ignoresSafeArea()
+        LiveStopSheet(
+          store: store,
+          location: location,
+          selectedID: $selectedID,
+          detent: $detent,
+          container: proxy.size.height,
+          onRestingHeight: { panelHeight = $0 },
+          actions: sheetActions
+        )
+      }
+      .overlay(alignment: .top) { topBar }
+      .onChange(of: window(in: proxy), initial: true) { _, new in
+        let isFirst = mapWindow == nil
+        mapWindow = new
+        // The first frame waits until the sheet has said how tall it is.
+        if isFirst || !camera.positionedByUser { frame(animated: !isFirst) }
+      }
+    }
+    .background(Color.lociPaper.ignoresSafeArea())
+    .navigationTitle(store.trip.title.isEmpty ? (store.model?.cityName ?? "") : store.trip.title)
+    .navigationBarTitleDisplayMode(.inline)
+    .navigationDestination(item: $walkingDay) { WalkDayView(day: $0) }
+    .sheet(item: $sheet) { sheetContent($0) }
+    .askLociContext(AskLociScreen(screen: "trip_day", city: store.model?.cityName, trips: [store.trip.id]))
+    .modifier(lifecycle)
+    .modifier(LiveDayFeedback(store: store, selectedID: selectedID, detent: detent))
+  }
+
+  /// Starting, leaving and following the day as it changes.
+  private var lifecycle: some ViewModifier {
+    LiveDayLifecycle(
+      store: store,
+      location: location,
+      selectedID: $selectedID,
+      isUserPositioned: camera.positionedByUser,
+      onFrame: { frame(animated: $0) },
+      onShow: { show($0) }
+    )
+  }
+
+  // MARK: Top of the map
+
+  @ViewBuilder private var topBar: some View {
+    if isPickingStart {
+      HStack(spacing: 12) {
+        Label("Tap the map where the route starts", systemImage: "mappin.and.ellipse")
+          .font(.lociCaption(13).weight(.semibold)).foregroundStyle(Color.lociInk)
+        Spacer(minLength: 0)
+        Button("Cancel") { isPickingStart = false }.font(.lociCaption(13).weight(.semibold)).tint(Color.lociInk)
+      }
+      .padding(.horizontal, 14).padding(.vertical, 10)
+      .background(Color.lociPaper, in: Capsule())
+      .overlay { Capsule().strokeBorder(Color.lociBorder) }
+      .padding(.horizontal, LociTheme.defaultPadding).padding(.top, 8)
+    } else {
+      HStack(alignment: .top, spacing: 8) {
+        LiveDaySwitcher(days: store.trip.days, tripCity: store.trip.cityName, selectedID: store.dayID) { store.select(dayID: $0) }
+        Spacer(minLength: 0)
+        Button {
+          frame()
+        } label: {
+          Image(systemName: "point.topleft.down.to.point.bottomright.curvepath")
+            .font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.lociInk)
+            .frame(width: 40, height: 40)
+            .background(Color.lociPaper, in: Circle())
+            .overlay { Circle().strokeBorder(Color.lociBorder) }
+        }
+        .accessibilityLabel("Show the whole route")
+      }
+      .padding(.horizontal, LociTheme.defaultPadding).padding(.top, 8)
+    }
+  }
+
+  // MARK: Sheets
+
+  @ViewBuilder
+  private func sheetContent(_ sheet: Sheet) -> some View {
+    switch sheet {
+    case .startPicker:
+      OriginPicker(
+        store: store,
+        access: location.access,
+        onChoose: { choose($0) },
+        onSearch: { self.sheet = .startSearch },
+        onPickOnMap: {
+          self.sheet = nil
+          detent = .low
+          isPickingStart = true
+        }
+      )
+      .adaptiveDetents([.medium, .large])
+    case .startSearch:
+      PlacePicker(cityName: store.model?.cityName ?? "") { place in
+        guard GoogleMapsRoute.hasCoordinate(place) else { return }
+        choose(.place(name: place.name, latitude: place.latitude, longitude: place.longitude))
+      }
+    case .addStop:
+      PlacePicker(cityName: store.model?.cityName ?? "") { place in
+        store.add(TripEdits.stop(from: place))
+        LiveDayAnalytics.added(knownPlace: SavedPlace.isStoredID(place.id))
+      } onAddUnknown: { name in
+        var stop = Loci_Trip_TripStop()
+        stop.name = name
+        store.add(stop)
+        LiveDayAnalytics.added(knownPlace: false)
+      }
+    }
+  }
+
+  private var sheetActions: LiveStopSheetActions {
+    var actions = LiveStopSheetActions()
+    actions.changeStart = { sheet = .startPicker }
+    actions.allowLocation = {
+      Task {
+        await location.ask()
+        if location.access == .granted { choose(.myLocation) }
+      }
+    }
+    actions.addStop = { sheet = .addStop }
+    actions.openOverview = onOverview
+    actions.selectDay = { store.select(dayID: $0) }
+    if let day = store.trip.days.first(where: { $0.id == store.dayID }) {
+      actions.walk = { walkingDay = WalkDay.from(trip: store.trip, day: day) }
+    }
+    actions.openAppleMaps = {
+      guard let route = store.appleRoute() else { return }
+      MapsHandoff.open(route)
+      LiveDayAnalytics.openedAppleMaps(store.mode)
+    }
+    actions.openGoogleMaps = {
+      guard let link = store.googleLink(surface: .mobileBrowser) else { return }
+      openURL(link.url)
+      LiveDayAnalytics.openedGoogle(store.mode)
+    }
+    return actions
+  }
+
+  // MARK: Doing
+
+  private func choose(_ choice: OriginChoice?) {
+    store.setOrigin(choice)
+    LiveDayAnalytics.startChanged(choice)
+    // Asking for "my location" is the tap that may raise the system prompt.
+    if choice == .myLocation, location.access == .undetermined { Task { await location.ask() } }
+  }
+
+  /// The route is framed in what the sheet leaves free; a full-height sheet
+  /// counts as a half one, so there is still a frame to come back to.
+  private func window(in proxy: GeometryProxy) -> LiveMapWindow? {
+    guard panelHeight > 0 else { return nil }
+    let insets = proxy.safeAreaInsets
+    return LiveMapWindow(
+      size: CGSize(width: proxy.size.width, height: proxy.size.height + insets.top + insets.bottom),
+      top: insets.top + 60,
+      bottom: min(panelHeight, proxy.size.height * 0.62) + insets.bottom + 12
+    )
+  }
+
+  private func frame(animated: Bool = true) {
+    guard let mapWindow, let rect = LiveDayMap.frame(for: store, in: mapWindow) else { return }
+    withAnimation(animated ? (reduceMotion ? LociTheme.reducedFade : LociTheme.resultArrive) : nil) { camera = .rect(rect) }
+  }
+
+  /// A row or a pin was picked: bring its pin into view, and its row.
+  private func show(_ id: String?) {
+    guard let id, let stop = store.stops.first(where: { $0.id == id }) else { return }
+    if detent == .low { detent = .mid }
+    // A few streets around it, in the part of the map the sheet leaves free.
+    guard let coordinate = stop.coordinate, let mapWindow, let around = LiveDayMap.frame(around: [coordinate]) else { return }
+    withAnimation(reduceMotion ? LociTheme.reducedFade : LociTheme.selectionSettle) {
+      camera = .rect(mapWindow.rect(showing: around))
+    }
+  }
+}
+
+/// The trip's days over the map: the one shown by name, the rest by number.
+struct LiveDaySwitcher: View {
+  let days: [Loci_Trip_TripDay]
+  let tripCity: String
+  let selectedID: String
+  let onSelect: (String) -> Void
+
+  var body: some View {
+    // Hugs its days while they fit; a long trip scrolls.
+    ViewThatFits(in: .horizontal) {
+      chips
+      ScrollView(.horizontal) { chips }.scrollIndicators(.hidden)
+    }
+    .background(Color.lociPaper, in: Capsule())
+    .overlay { Capsule().strokeBorder(Color.lociBorder) }
+    .clipShape(Capsule())
+    .accessibilityElement(children: .contain)
+    .accessibilityLabel("Days of the trip")
+  }
+
+  private var chips: some View {
+    HStack(spacing: 4) {
+      ForEach(days.sorted { $0.dayNumber < $1.dayNumber }, id: \.id) { day in
+        let isSelected = day.id == selectedID
+        Button {
+          onSelect(day.id)
+        } label: {
+          Text(verbatim: isSelected ? title(day) : "\(day.dayNumber)")
+            .font(.lociCaption(13).weight(.semibold)).monospacedDigit().lineLimit(1)
+            .foregroundStyle(isSelected ? Color.lociPaper : (day.stops.isEmpty ? Color.lociMutedInk : Color.lociInk))
+            .padding(.horizontal, isSelected ? 14 : 0)
+            .frame(minWidth: 34, minHeight: 34)
+            .background { if isSelected { Capsule().fill(Color.lociInk) } }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: spoken(day)))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+      }
+    }
+    .padding(3)
+  }
+
+  private func title(_ day: Loci_Trip_TripDay) -> String {
+    let name = String(localized: "Day \(day.dayNumber)")
+    return day.cityName.isEmpty || day.cityName == tripCity ? name : "\(name) · \(day.cityName)"
+  }
+
+  private func spoken(_ day: Loci_Trip_TripDay) -> String {
+    let stops = String(AttributedString(localized: "^[\(day.stops.count) stop](inflect: true)").characters)
+    return "\(title(day)), \(stops)"
+  }
+}
+
+/// The day's comings and goings: draw the first route, follow the phone
+/// while the screen shows, save what is waiting when it goes.
+private struct LiveDayLifecycle: ViewModifier {
+  let store: LiveDayStore
+  let location: LiveDayLocation
+  @Binding var selectedID: String?
+  let isUserPositioned: Bool
+  let onFrame: (_ animated: Bool) -> Void
+  let onShow: (String?) -> Void
+
+  @Environment(\.scenePhase) private var scenePhase
+
+  func body(content: Content) -> some View {
+    content
+      .task {
+        await store.start()
+        LiveDayAnalytics.opened(store)
+      }
+      // Runs while the screen shows and ends with it: no fixes once it is gone.
+      .task(id: location.access) { await location.follow(into: store) }
+      .onDisappear { Task { await store.leave() } }
+      .onChange(of: scenePhase) { _, phase in
+        switch phase {
+        case .background: Task { await store.leave() }
+        case .active: Task { await store.reload() }
+        default: break
+        }
+      }
+      .onChange(of: store.dayID) {
+        selectedID = nil
+        onFrame(true)
+        LiveDayAnalytics.opened(store)
+      }
+      .onChange(of: store.origin?.choice) {
+        // The start moved (a first fix, a new choice). Follow it unless the
+        // traveller has taken hold of the map.
+        if !isUserPositioned { onFrame(true) }
+      }
+      .onChange(of: selectedID) { _, id in onShow(id) }
+  }
+}
+
+/// What a tick, a drop and a save that did not stick feel and sound like.
+private struct LiveDayFeedback: ViewModifier {
+  let store: LiveDayStore
+  let selectedID: String?
+  let detent: LiveSheetDetent
+
+  func body(content: Content) -> some View {
+    let order = store.stops.map(\.id)
+    let done = store.stops.filter { $0.status == .done }.count
+    content
+      .onChange(of: store.lastMark) { _, answer in celebrate(answer) }
+      .onChange(of: store.notice) { _, notice in
+        if let notice { AccessibilityNotification.Announcement(notice).post() }
+      }
+      .sensoryFeedback(.selection, trigger: selectedID)
+      .sensoryFeedback(.selection, trigger: detent)
+      .sensoryFeedback(.impact(weight: .light), trigger: order)
+      .sensoryFeedback(.success, trigger: done) { old, new in new > old }
+  }
+
+  /// Points and badges for a tick, shown the way the rest of the app shows them.
+  private func celebrate(_ answer: Loci_Gamification_MarkStopResponse?) {
+    guard let answer else { return }
+    if answer.pointsAwarded > 0 {
+      PointsFeedback.shared.show(points: Int(answer.pointsAwarded), label: String(localized: "Stop done"))
+    }
+    PointsFeedback.shared.unlocked(answer.unlocked)
+  }
+}

@@ -1,0 +1,302 @@
+import Connect
+import CoreLocation
+import LociConnectProto
+import SwiftUI
+
+/// The live day on a simulator with no server: three days in Barcelona, a
+/// trip service that lives in memory, and a phone that stands where it is
+/// told. Directions are Apple's own, so the streets are real when the
+/// simulator has a network.
+///
+/// `-designPreview liveDay`, and optionally `-liveDayVariant <name>`.
+struct LiveDayPreview: View {
+  enum Variant: String {
+    /// Day 1 at the middle height, the phone a few streets from the next stop.
+    case standard
+    case low, high
+    case car, bike, transit
+    case startPicker
+    /// One stop picked: its pin grown, its row tinted.
+    case selected
+    /// Someone else's trip.
+    case readOnly
+    case allDone
+    /// No network: estimates, dashed lines, ticks kept, no handles.
+    case offline
+    case noStops, noPositions
+    /// Asked for "my location" from Lisbon.
+    case farAway
+    /// Asked for "my location" with location turned off.
+    case denied
+    /// Location never asked for: the From row offers it.
+    case notAsked
+    /// A trip that opens on Overview: its first day is a travel day.
+    case overview
+
+    static var requested: Variant {
+      let arguments = ProcessInfo.processInfo.arguments
+      guard let index = arguments.firstIndex(of: "-liveDayVariant"), arguments.indices.contains(index + 1) else { return .standard }
+      return Variant(rawValue: arguments[index + 1]) ?? .standard
+    }
+  }
+
+  let variant: Variant
+
+  @State private var path = ["trip"]
+  private let environment: LiveDayEnvironment
+  private let trip: Loci_Trip_TripDraft
+
+  init(variant: Variant = .requested) {
+    self.variant = variant
+    let trip = Self.trip(for: variant)
+    self.trip = trip
+    environment = Self.environment(for: variant, trip: trip)
+  }
+
+  var body: some View {
+    // Inside tabs and behind a back button, as the app shows it.
+    TabView {
+      Tab("Trips", systemImage: "suitcase") {
+        NavigationStack(path: $path) {
+          Color.lociPaper.ignoresSafeArea().navigationTitle("Trips")
+            .navigationDestination(for: String.self) { _ in
+              TripScreen(tripID: trip.id, environment: environment, initial: initial)
+            }
+        }
+      }
+      Tab("Discover", systemImage: "sparkle.magnifyingglass") { Color.lociPaper.ignoresSafeArea() }
+      Tab("Saved", systemImage: "bookmark") { Color.lociPaper.ignoresSafeArea() }
+    }
+    .tint(Color.lociPrimary)
+  }
+
+  private var initial: LiveDayView.Initial {
+    switch variant {
+    case .low: LiveDayView.Initial(detent: .low)
+    case .high, .allDone, .readOnly, .offline: LiveDayView.Initial(detent: .high)
+    case .startPicker: LiveDayView.Initial(showsStartPicker: true)
+    case .selected: LiveDayView.Initial(selectedID: "bcn-1-0")
+    default: LiveDayView.Initial()
+    }
+  }
+
+  // MARK: The phone and the server
+
+  /// Passeig de Sant Joan, about a kilometre from the Sagrada Família.
+  static let nearby = LocationFix.at(latitude: 41.3962, longitude: 2.1748)
+  static let lisbon = LocationFix.at(latitude: 38.7139, longitude: -9.1394)
+
+  private static func environment(for variant: Variant, trip: Loci_Trip_TripDraft) -> LiveDayEnvironment {
+    let suite = "loci-live-day-preview"
+    UserDefaults.standard.removePersistentDomain(forName: suite)
+    let defaults = UserDefaults(suiteName: suite) ?? .standard
+    let preferences = OriginStore(defaults: defaults)
+    let server = PreviewTripServer(trip)
+    let isOffline = variant == .offline
+
+    var preference = LiveDayPreference()
+    switch variant {
+    case .car: preference.mode = .car
+    case .bike: preference.mode = .bike
+    case .transit: preference.mode = .transit
+    case .farAway, .denied: preference.origin = .myLocation
+    default: break
+    }
+    preferences.save(preference, tripID: trip.id, dayID: "bcn-day-1")
+
+    let location: LiveDayLocationClient =
+      switch variant {
+      case .farAway: .fixed(lisbon)
+      case .denied: .fixed(.denied, access: .denied)
+      case .notAsked: .fixed(.denied, access: .undetermined)
+      default: .fixed(nearby)
+      }
+
+    return LiveDayEnvironment(
+      loadTrip: { _ in await server.trip },
+      client: isOffline ? previewOfflineClient : server.client,
+      marks: StopMarkClient { mark throws(TripRPCError) in
+        if isOffline { throw TripRPCError(code: .unavailable, message: "offline") }
+        try? await Task.sleep(for: .milliseconds(250))
+        var response = Loci_Gamification_MarkStopResponse()
+        response.status = mark.status.proto
+        response.pointsAwarded = mark.status == .done ? 10 : 0
+        response.weekScore = Int64(mark.markedAt.timeIntervalSince1970)
+        return response
+      },
+      cache: isOffline ? RouteLegCache(directions: { _, _, _ throws(DirectionsError) in throw .failed }) : .shared,
+      preferences: preferences,
+      outbox: StopMarkOutbox(defaults: defaults),
+      location: location,
+      usesCache: false,
+      isOffline: isOffline,
+      overviewTrip: trip
+    )
+  }
+
+  private static func trip(for variant: Variant) -> Loci_Trip_TripDraft {
+    var trip = Loci_Trip_TripDraft.previewBarcelona
+    switch variant {
+    case .readOnly:
+      trip.owner.id = "someone-else"
+      trip.viewerRole = .viewer
+    case .allDone:
+      for index in trip.days[0].stops.indices {
+        trip.days[0].stops[index].status = index == 3 ? .skipped : .done
+      }
+    case .noStops:
+      trip.days[0].stops = []
+    case .noPositions:
+      for index in trip.days[0].stops.indices {
+        trip.days[0].stops[index].clearLatitude()
+        trip.days[0].stops[index].clearLongitude()
+      }
+    case .overview:
+      trip.days[0].stops = []
+      trip.days[0].travelDay = true
+    default:
+      break
+    }
+    return trip
+  }
+}
+
+extension Loci_Trip_TripDraft {
+  /// Three days in Barcelona. Day 1 has one stop done, one whose position
+  /// the server could not check, and one with no position at all.
+  static var previewBarcelona: Loci_Trip_TripDraft {
+    func stop(
+      _ id: String,
+      _ name: String,
+      _ position: (Double, Double)?,
+      status: Loci_Trip_TripStopStatus = .open,
+      check: Loci_Trip_StopCheckStatus? = .checked
+    ) -> Loci_Trip_TripStop {
+      var stop = Loci_Trip_TripStop()
+      stop.id = id
+      stop.name = name
+      stop.status = status
+      stop.durationMinutes = 90
+      if let position {
+        stop.latitude = position.0
+        stop.longitude = position.1
+        if let check { stop.check.status = check }
+      }
+      return stop
+    }
+    let days: [(city: String, stops: [Loci_Trip_TripStop])] = [
+      (
+        "",
+        [
+          stop("bcn-1-0", "Sagrada Família", (41.4036, 2.1744)),
+          stop("bcn-1-1", "Casa Milà", (41.3953, 2.1619), status: .done),
+          stop("bcn-1-2", "La Boqueria", (41.3817, 2.1716)),
+          stop("bcn-1-3", "Park Güell", (41.4145, 2.1527), check: .notFound),
+          stop("bcn-1-4", "Vermouth with Marta", nil),
+        ]
+      ),
+      (
+        "",
+        [
+          stop("bcn-2-0", "Museu Nacional d'Art de Catalunya", (41.3685, 2.1535)),
+          stop("bcn-2-1", "Fundació Joan Miró", (41.3686, 2.1600)),
+          stop("bcn-2-2", "Carrer de Blai", (41.3743, 2.1640)),
+        ]
+      ),
+      (
+        "",
+        [
+          stop("bcn-3-0", "Museu Picasso", (41.3852, 2.1809)),
+          stop("bcn-3-1", "Parc de la Ciutadella", (41.3881, 2.1873)),
+          stop("bcn-3-2", "Platja de la Barceloneta", (41.3784, 2.1925)),
+        ]
+      ),
+    ]
+    var trip = Loci_Trip_TripDraft()
+    trip.id = "00000000-0000-4000-8000-0000000000bc"
+    trip.title = "Three days in Barcelona"
+    trip.cityName = "Barcelona"
+    trip.version = 4
+    trip.viewerRole = .owner
+    trip.days = days.enumerated().map { index, entry in
+      var day = Loci_Trip_TripDay()
+      day.id = "bcn-day-\(index + 1)"
+      day.dayNumber = Int32(index + 1)
+      day.cityName = entry.city
+      day.stops = entry.stops.enumerated().map { order, stop in
+        var stop = stop
+        stop.orderIndex = Int32(order)
+        return stop
+      }
+      return day
+    }
+    var stay = Loci_Trip_TripStay()
+    stay.cityName = "Barcelona"
+    stay.name = "Hotel Eixample"
+    stay.latitude = 41.3893
+    stay.longitude = 2.1666
+    trip.stays = [stay]
+    return trip
+  }
+}
+
+/// A TripService in memory: it keeps the trip, checks versions as the real
+/// one does, and answers after a short wait.
+private actor PreviewTripServer {
+  typealias Trip = Loci_Trip_TripDraft
+
+  private(set) var trip: Trip
+  private var added = 0
+
+  init(_ trip: Trip) { self.trip = trip }
+
+  nonisolated var client: TripEditClient {
+    TripEditClient(
+      trip: { _ throws(TripRPCError) in await self.trip },
+      tripForSession: { _ throws(TripRPCError) in nil },
+      reorder: { _, day, ids, version throws(TripRPCError) in
+        try await self.save(version) { TripOrder.applying(order: ids, dayID: day, to: $0) }
+      },
+      move: { _, stop, day, index, version throws(TripRPCError) in
+        try await self.save(version) { TripOrder.applyingMove(stopID: stop, toDayID: day, toIndex: index, to: $0) }
+      },
+      remove: { _, stop, version throws(TripRPCError) in
+        try await self.save(version) { TripOrder.removing(stop, from: $0) }
+      },
+      add: { _, day, stop, after, version throws(TripRPCError) in
+        let name = await self.nextID()
+        return try await self.save(version) { trip in
+          var stop = stop
+          stop.id = name
+          return TripOrder.adding(stop, dayID: day, afterStopID: after, to: trip)
+        }
+      }
+    )
+  }
+
+  private func nextID() -> String {
+    added += 1
+    return "bcn-added-\(added)"
+  }
+
+  private func save(_ version: Int64, _ change: @Sendable (Trip) -> Trip) async throws(TripRPCError) -> Trip {
+    try? await Task.sleep(for: .milliseconds(250))
+    guard version == trip.version else { throw TripRPCError(code: .failedPrecondition, message: "version conflict") }
+    trip = change(trip)
+    trip.version += 1
+    return trip
+  }
+}
+
+/// A server nobody can reach.
+private let previewOfflineClient: TripEditClient = {
+  let down = TripRPCError(code: .unavailable, message: "offline")
+  return TripEditClient(
+    trip: { _ throws(TripRPCError) in throw down },
+    tripForSession: { _ throws(TripRPCError) in throw down },
+    reorder: { _, _, _, _ throws(TripRPCError) in throw down },
+    move: { _, _, _, _, _ throws(TripRPCError) in throw down },
+    remove: { _, _, _ throws(TripRPCError) in throw down },
+    add: { _, _, _, _, _ throws(TripRPCError) in throw down }
+  )
+}()

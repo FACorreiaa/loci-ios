@@ -1,0 +1,218 @@
+import SwiftUI
+
+/// What a row can do. Nil leaves the action out: a viewer has no tick, the
+/// first row has no "move up".
+struct LiveStopActions {
+  var select: () -> Void = {}
+  var mark: ((LiveStopStatus) -> Void)?
+  var remove: (() -> Void)?
+  var moveUp: (() -> Void)?
+  var moveDown: (() -> Void)?
+  /// The trip's other days, to send the stop to.
+  var days: [(id: String, title: String)] = []
+  var moveToDay: ((String) -> Void)?
+  var startHere: (() -> Void)?
+}
+
+/// One stop of the day: the leg that leads to it, its name, and its tick.
+/// Dense on purpose, and calm: only the next stop takes the strong colour.
+struct LiveStopRow: View {
+  let stop: LiveStop
+  let letter: String
+  let role: LiveStopRole
+  /// The leg that ends here. Nil when the route does not come this way.
+  let leg: LiveDayStore.Leg?
+  var isSelected = false
+  /// Still on its way to the server: shown, not yet touchable.
+  var isBeingAdded = false
+  let actions: LiveStopActions
+
+  @Environment(\.dynamicTypeSize) private var typeSize
+
+  var body: some View {
+    Group {
+      if typeSize.isAccessibilitySize {
+        // The name gets the full width; the tick moves under it, still whole.
+        VStack(alignment: .leading, spacing: 6) {
+          HStack(alignment: .top, spacing: 10) {
+            LiveStopBadge(letter: letter, role: role, isDoubtful: stop.isDoubtful)
+            words
+          }
+          HStack(spacing: 4) {
+            Spacer(minLength: 0)
+            controls
+          }
+        }
+      } else {
+        HStack(alignment: .center, spacing: 10) {
+          LiveStopBadge(letter: letter, role: role, isDoubtful: stop.isDoubtful)
+          words
+          Spacer(minLength: 4)
+          controls
+        }
+      }
+    }
+    .padding(.vertical, 4)
+    .contentShape(Rectangle())
+    .onTapGesture(perform: actions.select)
+    .opacity(isBeingAdded ? 0.55 : 1)
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(Text(verbatim: spoken))
+    .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+    .accessibilityAction(.default, actions.select)
+    .accessibilityActions { spokenActions }
+  }
+
+  // MARK: Pieces
+
+  private var words: some View {
+    VStack(alignment: .leading, spacing: 2) {
+      if let line = legLine {
+        HStack(spacing: 4) {
+          Image(systemName: isLegDashed ? "ellipsis" : "arrow.down").font(.system(size: 9, weight: .bold))
+          Text(verbatim: line).font(.lociCoord(10)).textCase(.uppercase).tracking(0.8)
+        }
+        .foregroundStyle(role == .next ? Color.lociPrimary : Color.lociMutedInk)
+      }
+      Text(verbatim: stop.name)
+        .font(.lociHeadline(16))
+        .foregroundStyle(isFaded ? Color.lociMutedInk : Color.lociInk)
+        .strikethrough(stop.status == .done, color: Color.lociMutedInk)
+        .multilineTextAlignment(.leading)
+        .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+      if let note {
+        Text(verbatim: note).font(.lociCaption(12)).foregroundStyle(stop.isDoubtful && stop.status == .open ? Color.lociLantern : Color.lociMutedInk)
+      }
+    }
+  }
+
+  @ViewBuilder private var controls: some View {
+    if let mark = actions.mark, !isBeingAdded {
+      Button {
+        mark(stop.status == .open ? .done : .open)
+      } label: {
+        Image(systemName: tickSymbol)
+          .font(.system(size: 26, weight: .regular))
+          .foregroundStyle(tickColor)
+          .frame(width: LociTheme.minTapTarget, height: LociTheme.minTapTarget)
+          .contentShape(Rectangle())
+      }
+      .buttonStyle(.borderless)
+    } else if stop.status != .open {
+      Image(systemName: tickSymbol).font(.system(size: 22)).foregroundStyle(Color.lociMutedInk)
+        .frame(width: LociTheme.minTapTarget, height: LociTheme.minTapTarget)
+    }
+    if hasMenu, !isBeingAdded {
+      Menu {
+        menuItems
+      } label: {
+        Image(systemName: "ellipsis")
+          .font(.system(size: 16, weight: .semibold)).foregroundStyle(Color.lociMutedInk)
+          .frame(width: 32, height: LociTheme.minTapTarget)
+          .contentShape(Rectangle())
+      }
+      .buttonStyle(.borderless)
+    }
+  }
+
+  @ViewBuilder private var menuItems: some View {
+    if let mark = actions.mark {
+      if stop.status == .skipped {
+        Button("Bring back", systemImage: "arrow.uturn.backward") { mark(.open) }
+      } else {
+        Button("Skip", systemImage: "forward.end") { mark(.skipped) }
+      }
+    }
+    if let startHere = actions.startHere, stop.coordinate != nil {
+      Button("Start the route here", systemImage: "flag", action: startHere)
+    }
+    if let moveToDay = actions.moveToDay, !actions.days.isEmpty {
+      Menu("Move to another day", systemImage: "calendar") {
+        ForEach(actions.days, id: \.id) { day in Button(day.title) { moveToDay(day.id) } }
+      }
+    }
+    if let remove = actions.remove {
+      Button("Remove from the day", systemImage: "trash", role: .destructive, action: remove)
+    }
+  }
+
+  @ViewBuilder private var spokenActions: some View {
+    if let mark = actions.mark, !isBeingAdded {
+      switch stop.status {
+      case .open:
+        Button("Done") { mark(.done) }
+        Button("Skip") { mark(.skipped) }
+      case .done:
+        Button("Not done") { mark(.open) }
+      case .skipped:
+        Button("Bring back") { mark(.open) }
+      }
+    }
+    if let moveUp = actions.moveUp { Button("Move up", action: moveUp) }
+    if let moveDown = actions.moveDown { Button("Move down", action: moveDown) }
+    if let startHere = actions.startHere, stop.coordinate != nil { Button("Start the route here", action: startHere) }
+    if let moveToDay = actions.moveToDay {
+      ForEach(actions.days, id: \.id) { day in Button("Move to \(day.title)") { moveToDay(day.id) } }
+    }
+    if let remove = actions.remove { Button("Remove from the day", role: .destructive, action: remove) }
+  }
+
+  // MARK: Words
+
+  private var hasMenu: Bool {
+    actions.mark != nil || actions.remove != nil || actions.moveToDay != nil || (actions.startHere != nil && stop.coordinate != nil)
+  }
+
+  private var isFaded: Bool { stop.status != .open || isBeingAdded }
+
+  private var isLegDashed: Bool { leg.map(LiveDayMapContent.isDashed) ?? false }
+
+  private var legLine: String? {
+    guard let leg else { return nil }
+    return LiveDayFormat.leg(leg.route) ?? "…"
+  }
+
+  /// One quiet line under the name, for whatever most needs saying.
+  private var note: String? {
+    if isBeingAdded { return String(localized: "Adding…") }
+    switch stop.status {
+    case .done: return nil
+    case .skipped: return String(localized: "Skipped")
+    case .open:
+      if stop.place == nil { return String(localized: "No position yet, so it's not on the route") }
+      return stop.isDoubtful ? LiveRoute.doubtfulLabel : nil
+    }
+  }
+
+  private var tickSymbol: String {
+    switch stop.status {
+    case .open: "circle"
+    case .done: "checkmark.circle.fill"
+    case .skipped: "forward.end.circle"
+    }
+  }
+
+  private var tickColor: Color {
+    switch stop.status {
+    case .open: role == .next ? .lociPrimary : .lociMutedInk
+    case .done: .lociSuccess
+    case .skipped: .lociMutedInk
+    }
+  }
+
+  /// "B, Casa Milà, next stop, 12 minutes, 850 m."
+  private var spoken: String {
+    var parts = [String(localized: "Stop \(letter)"), stop.name]
+    switch stop.status {
+    case .done: parts.append(String(localized: "done"))
+    case .skipped: parts.append(String(localized: "skipped"))
+    case .open: if role == .next { parts.append(String(localized: "next stop")) }
+    }
+    if let route = leg?.route {
+      if let time = LiveDayFormat.spokenDuration(route.seconds, isEstimate: route.isEstimate) { parts.append(time) }
+      parts.append(LiveDayFormat.distance(route.meters))
+    }
+    if let note { parts.append(note) }
+    return parts.joined(separator: ", ")
+  }
+}
