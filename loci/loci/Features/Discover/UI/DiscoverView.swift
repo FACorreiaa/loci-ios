@@ -66,14 +66,16 @@ struct DiscoverView: View {
         }.padding(LociTheme.defaultPadding)
       }.background { Color.lociPaper.ignoresSafeArea() }.navigationTitle("Discover").appRouteDestinations().refreshable {
         async let brief: Void = here.load()
+        async let trips: Void = loadTrips()
         await load()
         await brief
-        await loadToday()
+        await trips
       }.task {
         async let brief: Void = here.load()
-        await loadToday()
+        async let trips: Void = loadTrips()
         if page == nil { await load() }
         await brief
+        await trips
       }.onChange(of: TripListChanges.shared.count) { Task { await loadToday() } }.errorAlert($error).navigationDestination(item: $linked) {
         AppLinkDestination(link: $0)
       }.onAppear(perform: openPending).onChange(of: router.pendingLink) { openPending() }
@@ -283,10 +285,15 @@ struct DiscoverView: View {
   }
 
   /// From the cached trips list, so a trip day still leads with no signal.
-  private func loadToday() async {
-    let trips = await LocalCache.shared.get(Loci_Trip_ListTripsResponse.self, kind: .trips, id: "all")?.value.trips ?? []
-    today = TodayFirst.pick(trips: trips)
-    continueTrip = today == nil ? ContinueTrip.pick(trips: trips) : nil
+  /// A trip mutation wrote "all" before it bumped the signal that runs this.
+  private func loadToday() async { show(await HomeTripBand.cached()) }
+
+  /// The cached band at once, then the server's "all" (Home keeps it fresh).
+  private func loadTrips() async { await HomeTripBand.load { show($0) } }
+
+  private func show(_ band: HomeTripBand) {
+    today = band.today
+    continueTrip = band.continueTrip
   }
 
   private func load() async {
