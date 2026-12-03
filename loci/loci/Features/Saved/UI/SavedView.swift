@@ -184,6 +184,9 @@ struct SavedView: View {
     async let saved = loadItineraries()
     async let trips: Void = savedTrips.load()
     let (loadedPlaces, loadedSaved, _) = await (places, saved, trips)
+    // The probe flipping the support restarts this task; a cancelled fetch
+    // with no copy comes back missing, which is no error to show.
+    guard !Task.isCancelled else { return }
     loadedFavorites = loadedPlaces
     if let value = loadedPlaces.value { favorites = value.favorites }
     if let value = loadedSaved.value { itineraries = value.itineraries }
