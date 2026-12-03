@@ -296,6 +296,59 @@ import Testing
     #expect(rig.store.notice == nil)
   }
 
+  @Test func aTickMadeWhileAnotherIsInFlightKeepsItsAnswer() async {
+    let rig = rig(trip())
+    await rig.marks.gate.hold()
+    let first = Task { await rig.store.mark(stopID: "a", .skipped) }
+    await rig.marks.gate.arrived(1)
+    let second = Task { await rig.store.mark(stopID: "b", .done) }
+    #expect(await Support.eventually { rig.outbox.marks(tripID: "t1").count == 2 })
+
+    await rig.marks.gate.open()
+    await first.value
+    await second.value
+    // Sent once each, in order, and the last answer is the done stop's.
+    #expect(await rig.marks.sent.map(\.stopID) == ["a", "b"])
+    #expect(rig.store.lastMark?.pointsAwarded == 10)
+    #expect(rig.store.stops.map(\.status) == [.skipped, .done, .open])
+    #expect(rig.outbox.marks(tripID: "t1").isEmpty)
+  }
+
+  @Test func startDrawsTheFirstRouteAndSendsKeptTicks() async {
+    let first = rig(trip())
+    await first.marks.failAlways(down)
+    await first.store.mark(stopID: "a", .done)
+
+    let again = rig(trip(), like: first)
+    await again.marks.failAlways(nil)
+    #expect(again.store.route.allSatisfy { $0.route == nil })
+    await again.store.start()
+    await settle(again.store)
+    #expect(await again.marks.sent.map(\.stopID) == ["a"])
+    #expect(again.store.route.allSatisfy { $0.route != nil })
+    #expect(!again.store.route.isEmpty)
+  }
+
+  @Test func aReloadThatAnswersEndsOfflineAndSendsKeptTicks() async {
+    let rig = rig(trip())
+    await rig.marks.failAlways(down)
+    await rig.store.mark(stopID: "a", .done)
+    #expect(rig.store.isOffline)
+    #expect(!rig.store.canReorder)
+
+    // A reload that fails changes nothing.
+    await rig.server.failNextGets([down])
+    await rig.store.reload()
+    #expect(rig.store.isOffline)
+
+    await rig.marks.failAlways(nil)
+    await rig.store.reload()
+    #expect(!rig.store.isOffline)
+    #expect(rig.store.canReorder)
+    #expect(await rig.marks.sent.map(\.stopID) == ["a"])
+    #expect(rig.store.stops[0].status == .done)
+  }
+
   @Test func anOfflineTickIsKeptAndSentLaterLastStateWins() async {
     let rig = rig(trip())
     await rig.marks.failAlways(down)

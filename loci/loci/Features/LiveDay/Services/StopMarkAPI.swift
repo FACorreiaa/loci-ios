@@ -107,8 +107,14 @@ nonisolated struct StopMarkOutbox: @unchecked Sendable {
     save(all().filter { $0 != mark })
   }
 
+  /// A tick the server took, with what it said: points, a finished day, badges.
+  nonisolated struct Sent: Equatable, Sendable {
+    var mark: StopMark
+    var response: Loci_Gamification_MarkStopResponse
+  }
+
   nonisolated struct Flush: Equatable, Sendable {
-    var sent: [StopMark] = []
+    var sent: [Sent] = []
     /// Ticks the server would not take. They are forgotten; the caller takes
     /// them back on screen.
     var refused: [StopMark] = []
@@ -124,9 +130,9 @@ nonisolated struct StopMarkOutbox: @unchecked Sendable {
     let waiting = (tripID.map { marks(tripID: $0) } ?? all()).sorted { $0.markedAt < $1.markedAt }
     for mark in waiting {
       do {
-        _ = try await client.mark(mark)
+        let response = try await client.mark(mark)
         remove(mark)
-        result.sent.append(mark)
+        result.sent.append(Sent(mark: mark, response: response))
       } catch {
         if StopMarkFailure(error) == .offline {
           result.isOffline = true

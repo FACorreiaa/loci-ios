@@ -143,6 +143,13 @@ import Observation
     queue.notice = nil
   }
 
+  /// Call when the screen appears: draws the first route and sends any ticks
+  /// kept from an earlier run. Nothing is fetched before this.
+  func start() async {
+    scheduleRoute()
+    await flushTicks()
+  }
+
   // MARK: Day, mode and start
 
   /// Shows another day of the trip, with the start and mode chosen for it.
@@ -215,15 +222,19 @@ import Observation
   /// Leaving the screen: a save still waiting goes now.
   func leave() async { await queue.flush() }
 
-  /// Reads the trip again. Unsaved reorders and unsent ticks stay on top.
+  /// Reads the trip again. Unsaved reorders and unsent ticks stay on top. A
+  /// trip that comes back also ends "offline" and sends the kept ticks.
   func reload() async {
     let marksBefore = markCount
     guard let fresh = try? await client.trip(queue.server.id) else { return }
     queue.adopt(fresh)
+    // The server answered, so the phone is not offline after all.
+    isOffline = false
     // The trip now carries the ticks made here, unless one was answered
     // while it was being read.
     if marksBefore == markCount { confirmed = [:] }
     scheduleRoute()
+    await flushTicks()
   }
 
   // MARK: Ticks
@@ -291,10 +302,14 @@ import Observation
     let tripID = queue.server.id
     guard !outbox.marks(tripID: tripID, now: now()).isEmpty else { return }
     let result = await outbox.flush(tripID: tripID, using: marks)
-    for mark in result.sent {
+    for answered in result.sent {
+      let mark = answered.mark
       markCount += 1
       confirmed[mark.stopID] = mark.status
       if unsent[mark.stopID] == mark { unsent[mark.stopID] = nil }
+      // A tick made while another was in flight is answered here, not in
+      // its own `send`: its points and finished day must not be lost.
+      lastMark = answered.response
     }
     for mark in result.refused {
       takeBack(mark, name: stops.first { $0.id == mark.stopID }?.name ?? "")

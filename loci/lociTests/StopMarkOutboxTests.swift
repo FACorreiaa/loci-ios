@@ -83,8 +83,9 @@ struct StopMarkAPITests {
     outbox.put(mark("other trip", .done, trip: "t2"))
 
     let result = await outbox.flush(tripID: "t1", using: marks.client)
-    #expect(result.sent.map(\.stopID) == ["a", "b"])
+    #expect(result.sent.map(\.mark.stopID) == ["a", "b"])
     #expect(await marks.sent.map(\.stopID) == ["a", "b"])
+    #expect(result.sent.map(\.response.pointsAwarded) == [10, 0])
     #expect(!result.isOffline)
     #expect(outbox.all(now: start).map(\.tripID) == ["t2"])
   }
@@ -98,7 +99,7 @@ struct StopMarkAPITests {
     outbox.put(mark("c", .done, after: 2))
 
     let result = await outbox.flush(using: marks.client)
-    #expect(result.sent.map(\.stopID) == ["a"])
+    #expect(result.sent.map(\.mark.stopID) == ["a"])
     #expect(result.isOffline)
     #expect(outbox.all(now: start).map(\.stopID) == ["b", "c"])
   }
@@ -112,7 +113,7 @@ struct StopMarkAPITests {
 
     let result = await outbox.flush(using: marks.client)
     #expect(result.refused.map(\.stopID) == ["a"])
-    #expect(result.sent.map(\.stopID) == ["b"])
+    #expect(result.sent.map(\.mark.stopID) == ["b"])
     #expect(outbox.all(now: start).isEmpty)
   }
 }
