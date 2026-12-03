@@ -812,13 +812,13 @@ extension TripEditorView {
 }
 
 extension TripEditorView {
-  /// Take the server's trip as the new truth; the copy follows it.
+  /// Take the server's trip as the new truth; the copy follows it, before the
+  /// lists are told (which waits on fetching "all").
   private func adopt(_ next: Loci_Trip_TripDraft, touchesLists: Bool = false) async {
     let old = trip
     trip = next
     loaded = .fresh(next)
+    if !isOffline { try? await LocalCache.shared.put(next, kind: .trip, id: tripID) }
     await actions.syncLists(from: old, to: next, touchesLists: touchesLists)
-    guard !isOffline else { return }
-    try? await LocalCache.shared.put(next, kind: .trip, id: tripID)
   }
 }
