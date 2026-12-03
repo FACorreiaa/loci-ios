@@ -132,9 +132,6 @@ nonisolated struct LiveHotel: Equatable, Sendable {
 /// same city was found: that proves the map covers the city, and the miss is
 /// about this stop.
 nonisolated enum DoubtfulPosition {
-  /// A stored place this far from the stop's own pin has moved far.
-  static let movedFarMeters = 500.0
-
   static func stopIDs(in trip: Loci_Trip_TripDraft) -> Set<String> {
     var byCity: [String: [Loci_Trip_TripStop]] = [:]
     for day in trip.days {
@@ -151,20 +148,11 @@ nonisolated enum DoubtfulPosition {
     return flagged
   }
 
+  /// The server looked for the stop on its map and did not find it. Nothing
+  /// else counts: a pin far from the stored place may be one the traveller
+  /// put there on purpose.
   static func isSuspect(_ stop: Loci_Trip_TripStop) -> Bool {
-    (stop.hasCheck && stop.check.status == .notFound) || placeMovedFar(stop)
-  }
-
-  /// The stop's stored place and the stop's own pin disagree by a long way.
-  /// The proto has no field that says a place was moved, so this is read from
-  /// the two positions a stop carries.
-  static func placeMovedFar(_ stop: Loci_Trip_TripStop) -> Bool {
-    guard stop.hasPoi, stop.poi.hasLatitude, stop.poi.hasLongitude, stop.poi.latitude != 0 || stop.poi.longitude != 0,
-      stop.hasLatitude, stop.hasLongitude, stop.latitude != 0 || stop.longitude != 0
-    else { return false }
-    let place = CLLocationCoordinate2D(latitude: stop.poi.latitude, longitude: stop.poi.longitude)
-    let pin = CLLocationCoordinate2D(latitude: stop.latitude, longitude: stop.longitude)
-    return RouteEstimate.haversine(place, pin) > movedFarMeters
+    stop.hasCheck && stop.check.status == .notFound
   }
 }
 

@@ -105,26 +105,15 @@ struct DoubtfulPositionTests {
     #expect(DoubtfulPosition.stopIDs(in: trip) == ["a"])
   }
 
-  @Test func aMovedPlaceDoesNotVouchForItself() {
-    // Checked, but its stored place is 2.2 km from its own pin.
+  @Test func aPinFarFromItsStoredPlaceIsNotFlagged() {
+    // The traveller's own pin, 2.2 km from the stored place: theirs to choose.
     var moved = Fixtures.stop("moved", north: 0, check: .checked)
     moved.poi.latitude = Fixtures.baixa.latitude + 0.02
     moved.poi.longitude = Fixtures.baixa.longitude
-    #expect(DoubtfulPosition.placeMovedFar(moved))
+    #expect(!DoubtfulPosition.isSuspect(moved))
 
-    let alone = Fixtures.trip([Fixtures.day("d1", [moved, Fixtures.stop("b")])])
-    #expect(DoubtfulPosition.stopIDs(in: alone).isEmpty)
-
-    let withAnother = Fixtures.trip([Fixtures.day("d1", [moved, Fixtures.stop("b", check: .checked)])])
-    #expect(DoubtfulPosition.stopIDs(in: withAnother) == ["moved"])
-  }
-
-  @Test func aPlaceNearItsPinHasNotMoved() {
-    var near = Fixtures.stop("near", north: 0)
-    near.poi.latitude = Fixtures.baixa.latitude + 0.001
-    near.poi.longitude = Fixtures.baixa.longitude
-    #expect(!DoubtfulPosition.placeMovedFar(near))
-    #expect(!DoubtfulPosition.placeMovedFar(Fixtures.stop("pin only")))
+    let trip = Fixtures.trip([Fixtures.day("d1", [moved, Fixtures.stop("b", check: .checked)])])
+    #expect(DoubtfulPosition.stopIDs(in: trip).isEmpty)
   }
 
   @Test func modelCarriesTheFlag() throws {
