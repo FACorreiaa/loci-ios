@@ -74,10 +74,17 @@ public struct TripsView: View {
 
   @ViewBuilder private func row(_ trip: Loci_Trip_TripDraft) -> some View {
     if store.showsChips, store.filter == .deleted {
-      content(trip)
-        .swipeActions(edge: .trailing) {
-          Button("Restore", systemImage: "arrow.uturn.backward") { Task { await store.restore(trip) } }.tint(Color.lociForest)
-        }
+      // The row opens nothing, so Restore is a visible button as well as the swipe.
+      HStack {
+        content(trip)
+        Spacer()
+        Button("Restore") { Task { await store.restore(trip) } }
+          .buttonStyle(.borderless)
+          .tint(Color.lociForest)
+      }
+      .swipeActions(edge: .trailing) {
+        Button("Restore", systemImage: "arrow.uturn.backward") { Task { await store.restore(trip) } }.tint(Color.lociForest)
+      }
     } else {
       NavigationLink(value: AppRoute.trip(id: trip.id)) { content(trip) }
         .tripRowActions(for: trip, store: store, renaming: $renaming)

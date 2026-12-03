@@ -4,6 +4,7 @@ import SwiftUI
 
 /// The swipes and context menu of an own trip's row, shared by My trips and
 /// Saved › Itineraries. Co-planners and viewers (and an old server) get none.
+/// The menu's actions are also VoiceOver actions, which a context menu is not.
 private struct TripRowActions: ViewModifier {
   let trip: Loci_Trip_TripDraft
   let store: TripsListStore
@@ -18,16 +19,19 @@ private struct TripRowActions: ViewModifier {
         .swipeActions(edge: .leading) {
           Button("Rename", systemImage: "pencil") { renaming = trip }.tint(Color.lociForest)
         }
-        .contextMenu {
-          Button("Duplicate", systemImage: "plus.square.on.square") { Task { await store.duplicate(trip) } }
-          if trip.hasSavedAt {
-            Button("Move to drafts", systemImage: "tray") { Task { await store.setKept(trip, false) } }
-          } else {
-            Button("Keep", systemImage: "bookmark") { Task { await store.setKept(trip, true) } }
-          }
-        }
+        .contextMenu { menuActions }
+        .accessibilityActions { menuActions }
     } else {
       content
+    }
+  }
+
+  @ViewBuilder private var menuActions: some View {
+    Button("Duplicate", systemImage: "plus.square.on.square") { Task { await store.duplicate(trip) } }
+    if trip.hasSavedAt {
+      Button("Move to drafts", systemImage: "tray") { Task { await store.setKept(trip, false) } }
+    } else {
+      Button("Keep", systemImage: "bookmark") { Task { await store.setKept(trip, true) } }
     }
   }
 }
