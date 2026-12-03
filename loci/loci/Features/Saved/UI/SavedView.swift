@@ -76,7 +76,9 @@ struct SavedView: View {
       .overlay {
         if !isLoading, segment == .places, favorites.isEmpty {
           LociEmptyState(title: "No saved places", message: "Save a place from any result and it lands here.")
-        } else if !isLoading, segment == .itineraries, savedTrips.keptTrips.isEmpty, savedTrips.older(itineraries).isEmpty {
+        } else if !isLoading, segment == .itineraries, savedTrips.failure == nil, savedTrips.keptTrips.isEmpty,
+          savedTrips.older(itineraries).isEmpty
+        {
           LociEmptyState(title: "No saved itineraries", message: "Save an itinerary from its page.")
         }
       }
@@ -123,6 +125,15 @@ struct SavedView: View {
   }
 
   @ViewBuilder private var itinerarySections: some View {
+    if savedTrips.showsTrips {
+      tripSections
+    } else {
+      // An old or unknown server: the bare bookmark list, as before trip tracking.
+      ForEach(itineraries, id: \.id) { itinerary in itineraryRow(itinerary) }
+    }
+  }
+
+  @ViewBuilder private var tripSections: some View {
     let older = savedTrips.older(itineraries)
     if !savedTrips.keptTrips.isEmpty {
       Section {
@@ -176,7 +187,12 @@ struct SavedView: View {
     loadedFavorites = loadedPlaces
     if let value = loadedPlaces.value { favorites = value.favorites }
     if let value = loadedSaved.value { itineraries = value.itineraries }
-    if case .missing(let reason) = loadedPlaces, case .missing = loadedSaved { error = reason.userMessage }
+    if case .missing(let reason) = loadedPlaces, case .missing = loadedSaved {
+      error = reason.userMessage
+    } else if let failure = savedTrips.failure {
+      // Kept trips did not load and the phone has no copy: never "No saved itineraries".
+      error = failure
+    }
     isLoading = false
   }
 

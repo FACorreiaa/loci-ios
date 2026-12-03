@@ -71,7 +71,10 @@ final class TripsListStore {
   // MARK: Loading
 
   /// The phone's copy first, then the server; offline keeps the copy and says so.
+  /// Probes first while the support is still unknown (the launch probe runs
+  /// alongside other work); a probe that cannot tell keeps today's list.
   func load() async {
+    if tracking.support == .unknown { await tracking.refresh() }
     let requested = filter
     // Rows belong to one chip; a chip change must not show the old chip's rows.
     if shownFilter != requested {

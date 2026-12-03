@@ -115,22 +115,28 @@ import Testing
 
   // MARK: Model
 
+  /// `probed: false` leaves a signed-in store unprobed (`.unknown`) until
+  /// something calls `refresh()`; `keptError` fails the kept list.
   private func model(
     support: TripTrackingSupport,
     kept: [Loci_Trip_TripDraft] = [],
-    deleted: [Loci_Trip_TripDraft] = []
+    deleted: [Loci_Trip_TripDraft] = [],
+    keptError: TripRPCError? = nil,
+    probed: Bool = true,
+    cache: LocalCache? = nil
   ) async -> (SavedTripsModel, TripTrackingStore) {
-    let cache = LocalCache(root: FileManager.default.temporaryDirectory.appending(path: "loci-cache-\(UUID().uuidString)"))
+    let cache = cache ?? LocalCache(root: FileManager.default.temporaryDirectory.appending(path: "loci-cache-\(UUID().uuidString)"))
     let tracking = TripTrackingStore(
       probe: { () async throws(TripRPCError) in
         if support == .old { throw TripRPCError(code: .unimplemented, message: "x") }
       },
-      isSignedIn: { support != .unknown }
+      isSignedIn: { !probed || support != .unknown }
     )
-    await tracking.refresh()
+    if probed { await tracking.refresh() }
     let client = TripTrackingClient(
       list: { filter, include throws(TripRPCError) in
         #expect(!include || filter == .unspecified)
+        if filter == .kept, let keptError { throw keptError }
         switch filter {
         case .kept: return kept
         case .deleted: return deleted
@@ -176,6 +182,38 @@ import Testing
     tracking.noteUnimplemented()
     #expect(model.keptTrips.isEmpty)
     #expect(model.older(bookmarks).map(\.id) == ["t1"])
+  }
+
+  @Test func failedKeptListWithNoCopyIsAFailureNotAnEmptyList() async {
+    let (model, _) = await model(support: .new, keptError: TripRPCError(code: .internalError, message: "boom"))
+    await model.load()
+    #expect(model.keptTrips.isEmpty)
+    #expect(model.failure != nil)
+  }
+
+  @Test func failedKeptListWithACopyIsNoFailure() async throws {
+    let cache = LocalCache(root: FileManager.default.temporaryDirectory.appending(path: "loci-cache-\(UUID().uuidString)"))
+    try await TripListCache.store([Self.trip("t1")], filter: .kept, includeMember: false, cache: cache)
+    let (model, _) = await model(support: .new, keptError: TripRPCError(code: .unavailable, message: "offline"), cache: cache)
+    await model.load()
+    #expect(model.keptTrips.map(\.id) == ["t1"])
+    #expect(model.failure == nil)
+  }
+
+  @Test func unimplementedKeptListIsNoFailureAndShowsBookmarks() async {
+    let (model, _) = await model(support: .new, keptError: TripRPCError(code: .unimplemented, message: "old"))
+    await model.load()
+    #expect(!model.showsTrips)
+    #expect(model.failure == nil)
+    #expect(model.older([Self.bookmark("b1")]).map(\.id) == ["b1"])
+  }
+
+  @Test func unknownSupportProbesBeforeLoading() async {
+    let (model, tracking) = await model(support: .new, kept: [Self.trip("t1")], probed: false)
+    #expect(tracking.support == .unknown)
+    await model.load()
+    #expect(tracking.support == .new)
+    #expect(model.keptTrips.map(\.id) == ["t1"])
   }
 
   /// Serves the first kept-list call late with an old answer, the second at once with a new one.

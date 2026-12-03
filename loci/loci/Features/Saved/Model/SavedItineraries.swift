@@ -51,6 +51,9 @@ final class SavedTripsModel {
   private(set) var kept: [Loci_Trip_TripDraft] = []
   private var deleted: [Loci_Trip_TripDraft] = []
   private var drafts: [Loci_Trip_TripDraft] = []
+  /// The kept list failed with no copy on the phone: Saved says so rather than
+  /// "No saved itineraries". Nil on success, and when the server turned out old.
+  private(set) var failure: String?
 
   /// Bumped by every `load()`: only the latest load may assign, so a slow
   /// older response cannot bring back a trip a newer load already dropped.
@@ -81,9 +84,14 @@ final class SavedTripsModel {
     return SavedItineraries.older(bookmarks: bookmarks, kept: kept, deleted: deleted, drafts: drafts)
   }
 
-  /// The phone's copies first, then the server.
+  /// The phone's copies first, then the server. Probes first while the
+  /// support is still unknown, so the first visit does not wait for launch's probe.
   func load() async {
-    guard showsTrips else { return }
+    if tracking.support == .unknown { await tracking.refresh() }
+    guard showsTrips else {
+      failure = nil
+      return
+    }
     generation += 1
     let token = generation
     async let keptList = loadList(.kept, token: token) { [weak self] in self?.kept = $0 }
@@ -91,14 +99,24 @@ final class SavedTripsModel {
     async let draftList = loadList(.drafts, token: token) { [weak self] in self?.drafts = $0 }
     let (keptResult, deletedResult, draftResult) = await (keptList, deletedList, draftList)
     guard !Task.isCancelled, token == generation else { return }
-    if let keptResult { kept = keptResult }
-    if let deletedResult { deleted = deletedResult }
-    if let draftResult { drafts = draftResult }
+    if let trips = keptResult.value?.trips { kept = trips }
+    if let trips = deletedResult.value?.trips { deleted = trips }
+    if let trips = draftResult.value?.trips { drafts = trips }
+    // An Unimplemented answer flipped the support to old: bookmarks show, no error.
+    if case .missing(let reason) = keptResult, showsTrips {
+      failure = reason.userMessage
+    } else {
+      failure = nil
+    }
   }
 
   /// A failed list with no copy leaves the previous rows alone; an old server
   /// flips the support, which hides them all.
-  private func loadList(_ filter: Loci_Trip_TripListFilter, token: Int, onCached: @escaping @MainActor ([Loci_Trip_TripDraft]) -> Void) async -> [Loci_Trip_TripDraft]? {
+  private func loadList(
+    _ filter: Loci_Trip_TripListFilter,
+    token: Int,
+    onCached: @escaping @MainActor ([Loci_Trip_TripDraft]) -> Void
+  ) async -> Loaded<Loci_Trip_ListTripsResponse> {
     let client = client
     let result = await cacheThrough(
       Loci_Trip_ListTripsResponse.self,
@@ -119,6 +137,6 @@ final class SavedTripsModel {
         throw APIError.custom(failure.message)
       }
     }
-    return result.value?.trips
+    return result
   }
 }

@@ -93,16 +93,23 @@ import Testing
     let changes: TripListChanges
   }
 
-  private func rig(support: TripTrackingSupport = .new) async -> Rig {
+  /// `support` is what the probe finds; `probed: false` leaves a signed-in
+  /// store `.unknown` until something probes. `probeError` fails the probe.
+  private func rig(
+    support: TripTrackingSupport = .new,
+    probed: Bool = true,
+    probeError: TripRPCError? = nil
+  ) async -> Rig {
     let cache = LocalCache(root: FileManager.default.temporaryDirectory.appending(path: "loci-cache-\(UUID().uuidString)"))
     let server = Server()
     let tracking = TripTrackingStore(
       probe: { () async throws(TripRPCError) in
+        if let probeError { throw probeError }
         if support == .old { throw TripRPCError(code: .unimplemented, message: "x") }
       },
-      isSignedIn: { support != .unknown }
+      isSignedIn: { !probed || support != .unknown }
     )
-    await tracking.refresh()
+    if probed { await tracking.refresh() }
     let toasts = ActionToastCenter(sleep: { _ in try await Task.sleep(for: .seconds(3600)) }, isVoiceOverRunning: { false }, announce: { _ in })
     let changes = TripListChanges()
     let store = TripsListStore(client: client(server), tracking: tracking, toasts: toasts, cache: cache, changes: changes)
@@ -117,6 +124,25 @@ import Testing
     #expect(rig.store.trips.map(\.id) == ["a"])
     #expect(await rig.server.calls == ["list unspecified true"])
     #expect(!rig.store.canAct(on: Self.trip("a")))
+  }
+
+  @Test func unknownSupportProbesFirstThenLoadsTheChip() async {
+    let rig = await rig(probed: false)
+    #expect(!rig.store.showsChips)
+    await rig.server.set(.kept, [Self.trip("k")])
+    await rig.store.load()
+    #expect(rig.store.showsChips)
+    #expect(await rig.server.calls == ["list kept true", "list unspecified true"])
+    #expect(rig.store.trips.map(\.id) == ["k"])
+  }
+
+  @Test func probeThatCannotTellKeepsTodaysList() async {
+    let rig = await rig(probed: false, probeError: TripRPCError(code: .unavailable, message: "offline"))
+    await rig.server.set(.unspecified, [Self.trip("a")])
+    await rig.store.load()
+    #expect(!rig.store.showsChips)
+    #expect(await rig.server.calls == ["list unspecified true"])
+    #expect(rig.store.trips.map(\.id) == ["a"])
   }
 
   @Test func keptFilterRequestsKept() async {

@@ -42,20 +42,24 @@ public struct MainTabView: View {
       .overlay { AskLociOverlay() }
       // The day's check-in: signed in and in front, once per local day.
       .task {
+        // The trip-tracking probe does not wait for the others: My trips and
+        // Saved show today's UI until it answers.
+        async let probe: Void = TripTrackingStore.shared.refresh()
         await ProgressReporter.checkInIfNeeded()
         await TasteFences.shared.refresh()
         await VisitLogger.shared.refresh()
-        await TripTrackingStore.shared.refresh()
+        await probe
       }
       .onChange(of: scenePhase) { _, phase in
         if phase == .background { askLoci.didEnterBackground() }
         if phase == .active {
           RatePrompter.shared.refresh()
           Task {
+            async let probe: Void = TripTrackingStore.shared.refresh()
             await ProgressReporter.checkInIfNeeded()
             await TasteFences.shared.refresh()
             await VisitLogger.shared.refresh()
-            await TripTrackingStore.shared.refresh()
+            await probe
           }
         }
       }
