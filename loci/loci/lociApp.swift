@@ -65,10 +65,7 @@ import SwiftUI
         let userID = AuthSessionManager.shared.currentUserID
         Task { await TripSetupOffer.shared.offerIfNeeded(isNewUser: isNewUser, userID: userID) }
       }.onReceive(NotificationCenter.default.publisher(for: .authSessionDidInvalidate)) { _ in
-        Analytics.reset()
-        EntitlementsStore.shared.reset()
-        AskLociController.shared.reset()
-        TripTrackingStore.shared.reset()
+        forgetAccountState()
         withAnimation {
           isAuthenticated = false
           isCheckingAuth = false
@@ -110,6 +107,16 @@ import SwiftUI
           }
         }
     }
+  }
+
+  /// The in-memory state of the account whose session just ended.
+  private func forgetAccountState() {
+    Analytics.reset()
+    EntitlementsStore.shared.reset()
+    AskLociController.shared.reset()
+    TripTrackingStore.shared.reset()
+    // A leftover "Trip deleted / Undo" belongs to the account that just left.
+    ActionToastCenter.shared.dismiss()
   }
 
   private func identifyCurrentUser() {
