@@ -5,16 +5,19 @@ import LociConnectProto
 /// so it still works after the page that deleted is gone.
 @MainActor enum TripDeletion {
   /// Deletes, drops the trip from the cached lists, calls `leave` (rows go,
-  /// the editor pops), tells the lists, then offers Undo. Returns the failure,
-  /// if any; nothing else happens then. A successful Undo bumps the signal
-  /// again, which is what brings the trip back to the lists on screen.
+  /// the editor pops), tells the lists, then offers Undo, and ends a Live
+  /// Activity running a day of the trip. Returns the failure, if any; nothing
+  /// else happens then. A successful Undo bumps the signal again, which is what
+  /// brings the trip back to the lists on screen.
   static func delete(
     id: String,
     client: TripTrackingClient,
     cache: LocalCache,
     toasts: ActionToastCenter,
     changes: TripListChanges,
-    leave: @MainActor () -> Void
+    leave: @MainActor () -> Void,
+    runningTripID: @MainActor () -> String? = { TripDayActivityController.shared.runningTripID },
+    endActivity: @MainActor () async -> Void = { await TripDayActivityController.shared.end() }
   ) async -> TripRPCError? {
     do {
       try await client.delete(id)
@@ -38,6 +41,8 @@ import LociConnectProto
       await TripListCache.refreshAll(using: client, cache: cache)
       changes.bump()
     }
+    // Undo does not bring the activity back; Start today does.
+    if runningTripID() == id { await endActivity() }
     return nil
   }
 }

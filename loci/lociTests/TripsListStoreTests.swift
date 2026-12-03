@@ -15,6 +15,7 @@ import Testing
     var version: Int64 = 7
     var restoreError: TripRPCError?
     var copyError: TripRPCError?
+    var deleteError: TripRPCError?
     var blocked: Set<Loci_Trip_TripListFilter> = []
 
     func record(_ call: String) { calls.append(call) }
@@ -33,6 +34,7 @@ import Testing
     func failRestore(_ error: TripRPCError) { restoreError = error }
     func failRename(_ error: TripRPCError) { renameError = error }
     func failCopy(_ error: TripRPCError) { copyError = error }
+    func failDelete(_ error: TripRPCError) { deleteError = error }
   }
 
   private nonisolated static func trip(_ id: String, owner: Bool = true, kept: Bool = true) -> Loci_Trip_TripDraft {
@@ -66,7 +68,10 @@ import Testing
         if let error = await server.renameError { throw error }
         return Self.trip(id)
       },
-      delete: { id throws(TripRPCError) in await server.record("delete \(id)") },
+      delete: { id throws(TripRPCError) in
+        await server.record("delete \(id)")
+        if let error = await server.deleteError { throw error }
+      },
       restoreDeleted: { id throws(TripRPCError) in
         await server.record("restore \(id)")
         if let error = await server.restoreError { throw error }
@@ -348,6 +353,36 @@ import Testing
     #expect(rig.store.trips.isEmpty)
     await rig.server.unblock(.deleted)
     await switched.value
+  }
+
+  /// Deletes through `TripDeletion` with trip "a"'s day running.
+  private func deleteTrip(_ id: String, _ rig: Rig, endActivity: @MainActor () async -> Void) async -> TripRPCError? {
+    await TripDeletion.delete(
+      id: id,
+      client: client(rig.server),
+      cache: rig.cache,
+      toasts: rig.toasts,
+      changes: rig.changes,
+      leave: {},
+      runningTripID: { "a" },
+      endActivity: endActivity
+    )
+  }
+
+  @Test func deleteEndsTheLiveActivityOnlyForItsOwnTrip() async {
+    let rig = await rig()
+    var ended = 0
+    let deleted = await deleteTrip("a", rig) { ended += 1 }
+    #expect(deleted == nil)
+    #expect(ended == 1)
+    // Another trip's day keeps running.
+    _ = await deleteTrip("b", rig) { ended += 1 }
+    #expect(ended == 1)
+    // A delete the server refused ends nothing.
+    await rig.server.failDelete(TripRPCError(code: .unavailable, message: "offline"))
+    let refused = await deleteTrip("a", rig) { ended += 1 }
+    #expect(refused != nil)
+    #expect(ended == 1)
   }
 
   @Test func undoFailureShowsAToast() async {
