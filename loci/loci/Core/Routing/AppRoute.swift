@@ -8,7 +8,7 @@ enum AppRoute: Hashable {
   case nearby, compare, gastronomy, packs, boards, trips, settings, contactMatch, facebookFriends
   case pack(slug: String)
   case list(id: String)
-  case trip(id: String)
+  case trip(id: String, dayID: String? = nil)
   case tripRecap(id: String)
   case tripJournal(id: String)
   case yearRecap(year: Int)
@@ -46,7 +46,7 @@ private struct AppRouteDestination: View {
     case .facebookFriends: FacebookFriendsView()
     case .pack(let slug): PackDetailView(slug: slug)
     case .list(let id): ListDetailView(listID: id)
-    case .trip(let id): TripEditorView(tripID: id)
+    case let .trip(id, dayID): TripScreen(tripID: id, dayID: dayID)
     case .tripRecap(let id): RecapScreen(source: .trip(id: id))
     case .tripJournal(let id): TripJournalView(tripID: id)
     case .yearRecap(let year): RecapScreen(source: .year(year))

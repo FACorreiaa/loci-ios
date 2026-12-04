@@ -3,6 +3,7 @@ import Foundation
 public struct CalendarTripBlock: Equatable, Sendable, Identifiable {
   public var id: String { "\(tripId)-\(dayNumber)-\(dateKey)" }
   public let tripId: String
+  public let dayId: String
   public let title: String
   public let cityName: String
   public let dayNumber: Int32

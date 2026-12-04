@@ -126,8 +126,18 @@ nonisolated enum PushRoute: Equatable {
   static func tap(userInfo: [AnyHashable: Any]) -> PushRoute {
     if let push = ChatPush(userInfo: userInfo) { return .openThread(push.link, push.refresh) }
     if let link = SessionLink(userInfo: userInfo) { return .open(link) }
-    if let string = userInfo["url"] as? String, let url = URL(string: string), let link = AppLink(url: url) { return .openLink(link) }
+    if let string = userInfo["url"] as? String, let url = URL(string: string), let link = AppLink(url: url) {
+      return .openLink(tripLink(link, origin: userInfo[ChatPush.Key.origin] as? String))
+    }
     return .nothing
+  }
+
+  /// A suggestion, an applied one or a comment on a trip planned together
+  /// (server `push.BuildTripPayload`, `BuildTripCommentPayload`) is in the
+  /// trip's Overview; the link is the trip's plain one.
+  private static func tripLink(_ link: AppLink, origin: String?) -> AppLink {
+    guard case let .trip(id, swapStopID, _) = link, origin == "trip_change" || origin == "trip_comment" else { return link }
+    return .trip(id: id, swapStopID: swapStopID, showsOverview: true)
   }
 
   /// A push arriving while the app is in front. The page for this session

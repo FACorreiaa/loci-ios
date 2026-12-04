@@ -111,7 +111,7 @@ struct PackDetailView: View {
       }.frame(maxWidth: .infinity, alignment: .leading).padding(LociTheme.defaultPadding)
     }.background { Color.lociPaper.ignoresSafeArea() }.navigationTitle(store.detail?.pack.title ?? "City Pack").navigationBarTitleDisplayMode(.inline)
       .refreshable { await store.load() }.task { if store.detail == nil { await store.load() } }.navigationDestination(item: $store.openTripID) {
-        TripEditorView(tripID: $0)
+        TripScreen(tripID: $0)
       }.sheet(item: $detailPlace) { place in PlaceDetailSheet(stop: place, destination: .itinerary, cityName: store.detail?.pack.cityName ?? "") }
       .fullScreenCover(isPresented: $showFullMap) {
         if let detail = store.detail {

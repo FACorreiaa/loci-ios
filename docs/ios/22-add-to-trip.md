@@ -6,7 +6,7 @@ your trips and their days; the place goes on the day you pick. Web's
 equivalent is `components/trip/AddToTripButton.tsx`.
 
 Everything lives in `Features/Trips/AddToTrip/`. Nothing under
-`Features/Trips/UI` changed; the sheet pushes `TripEditorView(tripID:)` and
+`Features/Trips/UI` changed; the sheet pushes `TripScreen(tripID:)` and
 `TripsView()` as they are. It has its own TripService client
 (`AddToTripAPI`), so it does not depend on the editor's `TripAPI`.
 

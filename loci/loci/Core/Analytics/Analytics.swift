@@ -89,6 +89,18 @@ enum AnalyticsEvent: String {
   case stayTransportViewed = "stay_transport_viewed"
   /// A directions link from the stay was opened. Properties: target (day | airport), provider (apple | google), source, suggested_mode?.
   case stayDirectionsOpened = "stay_directions_opened"
+  /// The live day screen was shown for a trip day. Properties: access (owner | read_only),
+  /// stops, open, mode, start. Same names as web for all four live day events.
+  case liveDayOpened = "live_day_opened"
+  /// A stop was ticked, skipped or reopened on the live day. Properties: status, via (row).
+  case liveDayStopMarked = "live_day_stop_marked"
+  /// The live day's travel mode was changed. Properties: mode.
+  case liveDayModeChanged = "live_day_mode_changed"
+  /// The live day's start was picked. Properties: kind (my_location | hotel | stop | place | map_point | default).
+  case liveDayStartChanged = "live_day_start_changed"
+  /// The day's next leg was handed to Apple Maps. Properties: mode. iOS only;
+  /// Google's hand-off is `itinerary_google_link_opened` with surface "live_day".
+  case liveDayAppleMapsOpened = "live_day_apple_maps_opened"
 }
 
 @MainActor enum Analytics {

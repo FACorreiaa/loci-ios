@@ -86,7 +86,7 @@ web's.
 
 | `lockedDayCount` | Card |
 |---|---|
-| 0 | "Make it yours", web's copy, "Open as my trip" → `ClaimBundle` → push `TripEditorView(tripID:)`. While it runs: "Creating your trip…". On failure: "That did not save. Try again in a moment." |
+| 0 | "Make it yours", web's copy, "Open as my trip" → `ClaimBundle` → push `TripScreen(tripID:)`. While it runs: "Creating your trip…". On failure: "That did not save. Try again in a moment." |
 | > 0 | Lock, "N more days in this pack", the neutral line above. Nothing to tap. |
 
 The server copies the pack into a new trip on every `ClaimBundle` (it is not

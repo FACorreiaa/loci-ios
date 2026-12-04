@@ -21,7 +21,7 @@ result link keeps opening its session. It accepts `loci://<route>/…` and
 |---|---|---|---|
 | `/lists/:id` | `.list(id:)` | Saved (Lists segment) | `ListDetailView(listID:)` (`16-lists.md`) |
 | `/packs/:slug` | `.pack(slug:)` | Discover | placeholder |
-| `/trips/:id` | `.trip(id:)` | Calendar (Trips hang off it) | `TripEditorView(tripID:)` |
+| `/trips/:id` | `.trip(id:)` | Calendar (Trips hang off it) | `TripScreen(tripID:)`: the live day; its Overview with `?view=overview`, `?swap=` or a push about a suggestion or comment |
 | `/recents` | `.recents` | Profile | `RecentsView` (`15-recents.md`) |
 | `/contribute` | `.contribute` | Profile | placeholder |
 

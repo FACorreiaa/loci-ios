@@ -44,7 +44,7 @@ struct AddToTripSheet: View {
       .appRouteDestinations()
       .navigationDestination(item: $route) { route in
         switch route {
-        case .trip(let id): TripEditorView(tripID: id)
+        case .trip(let id): TripScreen(tripID: id)
         case .trips: TripsView()
         }
       }

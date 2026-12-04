@@ -38,6 +38,7 @@ public struct CalendarView: View {
         let date = Date(timeIntervalSince1970: TimeInterval(day.date.seconds))
         return CalendarTripBlock(
           tripId: trip.id,
+          dayId: day.id,
           title: trip.title.isEmpty ? (trip.cityName.isEmpty ? "Untitled trip" : "Trip to \(trip.cityName)") : trip.title,
           cityName: day.cityName.isEmpty ? trip.cityName : day.cityName,
           dayNumber: day.dayNumber,
@@ -169,8 +170,10 @@ public struct CalendarView: View {
       } else {
         ForEach(dayBlocks) { block in
           VStack(alignment: .leading, spacing: 4) {
-            Text(block.title).font(.subheadline.weight(.semibold)).foregroundStyle(Color.lociInk)
-            Text("\(block.cityName) · Day \(block.dayNumber)").font(.caption).foregroundStyle(Color.lociInk.opacity(0.6))
+            NavigationLink(value: AppRoute.trip(id: block.tripId, dayID: block.dayId)) {
+              tripLabel(block.title, detail: Text("\(block.cityName) · Day \(block.dayNumber)"))
+            }
+            .buttonStyle(.plain)
             if AppleCalendar.shared.isAuthorized, let trip = trips.first(where: { $0.id == block.tripId }) {
               Button("Add to Apple Calendar") { addToAppleCalendar(trip) }.font(.caption).foregroundStyle(Color.lociCoral)
             }
@@ -187,6 +190,20 @@ public struct CalendarView: View {
     }
   }
 
+  /// A row that names a trip and opens it.
+  private func tripLabel(_ title: String, detail: Text) -> some View {
+    HStack(spacing: 8) {
+      VStack(alignment: .leading, spacing: 4) {
+        Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(Color.lociInk).multilineTextAlignment(.leading)
+        detail.font(.caption).foregroundStyle(Color.lociInk.opacity(0.6))
+      }
+      Spacer(minLength: 0)
+      Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(Color.lociInk.opacity(0.6)).accessibilityHidden(true)
+    }
+    .frame(minHeight: LociTheme.minTapTarget)
+    .contentShape(Rectangle())
+  }
+
   private var unscheduledSection: some View {
     VStack(alignment: .leading, spacing: 8) {
       Text("Unscheduled").font(.headline).foregroundStyle(Color.lociInk)
@@ -196,13 +213,13 @@ public struct CalendarView: View {
       } else {
         ForEach(unscheduled, id: \.id) { trip in
           HStack {
-            VStack(alignment: .leading, spacing: 4) {
-              Text(trip.title.isEmpty ? (trip.cityName.isEmpty ? "Untitled trip" : trip.cityName) : trip.title).font(
-                .subheadline.weight(.semibold)
+            NavigationLink(value: AppRoute.trip(id: trip.id)) {
+              tripLabel(
+                trip.title.isEmpty ? (trip.cityName.isEmpty ? "Untitled trip" : trip.cityName) : trip.title,
+                detail: Text("^[\(trip.days.count) day](inflect: true)")
               )
-              Text("^[\(trip.days.count) day](inflect: true)").font(.caption).foregroundStyle(Color.lociInk.opacity(0.6))
             }
-            Spacer()
+            .buttonStyle(.plain)
             Button("Pin dates") {
               pinning = trip
               pinStart = CalendarMath.parseDateKey(selectedKey) ?? Date()

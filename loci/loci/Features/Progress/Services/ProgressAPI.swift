@@ -105,7 +105,7 @@ nonisolated enum ProgressAPI {
 
 /// A place reached on the spot: by Near me's walking directions or a trip
 /// day's arrival fence.
-nonisolated struct SpotVisit: Sendable, Equatable {
+nonisolated struct SpotVisit: Codable, Sendable, Equatable {
   var poiID: String
   var poiName: String
   var cityName: String
