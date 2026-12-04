@@ -52,7 +52,6 @@ import Testing
       preferences: preferences,
       outbox: outbox,
       ledger: StopVisitLedger(defaults: suite),
-      recordVisit: { _, _ in },
       accountID: { account.id },
       delay: { _ in },
       pause: pause.closure,

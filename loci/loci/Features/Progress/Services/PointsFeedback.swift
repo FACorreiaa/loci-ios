@@ -80,8 +80,8 @@ nonisolated enum ProgressReporter {
   }
 
   /// A place reached on the spot. Needs a recent fix: the server scores only a
-  /// visit the phone was actually at. A trip's stop is recorded once, whether
-  /// a walk reached it or the traveller ticked it off.
+  /// visit the phone was actually at. Not sent for a trip's stop whose visit
+  /// the server already filed with its tick (`StopVisitLedger`).
   @MainActor @discardableResult static func arrived(
     _ visit: SpotVisit,
     location: CLLocation?,
@@ -94,7 +94,7 @@ nonisolated enum ProgressReporter {
       // Asked later: on arrival the traveller has only just got there.
       RatePrompter.shared.enqueueArrival(poiID: visit.poiID, name: visit.poiName, cityName: visit.cityName, category: "")
     }
-    guard ledger.claim(visit, accountID: accountID, on: location.timestamp) else { return nil }
+    guard !ledger.isHeld(visit, accountID: accountID, on: location.timestamp) else { return nil }
     return Task {
       do {
         let points = try await record(visit, location)
@@ -104,7 +104,6 @@ nonisolated enum ProgressReporter {
         }
       } catch {
         // Best effort: the walk goes on without the points.
-        ledger.release(visit, accountID: accountID, on: location.timestamp)
       }
     }
   }

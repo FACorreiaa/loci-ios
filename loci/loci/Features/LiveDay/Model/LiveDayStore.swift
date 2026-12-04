@@ -83,9 +83,9 @@ import SwiftProtobuf
   @ObservationIgnored private let cache: RouteLegCache
   @ObservationIgnored private let preferences: OriginStore
   @ObservationIgnored private let outbox: StopMarkOutbox
+  /// The stops whose visit the server filed with the tick: arrivals there
+  /// send no RecordVisit.
   @ObservationIgnored private let ledger: StopVisitLedger
-  /// RecordVisit, for a server that files no visit with a tick.
-  @ObservationIgnored private let recordVisit: (SpotVisit, CLLocation) -> Void
   /// The account signed in now.
   @ObservationIgnored private let accountID: () -> String
   /// The waits that are not a save's: tries and refetches put off.
@@ -122,7 +122,6 @@ import SwiftProtobuf
     preferences: OriginStore = OriginStore(),
     outbox: StopMarkOutbox = StopMarkOutbox(),
     ledger: StopVisitLedger = StopVisitLedger(),
-    recordVisit: @escaping (SpotVisit, CLLocation) -> Void = { ProgressReporter.arrived($0, location: $1) },
     accountID: @escaping () -> String = { AuthSessionManager.shared.currentUserID ?? "" },
     delay: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
     pause: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
@@ -137,7 +136,6 @@ import SwiftProtobuf
     self.preferences = preferences
     self.outbox = outbox
     self.ledger = ledger
-    self.recordVisit = recordVisit
     self.accountID = accountID
     self.pause = pause
     self.now = now
@@ -451,15 +449,15 @@ import SwiftProtobuf
     await enqueue { await self.send(mark, name: stop.name) }
   }
 
-  /// One visit per stop: the server's own, or the app's RecordVisit on a
-  /// server that files none. Never both.
+  /// One visit per stop. When the server filed it with the tick, arrivals
+  /// there send no RecordVisit; when it did not (an older server), they send
+  /// it as they always have. The tick itself never sends one.
   private func noteVisit(_ mark: StopMark, recorded: Bool) {
     guard let visit = mark.visit else { return }
-    switch StopVisitRule(mark, visit: visit, recorded: recorded) {
-    case .held: ledger.hold(visit, accountID: mark.accountID, on: mark.fix?.observedAt ?? mark.markedAt, now: now())
-    case .record(let location): recordVisit(visit, location)
-    case .elsewhere: break
-    case .reopened: ledger.reopened(visit, accountID: mark.accountID, now: now())
+    if mark.status != .done {
+      ledger.reopened(visit, accountID: mark.accountID, now: now())
+    } else if recorded {
+      ledger.hold(visit, accountID: mark.accountID, on: mark.fix?.observedAt ?? mark.markedAt, now: now())
     }
   }
 
