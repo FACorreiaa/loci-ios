@@ -136,6 +136,14 @@ import Testing
     #expect(late.stream.requests.count == 1 && late.slept.isEmpty)
   }
 
+  @Test func abortedAfterASearchEventIsNeverResent() async throws {  // a re-sent search is charged twice
+    let h = ControllerHarness([[.event(TripEvents.progress("searching", id: "e1"))] + Self.busy])
+    try await h.controller.start(query: "hotels in Porto", useDefaultProfile: false, surface: .discover)
+    await h.controller.waitUntilIdle()
+    #expect(h.stream.requests.count == 1 && h.slept.isEmpty)
+    #expect(h.controller.tripTurn?.notice == nil && h.controller.state.status == .failed(Self.busyText))
+  }
+
   @Test func stopDuringAWaitSendsNothing() async throws {
     let gate = ResendGate()
     let h = ControllerHarness([Self.busy, [Self.edit(id: "e1"), Self.complete(id: "e2")]], resendGate: gate)
