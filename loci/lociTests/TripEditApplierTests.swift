@@ -18,9 +18,38 @@ import Testing
     var countsAtList: [Int] = []
     var restoreFailure: TripRPCError?
 
+    private var holdsNextList = false
+    private var heldList: CheckedContinuation<Void, Never>?
+    private var heldWaiters: [CheckedContinuation<Void, Never>] = []
+
     func restored(_ call: Restore) { restores.append(call) }
     func listed(atCount count: Int) { countsAtList.append(count) }
     func failRestore(with error: TripRPCError?) { restoreFailure = error }
+
+    /// The next `list` call waits for `releaseList`; later calls answer at once.
+    func holdNextList() { holdsNextList = true }
+
+    /// Called by `list`: suspends there when a hold is set.
+    func gateList() async {
+      guard holdsNextList else { return }
+      holdsNextList = false
+      await withCheckedContinuation { continuation in
+        heldList = continuation
+        heldWaiters.forEach { $0.resume() }
+        heldWaiters = []
+      }
+    }
+
+    /// Returns once a `list` call is held.
+    func untilListHeld() async {
+      guard heldList == nil else { return }
+      await withCheckedContinuation { heldWaiters.append($0) }
+    }
+
+    func releaseList() {
+      heldList?.resume()
+      heldList = nil
+    }
   }
 
   @MainActor private final class Counter { var count = 0 }
@@ -82,6 +111,7 @@ import Testing
     private static func client(_ server: Server, changes: TripListChanges) -> TripTrackingClient {
       TripTrackingClient(
         list: { _, _ throws(TripRPCError) in
+          await server.gateList()
           await server.listed(atCount: await MainActor.run { changes.count })
           return []
         },
@@ -213,6 +243,33 @@ import Testing
     async let card: Void = harness.undo.undo(edit)
     async let toast: Void = harness.toasts.performAction()
     _ = await (card, toast)
+    #expect(await harness.restores.count == 1 && harness.undo.status("r1") == .undone)
+  }
+
+  @Test func undoFromTheToastAloneRestores() async {
+    let harness = Harness()
+    await harness.applier().applied(Self.edit())
+    await harness.toasts.performAction()
+    #expect(await harness.restores == [.init(tripID: "t1", version: 3, base: 4)])
+    #expect(harness.undo.status("r1") == .undone)
+    #expect(harness.toasts.current?.message == "Change undone")
+  }
+
+  @Test func anUndoDuringTheApplysListFetchIsNotOverwritten() async {
+    let harness = Harness()
+    let edit = Self.edit()
+    let applier = harness.applier()
+    await harness.server.holdNextList()
+    let applying = Task { await applier.applied(edit) }
+    await harness.server.untilListHeld()
+    // The card's Undo runs to the end while the apply waits on "all".
+    await harness.undo.undo(edit)
+    #expect(harness.undo.status("r1") == .undone)
+    await harness.server.releaseList()
+    await applying.value
+    #expect(harness.toasts.current?.message == "Change undone" && harness.toasts.current?.actionTitle == nil)
+    #expect(harness.highlights.kind(tripID: "t1", stopID: "s1") == nil)
+    #expect(harness.highlights.version("t1") == nil)
     #expect(await harness.restores.count == 1 && harness.undo.status("r1") == .undone)
   }
 

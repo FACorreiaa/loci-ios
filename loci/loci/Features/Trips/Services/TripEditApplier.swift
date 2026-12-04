@@ -46,9 +46,7 @@ nonisolated enum StopHighlight: Equatable, Sendable { case added, changed }
 
   private func live(_ tripID: String) -> Entry? {
     guard let entry = entries[tripID] else { return nil }
-    let seconds = Self.lifetime.components
-    let lifetime = TimeInterval(seconds.seconds) + TimeInterval(seconds.attoseconds) / 1e18
-    return now().timeIntervalSince(entry.since) < lifetime ? entry : nil
+    return now().timeIntervalSince(entry.since) < Self.lifetime / .seconds(1) ? entry : nil
   }
 }
 
@@ -156,11 +154,14 @@ nonisolated enum StopHighlight: Equatable, Sendable { case added, changed }
     }
     // Checked and inserted with no await between, so two overlapping calls announce once.
     guard undo.status(edit.key) == .idle, announced.insert(edit.key).inserted else { return }
-    highlights.set(tripID: edit.tripID, added: edit.added.map(\.id), changed: edit.changed.map(\.id), version: edit.appliedVersion)
     // As `TripEditorActions.syncLists`: "all" first, then the signal.
     await TripListCache.refreshAll(using: client, cache: cache)
     changes.bump()
     tripChanged()
+    // The card's Undo may have run during the fetch: then no rings and no
+    // "Trip updated" over its "Change undone".
+    guard undo.status(edit.key) == .idle else { return }
+    highlights.set(tripID: edit.tripID, added: edit.added.map(\.id), changed: edit.changed.map(\.id), version: edit.appliedVersion)
     guard edit.canUndo else { return }
     let undo = undo
     toasts.show(TripEditCopy.tripUpdated, actionTitle: TripEditCopy.undo) { await undo.undo(edit) }
