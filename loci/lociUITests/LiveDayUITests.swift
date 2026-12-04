@@ -296,6 +296,10 @@ final class LiveDayUITests: XCTestCase {
         // `testTheStartPickersLastHeaderGrowsWithTheText`.
         return label == "Somewhere else"
       case .contrast:
+        // A navigation bar's own button (the start picker's Done), drawn by
+        // the system on its glass, which the audit measures against what is
+        // behind the glass rather than what it shows.
+        if element.elementType == .button, app.navigationBars.buttons[label].exists { return true }
         // Seen through the system tab bar's glass, which fades what scrolls
         // under it. `testAccessibilityAuditOfTheDay` looks at the same rows
         // again once they are scrolled clear.

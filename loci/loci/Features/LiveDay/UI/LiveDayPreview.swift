@@ -137,6 +137,9 @@ struct LiveDayPreview: View {
       marks: StopMarkClient { mark throws(TripRPCError) in
         if isOffline { throw TripRPCError(code: .unavailable, message: "offline") }
         try? await Task.sleep(for: .milliseconds(250))
+        // Kept on the trip, as the server does: the trip read after the first
+        // tick (`TripScreenModel.readDraftBack`) must still carry it.
+        await server.mark(mark)
         var response = Loci_Gamification_MarkStopResponse()
         response.status = mark.status.proto
         response.pointsAwarded = mark.status == .done ? 10 : 0
@@ -342,6 +345,21 @@ private actor PreviewTripServer {
         }
       }
     )
+  }
+
+  /// MarkStop's effect on the trip: the stop's status, when it was set, and
+  /// the draft the server keeps on a first tick.
+  func mark(_ mark: StopMark) {
+    for day in trip.days.indices {
+      guard let index = trip.days[day].stops.firstIndex(where: { $0.id == mark.stopID }) else { continue }
+      trip.days[day].stops[index].status = mark.status.proto
+      if mark.status == .open {
+        trip.days[day].stops[index].clearStatusAt()
+      } else {
+        trip.days[day].stops[index].statusAt = .init(date: mark.markedAt)
+      }
+    }
+    if !trip.hasSavedAt { trip.savedAt = .init(date: mark.markedAt) }
   }
 
   private func nextID() -> String {
