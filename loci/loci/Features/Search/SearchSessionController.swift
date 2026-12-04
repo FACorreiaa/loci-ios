@@ -627,7 +627,7 @@ extension SearchSessionController {
   private func tripTurnAbsorbs(_ error: Error) -> Bool {
     guard let envelope, envelope.surface != nil else { return false }
     // Already settled (or finished): a late throw must not mark the page put back as failed.
-    if envelope.finished { return true }
+    if envelope.finished, !state.isActive { return true }
     // TripStreamError first, then the drop: both are the recovery's (today's path until then).
     if error is TripStreamError { return false }
     if case APIError.network = error { return false }

@@ -61,6 +61,7 @@ import Testing
     await h.controller.waitUntilIdle()
     #expect(h.controller.tripTurn?.edit?.state == .applied)
     #expect(h.controller.state.status == .idle && h.controller.startedLink == nil)
+    try #require(h.stream.requests.count == 1)
     #expect(h.applied.map(\.key) == [h.stream.requests[0].requestID])
     #expect(h.notified.isEmpty && h.captured.isEmpty && h.store.loadEnvelope() == nil)
     #expect(h.controller.currentSurface == .discover)
@@ -128,6 +129,7 @@ import Testing
     let h = ControllerHarness([[.event(Self.loadFromSession("s1", id: "e3"))]], envelope: envelope, session: { _ in stored })
     h.controller.sceneDidBecomeActive()
     await h.controller.waitUntilIdle()
+    try #require(h.stream.requests.count == 1)
     #expect(h.stream.requests[0].resumeToken == "e2")
     #expect(h.controller.state.status == .completed && h.controller.state.itinerary != nil)
     #expect(h.controller.state.sessionId == "s1")  // not put back to an empty state as a handled turn would be
@@ -158,6 +160,7 @@ import Testing
     #expect(h.controller.tripTurn?.edit != nil)
     try await h.controller.start(query: "add a bar", useDefaultProfile: false, surface: .discover)
     #expect(h.controller.tripTurn != nil && h.controller.tripTurn?.edit == nil)
+    try #require(h.stream.requests.count == 2)
     #expect(h.controller.tripTurn?.requestId == h.stream.requests[1].requestID && h.controller.tripTurn?.text == "add a bar")
     h.controller.stop()
   }
@@ -173,6 +176,7 @@ import Testing
     await h.controller.waitUntilIdle()
     h.controller.searchInstead()
     await h.controller.waitUntilIdle()
+    try #require(h.stream.requests.count == 2)
     let second = h.stream.requests[1]
     #expect(second.intent == .search && second.requestID != h.stream.requests[0].requestID && second.tripID.isEmpty)
     #expect(second.message == "add a cafe" && second.capabilities.contains(.tripEdit))
@@ -232,7 +236,8 @@ import Testing
     h.controller.pick(tripID: "t2")
     h.controller.pick(tripID: "t1")
     await h.controller.waitUntilIdle()
-    #expect(h.stream.requests.count == 2 && h.stream.requests[1].tripID == "t2" && h.stream.requests[1].intent == .unspecified)
+    try #require(h.stream.requests.count == 2)
+    #expect(h.stream.requests[1].tripID == "t2" && h.stream.requests[1].intent == .unspecified)
     #expect(h.stream.requests[1].message == "add a cafe" && h.stream.requests[1].requestID != h.stream.requests[0].requestID)
     #expect(h.controller.tripTurn?.pickedTripID == "t2" && h.controller.tripTurn?.edit?.tripID == "t2")
   }
@@ -260,6 +265,7 @@ import Testing
     h.controller.pick(tripID: "t2")
     let stored = h.store.loadEnvelope()
     #expect(stored?.finished == false && stored?.notified == false && stored?.tripId == "t2")
+    try #require(h.stream.requests.count == 2)
     #expect(stored?.requestId == h.stream.requests[1].requestID && stored?.requestId != h.stream.requests[0].requestID)
     #expect(abs((stored?.startedAt ?? .distantPast).timeIntervalSince(h.now)) < 0.001)
     #expect(stored?.tripOnly == nil && stored?.lastEventId == nil && stored?.surface == .discover)
@@ -281,7 +287,7 @@ import Testing
     #expect(h.controller.tripTurn?.notice == .failed("boom") && h.controller.state.failureMessage == nil)
     h.controller.retry()
     await h.controller.waitUntilIdle()
-    #expect(h.stream.requests.count == 3)
+    try #require(h.stream.requests.count == 3)
     #expect(h.stream.requests[2].requestID == h.stream.requests[1].requestID)
     #expect(h.stream.requests[2].intent == .search && h.stream.requests[2].tripID.isEmpty)
     #expect(h.controller.tripTurn?.notice == nil && h.controller.state.status == .completed)
@@ -306,8 +312,23 @@ import Testing
     #expect(h.controller.tripTurn?.notice == .failed("boom") && h.controller.state.failureMessage == nil)
     h.controller.retry()
     await h.controller.waitUntilIdle()
+    try #require(h.stream.requests.count == 2)
     let r1 = h.stream.requests[0].requestID
     #expect(h.applied.map(\.key) == [r1, r1] && h.stream.requests[1].requestID == r1)
+  }
+
+  @Test func aThrowAfterTheTurnSettledLeavesThePageAlone() async throws {
+    let h = ControllerHarness([
+      Self.hotelsSearch,
+      [Self.edit(id: "e3"), .event(Events.error("boom", id: "e4")), .fail(APIError.network("x"))],
+    ])
+    try await h.controller.start(query: "hotels in Porto", useDefaultProfile: false)
+    await h.controller.waitUntilIdle()
+    try await h.controller.start(query: "add a cafe", sessionId: "s1", useDefaultProfile: false, surface: .results(sessionId: "s1"))
+    await h.controller.waitUntilIdle()
+    #expect(h.controller.state.status == .completed && h.controller.state.hotels.count == 1)
+    #expect(h.controller.tripTurn?.notice == .failed("boom"))
+    #expect(h.sessionReads == 0 && h.slept.isEmpty)  // never detached into a poll of the page put back
   }
 
   // MARK: - Without a surface
@@ -325,6 +346,7 @@ import Testing
     await h.controller.waitUntilIdle()
     #expect(h.controller.tripTurn == nil)
     #expect(h.controller.state.status == .completed && h.controller.state.proposals.count == 1)
+    try #require(h.stream.requests.count == 1)
     #expect(h.stream.requests[0].capabilities == [.hotelComparison])
   }
 }
