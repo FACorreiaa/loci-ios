@@ -167,7 +167,8 @@ final class LiveDayUITests: XCTestCase {
     XCTAssertTrue(element("live-add-stop", in: app).isHittable, "\"Add a stop\" is not reachable with the list at its end")
 
     walk.tap()
-    XCTAssertFalse(element("live-sheet-grabber", in: app).waitForExistence(timeout: 2), "\"Walk this day\" did not open the walk")
+    // The day is still on screen while the walk slides in: wait for it to go.
+    XCTAssertTrue(element("live-sheet-grabber", in: app).waitForNonExistence(timeout: 10), "\"Walk this day\" did not open the walk")
   }
 
   // MARK: Ticks and the menu
@@ -179,7 +180,7 @@ final class LiveDayUITests: XCTestCase {
 
     element("live-tick-\(sagrada)", in: app).tap()
     expect(fold, label: "2 done", "The tick was not counted")
-    XCTAssertFalse(row(sagrada, in: app).waitForExistence(timeout: 1), "A ticked stop stayed among the open ones")
+    XCTAssertTrue(row(sagrada, in: app).waitForNonExistence(timeout: 5), "A ticked stop stayed among the open ones")
     expect(element("live-summary", in: app), label: "3 STOPS LEFT", "The count of stops left did not follow the tick")
 
     fold.tap()
@@ -197,7 +198,7 @@ final class LiveDayUITests: XCTestCase {
     element("live-menu-\(boqueria)", in: app).tap()
     app.buttons["Skip"].tap()
     expect(element("live-fold", in: app), label: "1 done, 1 skipped", "Skip did not fold the stop")
-    XCTAssertFalse(row(boqueria, in: app).waitForExistence(timeout: 1), "A skipped stop stayed among the open ones")
+    XCTAssertTrue(row(boqueria, in: app).waitForNonExistence(timeout: 5), "A skipped stop stayed among the open ones")
 
     element("live-menu-\(parkGuell)", in: app).tap()
     app.buttons["Remove from the day"].tap()
