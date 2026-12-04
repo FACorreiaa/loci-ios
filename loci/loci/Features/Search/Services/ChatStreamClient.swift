@@ -89,6 +89,15 @@ nonisolated enum TripStreamError: Error, Equatable, Sendable {
   }
 }
 
+/// Its own words wherever `userMessage` reads it, as an `APIError` gives them.
+nonisolated extension TripStreamError: LocalizedError {
+  var errorDescription: String? {
+    switch self {
+    case .inFlight(let message), .editLimit(let message): message
+    }
+  }
+}
+
 nonisolated extension ChatStreamClient {
   /// What a stream that ended with a non-ok code throws. connect-swift hands a
   /// stream error's metadata over as trailers, so both are merged (keys lowercased).

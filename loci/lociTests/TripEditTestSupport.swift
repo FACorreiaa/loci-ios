@@ -176,6 +176,8 @@ private final class HarnessRecorder: @unchecked Sendable {
     }
   }
 
+  func advance(_ seconds: TimeInterval) { locked { clock = clock.addingTimeInterval(seconds) } }
+
   func notify(_ link: SessionLink) { locked { links.append(link) } }
   func readSession() { locked { reads += 1 } }
 
@@ -194,6 +196,7 @@ private final class HarnessRecorder: @unchecked Sendable {
   let store: SearchStore
   private let recorder: HarnessRecorder
   private let captures: CaptureLog
+  private let appliedLog: AppliedLog
 
   /// What the injected sleep was asked for. It returns at once and moves the clock forward by that much.
   var slept: [Duration] { recorder.slept }
@@ -203,6 +206,13 @@ private final class HarnessRecorder: @unchecked Sendable {
   var sessionReads: Int { recorder.sessionReads }
   /// What the injected capture was given.
   var captured: [AnalyticsEvent] { captures.events }
+  /// What the injected applier was handed, in order.
+  var applied: [TripEditModel] { appliedLog.edits }
+  /// The controller's clock.
+  var now: Date { recorder.now }
+
+  /// Moves the controller's clock forward without a sleep.
+  func advance(_ seconds: TimeInterval) { recorder.advance(seconds) }
 
   /// `envelope` is saved to the store before the controller is built, as if the app had been suspended mid-turn.
   init(
@@ -215,10 +225,12 @@ private final class HarnessRecorder: @unchecked Sendable {
     let stream = FakeChatStream(scripts)
     let recorder = HarnessRecorder(clock: Date())
     let captures = CaptureLog()
+    let appliedLog = AppliedLog()
     self.store = store
     self.stream = stream
     self.recorder = recorder
     self.captures = captures
+    self.appliedLog = appliedLog
     controller = SearchSessionController(
       store: store,
       events: stream.events,
@@ -230,11 +242,18 @@ private final class HarnessRecorder: @unchecked Sendable {
       sleep: { recorder.sleep($0) },
       capture: { event, _ in captures.events.append(event) },
       now: { recorder.now },
-      primesPush: false
+      primesPush: false,
+      applied: { appliedLog.edits.append($0) },
+      // The live read is this simulator's APNs history.
+      pushRegistered: { false }
     )
   }
 }
 
 @MainActor private final class CaptureLog {
   var events: [AnalyticsEvent] = []
+}
+
+@MainActor private final class AppliedLog {
+  var edits: [TripEditModel] = []
 }

@@ -36,6 +36,12 @@ import UIKit
   var viewingSessionId: String?
 
   private var envelope: SearchEnvelope?
+  /// The trip answer of the current or last request typed on a surface that can draw trip edits.
+  private(set) var tripTurn: TripTurn?
+  /// What a handled turn puts back: the finished page it was typed on, if this controller held it.
+  private var prior: SearchState?
+  /// The open request carried a resume token: its `complete` can never be a handled turn.
+  private var openedWithToken = false
   /// The trip the current or last search is about, if any.
   var currentTripId: String? { envelope?.tripId }
   private var streamTask: Task<Void, Never>?
@@ -56,6 +62,8 @@ import UIKit
   private let capture: @MainActor (AnalyticsEvent, [String: Any]) -> Void
   private let now: @MainActor () -> Date
   private let primesPush: Bool
+  private let applied: @MainActor (TripEditModel) async -> Void
+  private let pushRegistered: @MainActor () -> Bool
 
   init(
     store: SearchStore = SearchStore(),
@@ -65,7 +73,9 @@ import UIKit
     sleep: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
     capture: @escaping @MainActor (AnalyticsEvent, [String: Any]) -> Void = { Analytics.capture($0, $1) },
     now: @escaping @MainActor () -> Date = Date.init,
-    primesPush: Bool = true
+    primesPush: Bool = true,
+    applied: @escaping @MainActor (TripEditModel) async -> Void = { await TripEditApplier.live.applied($0) },
+    pushRegistered: @escaping @MainActor () -> Bool = { PushRegistration.shared.isRegistered }
   ) {
     self.store = store
     self.events = events
@@ -75,6 +85,8 @@ import UIKit
     self.capture = capture
     self.now = now
     self.primesPush = primesPush
+    self.applied = applied
+    self.pushRegistered = pushRegistered
     self.envelope = store.loadEnvelope()
   }
 
@@ -111,7 +123,8 @@ import UIKit
     useDefaultProfile: Bool = true,
     stops: [StopInput] = [],
     suggestOrder: Bool = false,
-    tripId: String? = nil
+    tripId: String? = nil,
+    surface: TripTurnSurface? = nil
   ) async throws {
     let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return }
@@ -121,6 +134,8 @@ import UIKit
       if profile == nil { throw StartError.noDefaultProfile }
     }
 
+    // Read before `stop()`, which would mark a running search finished.
+    prior = sessionId != nil && state.sessionId == sessionId && !state.isActive ? state : nil
     stop()
     // Not awaited: the search runs while the user reads why we'd like to notify them.
     if primesPush { Task { await PushPrimer.shared.primeIfNeeded() } }
@@ -138,10 +153,12 @@ import UIKit
       notified: false,
       stops: stops.count >= 2 ? stops : nil,
       suggestOrder: stops.count >= 2 ? suggestOrder : nil,
-      tripId: tripId
+      tripId: tripId,
+      surface: surface
     )
     self.envelope = envelope
     store.save(envelope)
+    tripTurn = surface.map { TripTurn(requestId: envelope.requestId, text: trimmed, surface: $0) }
 
     var fresh = SearchState()
     fresh.query = trimmed
@@ -170,6 +187,7 @@ import UIKit
   // MARK: - Reading the stream
 
   private func open(_ request: Loci_Chat_ChatRequest) {
+    openedWithToken = !request.resumeToken.isEmpty
     let events = events(request)
     let generation = nextStreamGeneration()
     streamTask = Task { [weak self] in
@@ -202,6 +220,7 @@ import UIKit
   }
 
   private func receive(_ event: Loci_Chat_StreamEvent) async {
+    let edit = foldTripTurn(event)
     let effect = state.apply(event)
     if let current = envelope {
       var envelope = current
@@ -210,6 +229,7 @@ import UIKit
       envelope.domain = state.domain ?? envelope.domain
       envelope.cityName = state.cityName ?? envelope.cityName
       if case .route = event.payload, let route = state.route { envelope.routeData = try? route.serializedData() }
+      if current.surface != nil, let tripTurn { envelope.tripOnly = tripTurn.onlyTripEvents && tripTurn.received > 0 }
       // Most events (tokens without an id, progress) change nothing worth a disk write.
       if envelope != current {
         self.envelope = envelope
@@ -218,15 +238,22 @@ import UIKit
     }
     switch effect {
     case .started(let link): startedLink = link
+    case .completed where isHandledEnd(event):
+      settleTurn()
     case .completed:
       // COMPLETE with load_from_session: the result is stored, not streamed (web fetches it too).
       if state.needsSessionFetch, let sessionId = state.sessionId { await fetchStoredResult(sessionId: sessionId) }
       // Replaced or stopped while fetching: this search is no longer the one in `state`.
       guard !Task.isCancelled else { return }
       await finish()
+    case .failed(let message, _) where turnShowsCards:
+      failTurn(message.isEmpty ? "The search failed." : message)
     case .failed: await finish()
     case nil: break
     }
+    // Last: the applier awaits a network read, and a `start()` during it must
+    // not find an old event still waiting to be reduced into the new search.
+    if let edit { await applied(edit) }
   }
 
   /// The stream closed cleanly. Without COMPLETE the server is still going
@@ -242,6 +269,7 @@ import UIKit
 
   private func streamFailed(_ error: Error, _ generation: Int) async {
     defer { releaseStream(generation) }
+    if tripTurnAbsorbs(error) { return }
     // A dropped connection mid-search is not the search failing: the server keeps going.
     if case APIError.network = error, state.sessionId != nil {
       state.status = .detached
@@ -255,17 +283,24 @@ import UIKit
   private func finish() async {
     guard var envelope, !envelope.finished else { return }
     envelope.finished = true
+    let isViewing = isForeground && viewingSessionId != nil && viewingSessionId == state.sessionId
+    let plan = Self.finishPlan(
+      handled: false,
+      completed: state.status == .completed,
+      hasResult: state.hasResult,
+      isViewing: isViewing,
+      notified: envelope.notified,
+      isRegistered: pushRegistered(),
+      hasLink: state.link != nil
+    )
     // A partial result is still a result: web keeps it and shows the error on the rail.
-    if state.status == .completed || state.hasResult { store.saveResult(state) }
+    if plan.savesResult { store.saveResult(state) }
     // Metric: finished itinerary (web: chatStream.ts, on COMPLETE). Every
     // completion — streamed, resumed or polled — passes through here once.
-    if state.status == .completed { capture(.itineraryFinished, ["city": state.cityName ?? ""]) }
-    let isViewing = isForeground && viewingSessionId != nil && viewingSessionId == state.sessionId
+    if plan.countsItinerary { capture(.itineraryFinished, ["city": state.cityName ?? ""]) }
     // Watching a search land is the moment a rating ask is earned.
-    if state.status == .completed, isViewing { ReviewPrompter.shared.recordSuccess() }
-    // Once this phone is registered for APNs the server announces the run
-    // itself, killed app included; a local notification would be a second banner.
-    if !envelope.notified, !isViewing, !PushRegistration.shared.isRegistered, let link = state.link {
+    if plan.promptsReview { ReviewPrompter.shared.recordSuccess() }
+    if plan.notifies, let link = state.link {
       envelope.notified = true
       await notify(link, state.status == .completed, state.query)
     }
@@ -489,5 +524,163 @@ import UIKit
     request.capabilities = envelope.surface != nil ? [.hotelComparison, .tripEdit] : [.hotelComparison]
     if envelope.intent == "search" { request.intent = .search }
     return request
+  }
+}
+
+// MARK: - Trip turn
+
+extension SearchSessionController {
+  /// What `finish()` does at the end of a request.
+  nonisolated struct FinishPlan: Equatable, Sendable {
+    var savesResult, countsItinerary, promptsReview, notifies: Bool
+  }
+
+  /// The surface of the current or last request.
+  var currentSurface: TripTurnSurface? { envelope?.surface }
+
+  /// The four things `finish()` may do. A handled trip turn does none: its card
+  /// is the answer, and the page it was typed on is left as it was.
+  /// Once this phone is registered for APNs the server announces the run
+  /// itself, killed app included; a local notification would be a second banner.
+  nonisolated static func finishPlan(
+    handled: Bool,
+    completed: Bool,
+    hasResult: Bool,
+    isViewing: Bool,
+    notified: Bool,
+    isRegistered: Bool,
+    hasLink: Bool
+  ) -> FinishPlan {
+    guard !handled else { return FinishPlan(savesResult: false, countsItinerary: false, promptsReview: false, notifies: false) }
+    return FinishPlan(
+      savesResult: completed || hasResult,
+      countsItinerary: completed,
+      promptsReview: completed && isViewing,
+      notifies: !notified && !isViewing && !isRegistered && hasLink
+    )
+  }
+
+  /// "Search instead": the same message as a search, under a new id. The edit card stays.
+  /// Synchronous and guarded, so a second tap sends nothing (ruling 5). False when it was a no-op.
+  @discardableResult func searchInstead() -> Bool {
+    guard !state.isActive, var turn = tripTurn, !turn.searchedInstead, var envelope else { return false }
+    let requestId = UUID().uuidString.lowercased()
+    turn.searchedInstead = true
+    turn.begin(requestId: requestId)
+    tripTurn = turn
+    envelope.requestId = requestId
+    envelope.intent = "search"
+    envelope.tripId = nil
+    continueTurn(envelope)
+    return true
+  }
+
+  /// The traveller answered "Which trip do you mean?": the same message again, about that trip.
+  func pick(tripID: String) {
+    guard !state.isActive, var turn = tripTurn, turn.pickedTripID == nil, var envelope else { return }
+    let requestId = UUID().uuidString.lowercased()
+    turn.pickedTripID = tripID
+    turn.begin(requestId: requestId)
+    tripTurn = turn
+    envelope.requestId = requestId
+    envelope.tripId = tripID
+    continueTurn(envelope)
+  }
+
+  /// "Try again" on a notice: the same request, with the same id, intent and trip (web P2).
+  func retry() {
+    guard !state.isActive, var turn = tripTurn, let envelope else { return }
+    switch turn.notice {
+    case .inFlight, .dropped, .failed: break
+    case .editLimit, nil: return
+    }
+    turn.begin(requestId: envelope.requestId)
+    tripTurn = turn
+    continueTurn(envelope)
+  }
+
+  /// Folds the event into the turn. Returns the edit to hand the applier, once the event is reduced.
+  private func foldTripTurn(_ event: Loci_Chat_StreamEvent) -> TripEditModel? {
+    guard envelope?.surface != nil, var turn = tripTurn else { return nil }
+    turn.fold(event)
+    tripTurn = turn
+    guard case .tripEdit = event.payload, let edit = turn.edit, edit.state == .applied else { return nil }
+    return edit
+  }
+
+  /// A `complete` that ends a turn answered only with trip events. Never one on a
+  /// resumed request, nor one whose result is stored rather than streamed (ruling 9).
+  private func isHandledEnd(_ event: Loci_Chat_StreamEvent) -> Bool {
+    guard envelope?.surface != nil, let tripTurn, !openedWithToken, tripTurn.onlyTripEvents,
+      case .complete(let complete) = event.payload
+    else { return false }
+    return !complete.loadFromSession
+  }
+
+  /// The turn already shows cards and nothing but trip events came: a failure is a notice on them.
+  private var turnShowsCards: Bool {
+    guard envelope?.surface != nil, let tripTurn else { return false }
+    return tripTurn.onlyTripEvents && tripTurn.hasCards
+  }
+
+  /// A thrown error on a capable request, before today's handling. True when the turn took it.
+  private func tripTurnAbsorbs(_ error: Error) -> Bool {
+    guard let envelope, envelope.surface != nil else { return false }
+    // Already settled (or finished): a late throw must not mark the page put back as failed.
+    if envelope.finished { return true }
+    // TripStreamError first, then the drop: both are the recovery's (today's path until then).
+    if error is TripStreamError { return false }
+    if case APIError.network = error { return false }
+    guard turnShowsCards else { return false }
+    failTurn(error.userMessage)
+    return true
+  }
+
+  /// A failure under cards: a notice, never `.failed` on the search state, whose
+  /// rail would offer "Run the search again", a charged search without the capability.
+  private func failTurn(_ message: String) {
+    guard var turn = tripTurn else { return }
+    turn.notice = .failed(message)
+    // A failed pick frees the rows (ruling 6).
+    if let picked = turn.pickedTripID, envelope?.tripId == picked { turn.pickedTripID = nil }
+    tripTurn = turn
+    settleTurn()
+  }
+
+  /// The handled end: the page the turn was typed on comes back, and nothing a
+  /// search does at its end runs. The envelope stays in memory for a continuation.
+  private func settleTurn() {
+    state = prior ?? SearchState()
+    if var envelope {
+      envelope.finished = true
+      self.envelope = envelope
+    }
+    store.clearEnvelope()
+    endBackgroundTask()
+  }
+
+  /// Opens a continuation from the in-memory envelope: nothing to await, so a second tap finds it busy.
+  private func continueTurn(_ next: SearchEnvelope) {
+    var envelope = next
+    // A foreground resume decides from the stored envelope, and this request has had no event yet.
+    envelope.tripOnly = nil
+    envelope.lastEventId = nil
+    // The handled end left it finished and off disk; this request is a run of its own.
+    envelope.finished = false
+    envelope.notified = false
+    envelope.startedAt = now()
+    self.envelope = envelope
+    store.save(envelope)
+    // The last request's reader may still be closing; its late end must not detach this one.
+    streamTask?.cancel()
+    streamTask = nil
+    var fresh = SearchState()
+    fresh.query = envelope.query
+    fresh.cityName = envelope.cityName
+    fresh.sessionId = envelope.sessionId
+    fresh.status = .streaming
+    state = fresh
+    startedLink = nil
+    open(Self.request(from: envelope, resuming: false))
   }
 }
