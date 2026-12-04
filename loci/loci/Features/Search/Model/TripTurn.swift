@@ -181,13 +181,18 @@ nonisolated enum TripEditCopy {
   static let replacePlanDismiss = "Keep my plan"
   static let planReplaced = "Plan replaced."
 
+  static let openTrip = "Open trip"
+  static let searchInsteadAction = "Search instead"
+  static let tryAgain = "Try again"
+  static let seeProPlans = "See Pro plans"
+
   /// A failed card has no title of its own.
-  static func title(_ edit: TripEditModel) -> String {
+  static func title(_ edit: TripEditModel) -> String? {
     switch edit.state {
     case .applied: tripUpdated
     case .notFound: notFoundTitle
     case .unchanged: unchangedTitle
-    case .failed: ""
+    case .failed: nil
     }
   }
 

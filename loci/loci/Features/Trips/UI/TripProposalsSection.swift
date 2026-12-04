@@ -116,7 +116,7 @@ extension TripActionError {
     case .stale: "The trip just changed. It's reloaded: look again, then apply."
     case .gone: "This suggestion was already applied, turned down or has expired."
     case .invalid: "That stop or day is no longer on the trip. Turn this one down."
-    case .other: userMessage
+    case .limit, .other: userMessage
     }
   }
 }
