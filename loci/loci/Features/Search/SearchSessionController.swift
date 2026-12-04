@@ -584,6 +584,8 @@ extension SearchSessionController {
     tripTurn = turn
     envelope.requestId = requestId
     envelope.tripId = tripID
+    // An edit, never a search: after Search instead the envelope still says "search", which is charged.
+    envelope.intent = nil
     continueTurn(envelope)
   }
 
@@ -595,6 +597,8 @@ extension SearchSessionController {
     case .editLimit, nil: return
     }
     turn.begin(requestId: envelope.requestId)
+    // Re-sending a pick holds its rows again: a tap on another would be a second edit under this key.
+    if let tripId = envelope.tripId, turn.pick.contains(where: { $0.tripID == tripId }) { turn.pickedTripID = tripId }
     tripTurn = turn
     continueTurn(envelope)
   }
@@ -641,8 +645,9 @@ extension SearchSessionController {
   private func failTurn(_ message: String) {
     guard var turn = tripTurn else { return }
     turn.notice = .failed(message)
-    // A failed pick frees the rows (ruling 6).
-    if let picked = turn.pickedTripID, envelope?.tripId == picked { turn.pickedTripID = nil }
+    // A failed pick frees the rows (ruling 6), unless it already applied an edit:
+    // another row would then be a second edit under the same key and Undo.
+    if let picked = turn.pickedTripID, envelope?.tripId == picked, turn.edit?.state != .applied { turn.pickedTripID = nil }
     tripTurn = turn
     settleTurn()
   }

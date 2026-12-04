@@ -257,6 +257,61 @@ import Testing
     #expect(h.store.loadEnvelope() == nil && h.notified.isEmpty && h.captured.isEmpty)
   }
 
+  @Test func tryingAFailedPickAgainHoldsTheRows() async throws {
+    let h = ControllerHarness([
+      [.event(Self.pick), .event(Events.complete("", id: "e2"))],
+      [.fail(APIError.custom("boom"))],
+      [Self.edit(tripID: "t2", id: "e3"), .event(Events.complete("", id: "e4"))],
+    ])
+    try await h.controller.start(query: "add a cafe", useDefaultProfile: false, surface: .discover)
+    await h.controller.waitUntilIdle()
+    h.controller.pick(tripID: "t2")
+    await h.controller.waitUntilIdle()
+    #expect(h.controller.tripTurn?.pickedTripID == nil)  // ruling 6: freed while nothing was applied
+    h.controller.retry()
+    #expect(h.controller.tripTurn?.pickedTripID == "t2")  // held again while the retry runs
+    await h.controller.waitUntilIdle()
+    try #require(h.stream.requests.count == 3)
+    #expect(h.stream.requests[2].requestID == h.stream.requests[1].requestID && h.stream.requests[2].tripID == "t2")
+    #expect(h.controller.tripTurn?.pickedTripID == "t2" && h.controller.tripTurn?.edit?.state == .applied)
+    h.controller.pick(tripID: "t1")
+    await h.controller.waitUntilIdle()
+    #expect(h.stream.requests.count == 3)
+  }
+
+  @Test func aPickThatAppliedAnEditKeepsItsRowsThroughAnError() async throws {
+    let h = ControllerHarness([
+      [.event(Self.pick), .event(Events.complete("", id: "e2"))],
+      [Self.edit(tripID: "t2", id: "e3"), .event(Events.error("boom", id: "e4"))],
+    ])
+    try await h.controller.start(query: "add a cafe", useDefaultProfile: false, surface: .discover)
+    await h.controller.waitUntilIdle()
+    h.controller.pick(tripID: "t2")
+    await h.controller.waitUntilIdle()
+    #expect(h.controller.tripTurn?.notice == .failed("boom") && h.controller.tripTurn?.edit?.state == .applied)
+    #expect(h.controller.tripTurn?.pickedTripID == "t2")
+    h.controller.pick(tripID: "t1")
+    await h.controller.waitUntilIdle()
+    #expect(h.stream.requests.count == 2)
+  }
+
+  @Test func aPickAfterSearchInsteadIsNotASearch() async throws {  // a search is charged
+    let h = ControllerHarness([
+      [.event(Self.pick), .event(Events.complete("", id: "e2"))],
+      [.event(Events.start("s2", domain: .general)), .event(Events.complete("s2", id: "e3"))],
+      [Self.edit(tripID: "t2", id: "e4"), .event(Events.complete("", id: "e5"))],
+    ])
+    try await h.controller.start(query: "add a cafe", useDefaultProfile: false, surface: .discover)
+    await h.controller.waitUntilIdle()
+    #expect(h.controller.searchInstead())
+    await h.controller.waitUntilIdle()
+    h.controller.pick(tripID: "t2")
+    await h.controller.waitUntilIdle()
+    try #require(h.stream.requests.count == 3)
+    #expect(h.stream.requests[1].intent == .search)
+    #expect(h.stream.requests[2].intent == .unspecified && h.stream.requests[2].tripID == "t2")
+  }
+
   @Test func aContinuationIsOnDiskWhileItRuns() async throws {
     let h = ControllerHarness([[.event(Self.pick), .event(Events.complete("", id: "e2"))], [.hang]])
     try await h.controller.start(query: "add a cafe", useDefaultProfile: false, surface: .discover)
