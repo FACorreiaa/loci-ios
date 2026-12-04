@@ -43,10 +43,13 @@ Work in `/Volumes/PortableSSD/Work/production/apps/Loci/.worktrees/ios-trip-edit
     -only-testing:lociTests/<SuiteName>
   ```
 
+  - A fresh derived data path resolves every package over the network on its first build. Optionally add `-clonedSourcePackagesDirPath /Volumes/PortableSSD/.cache/dd-ios-live-day/SourcePackages` (the live-day session's checkout of the same connect-swift 1.2.3); treat that directory as read only.
   - "Run the suite" in a step means this command with that suite. "Run all tests" means `-only-testing:lociTests`.
   - If `xcrun simctl list devices booted` shows that simulator in use by another session, use `id=6FBB1C4C-6822-465D-8F43-6F71D75A219F` (iPhone 17 Pro Max, iOS 26.2).
   - The project uses synchronized folders: a new `.swift` file needs no `project.pbxproj` edit. Do not commit `project.pbxproj` changes.
-- **Lint:** `./scripts/format.sh --lint-only` from the worktree root, at the end of every task.
+- **Lint and fence:** at the end of every task from 1 to 12, run `./scripts/format.sh --lint-only` from the worktree root, then the fence check: `git diff --name-only 6b3c174 | grep -Fxf /Volumes/PortableSSD/Work/production/apps/Loci/.worktrees/phase3-issue-drafts/ios-livedayfiles.txt`, which must print nothing. "Lint" in a step means both.
+- **Lint cap:** `format.sh` runs `swiftlint --strict`, and `type_body_length` warns at 500 lines. New trip-turn code in `SearchSessionController.swift` goes in `extension SearchSessionController` blocks in the same file (`// MARK: - Trip turn`, `// MARK: - Trip recovery`): extensions do not count toward the cap and keep `private` access.
+- **Regression pins:** a test marked "regression pin" passes before the change on purpose. It guards today's behaviour and has no red step.
 - **No new dependency.**
 - **Copy:** the exact strings of design section 2. They live once, in `TripEditCopy` (Task 3); views and tests read them from there.
 - **Owner decisions (2026-12-04), binding here as on web:**
@@ -81,7 +84,7 @@ Work in `/Volumes/PortableSSD/Work/production/apps/Loci/.worktrees/ios-trip-edit
 | 5 | Search instead twice sends one search | Yes | `searchInstead()` is synchronous and guarded on `searchedInstead` | `searchInsteadTappedTwiceSendsOneSearch` (6) |
 | 6 | A pick on a deleted trip shows the error once and re-enables the rows | Yes | The failure becomes `.failed` notice; `pickedTripID` is cleared | `aPickOnADeletedTripShowsTheErrorOnceAndFreesTheRows` (6) |
 | 7 | `Aborted` at 2, 4, 8 s then surfaced; a drop before any answer offers Try again, same id | Yes | Injected `sleep`; `retry()` re-sends the stored envelope unchanged | `abortedIsRetriedAtTwoFourEightThenSurfaced`, `aDropBeforeAnyAnswerOffersTryAgainAndSendsNothing` (7); `tryAgainReusesTheIdIntentAndTrip` (6) |
-| 8 | Conflicts by code | Yes | `TripRPCError.isVersionConflict`; `TripStreamError` and `.limit` from code and header | `aConflictIsReadFromTheCode` (4); `typedErrorsComeFromTheCodeAndHeader` (1) |
+| 8 | Conflicts by code | Yes | `TripRPCError.isVersionConflict`; `TripStreamError` and `.limit` from code and header (a stream's header is in its trailers) | `aConflictIsReadFromTheCode` (4); `typedErrorsComeFromTheCodeAndHeader`, `theEditCapIsReadFromTheTrailers` (1) |
 | 9 | A complete-only capable turn must not overwrite the saved result or the search state | Yes. Today `finish()` would write an empty `result-<session>.bin` and delete the hotel report | Handled end skips `saveResult` and restores the prior state. A `complete` with `loadFromSession`, or on a resumed request, is never "handled" | `aCompleteOnlyTurnLeavesTheSavedResultAndThePageAlone`, `aLoadFromSessionCompleteIsNotAHandledTurn` (6) |
 | 10 | A drop after only `action_proposal` cards is an answer: no notice, no Try again | Yes | `TripTurn.hasCards` settles the turn quietly | `aDropAfterOnlyProposalsIsAnAnswer` (7) |
 
@@ -118,12 +121,12 @@ Implied by the design and rulings; each has a test in the task named.
 | `Features/Trips/Services/TripEditApplier.swift` (new) | `TripEditApplier`, `TripEditUndo`, `TripEditHighlights` | 4 |
 | `Features/Trips/UI/StopRow.swift` | `highlight` parameter | 4 |
 | `Features/Trips/UI/TripEditCardView.swift`, `TripPickCardView.swift`, `TripNoticeView.swift` (new) | The cards | 5 |
-| `Features/Trips/UI/TripActionCardView.swift`, `Features/Trips/Services/TripActionService.swift`, `Features/Trips/Model/TripActionsModel.swift` | `replace_plan`, re-plan limit | 5 |
+| `Features/Trips/UI/TripActionCardView.swift`, `Features/Trips/Services/TripActionService.swift`, `Features/Trips/Model/TripActionsModel.swift`, `Features/Stays/UI/HotelReportCard.swift` | `replace_plan`, re-plan limit | 5 |
 | `Features/Trips/UI/TripTurnCards.swift` (new) | The turn's cards for one surface | 8 |
 | `Features/Search/UI/SearchComposer.swift`, `Features/Search/UI/MultiCity/MultiCityResults.swift`, `Features/Trips/UI/TripPlannerSheet.swift`, `Features/Discover/UI/DiscoverView.swift`, `Features/Chat/UI/AssistantView.swift` | Mount points | 8 |
 | `Features/AskLoci/Model/AskLociController.swift`, `AskLociTurn.swift`, `Features/AskLoci/UI/AskLociCardView.swift`, `AskLociOverlay.swift` | Ask Loci | 9 |
 | `Features/Recents/Services/RecentsAPI.swift`, `Model/ActivityEntry.swift`, `Model/ActivityDestination.swift`, `UI/RecentsView.swift` | Recents | 10 |
-| `docs/ios/06-search.md`, `docs/ios/07-trips.md`, `CHANGELOG.md` | Docs of record | 11 |
+| `docs/ios/06-search.md`, `docs/ios/07-trips.md`, `docs/ios/15-recents.md`, the Ask Loci doc, `CHANGELOG.md` | Docs of record | 11 |
 | Task 13 only: `Features/Trips/UI/TripEditorView.swift`, `Features/Search/UI/SearchResultsView.swift`, `Features/Search/UI/Results/ResultsPage.swift`, `Features/LiveDay/Model/TripScreenModel.swift`, `Core/Analytics/Analytics.swift` | Highlights, refresh, events | 13 |
 | Tests: `TripEditWireTests.swift`, `TripEditTestSupport.swift`, `SearchControllerSeamTests.swift`, `TripTurnTests.swift`, `TripEditApplierTests.swift`, `TripEditCardTests.swift`, `TripTurnControllerTests.swift`, `TripTurnRecoveryTests.swift`, `TripTurnSurfaceTests.swift` (all new); `AskLociTurnTests.swift`, `AskLociControllerTests.swift`, `ActivityMappingTests.swift`, `ActivityDestinationTests.swift`, `TripActionsModelTests.swift` | | |
 
@@ -158,18 +161,25 @@ nonisolated enum TripStreamError: Error, Equatable, Sendable {
   case inFlight(String), editLimit(String)
   init?(_ error: ConnectError)       // nil for anything else
 }
+extension ChatStreamClient {
+  /// What a stream that ended with a non-ok code throws. Pure.
+  nonisolated static func streamError(code: Code, error: Error?, trailers: Trailers?, capable: Bool) -> Error
+}
 ```
+
+- **The quota reason of a stream arrives in the trailers.** connect-go writes an error's metadata into the end-stream message; connect-swift 1.2.3 decodes that error with empty metadata and hands the trailers over separately as the third element of `.complete`, which `run` drops today. So on `StreamChat` the reason is never on `ConnectError.metadata`.
+- `streamError` builds one `ConnectError(code:message:exception:details:metadata:)` whose metadata is the error's own merged with the trailers, keys lowercased. With `capable` true and `TripStreamError(merged)` non-nil it returns that; otherwise `APIError(connect: merged, fallback: "The search stopped.")`, today's mapping.
 
 - `request(from:resuming:)`: `capabilities` is `[.hotelComparison, .tripEdit]` when `envelope.surface != nil`, else `[.hotelComparison]`; `intent = .search` when `envelope.intent == "search"`. Both on resumes too.
 - `TripStreamError.init?`: `.aborted` gives `.inFlight(message ?? "Still working on your last message. Try again in a moment.")`; `.resourceExhausted` with `QuotaReason.editDaily` gives `.editLimit(message ?? "You've used today's AI edits. You can still edit the trip by hand, or try again tomorrow.")`.
-- `ChatStreamClient.run`: in the `.complete` branch, when `request.capabilities.contains(.tripEdit)` and `TripStreamError(connectError)` is non-nil, throw it. Everything else is unchanged.
+- `ChatStreamClient.run`: the `.complete` branch binds the trailers (`case let .complete(code, error, trailers)`) and, after its existing `.ok`, unauthenticated and `.canceled` checks, throws `Self.streamError(code: code, error: error, trailers: trailers, capable: request.capabilities.contains(.tripEdit))`.
 - `APIError(connect:)`: two new cases under `.resourceExhausted`, `edit_daily_limit` and `replan_daily_limit`, giving `.custom(error.message ?? <fallback>)`. The re-plan fallback is "You've used today's AI re-plans. Try again tomorrow." The existing reader is replaced by `QuotaReason.of`.
 
 - [ ] **Step 1: Write the failing tests**
 
 ```swift
 struct TripEditWireTests {
-  @Test func theProtoHasTheTripEditSymbols() {
+  @Test func theProtoHasTheTripEditSymbols() {   // regression pin
     #expect(Loci_Chat_ClientCapability.tripEdit.rawValue == 2)
     #expect(Loci_Chat_ChatIntent.search.rawValue == 2)
     #expect(Loci_Assistant_AssistantCapability.tripEdit.rawValue == 1)
@@ -199,6 +209,13 @@ struct TripEditWireTests {
     #expect(TripStreamError(ConnectError(code: .aborted, message: nil, exception: nil)) == .inFlight("Still working on your last message. Try again in a moment."))
     // metadata ["X-Loci-Quota-Reason": ["edit_daily_limit"]] -> .editLimit(server message, or the fallback copy)
     // .resourceExhausted with "free_daily_limit", and .failedPrecondition -> nil
+  }
+  @Test func theEditCapIsReadFromTheTrailers() {
+    let wire = ConnectError(code: .resourceExhausted, message: "m", exception: nil, details: [], metadata: [:])
+    let trailers: Trailers = ["X-Loci-Quota-Reason": ["edit_daily_limit"]]
+    #expect(ChatStreamClient.streamError(code: .resourceExhausted, error: wire, trailers: trailers, capable: true) as? TripStreamError == .editLimit("m"))
+    #expect(ChatStreamClient.streamError(code: .resourceExhausted, error: wire, trailers: trailers, capable: false) as? APIError == .custom("m"))   // today's mapping
+    #expect(ChatStreamClient.streamError(code: .aborted, error: nil, trailers: nil, capable: false) as? APIError == .conflict(nil))
   }
   @Test func theApplyPathKeepsTheLimitCopy() {
     // APIError(connect:) with replan_daily_limit and no message -> .custom("You've used today's AI re-plans. Try again tomorrow.")
@@ -235,13 +252,16 @@ init(
   session: @escaping @Sendable (String) async -> Loci_Chat_ChatSession? = SearchSessionController.liveSession,   // GetChatSession, nil on failure
   sleep: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
   capture: @escaping @MainActor (AnalyticsEvent, [String: Any]) -> Void = { Analytics.capture($0, $1) },
+  now: @escaping @MainActor () -> Date = Date.init,
   primesPush: Bool = true
 )
+func backgroundTimeExpired()   // was private; "also the tests' stand-in for iOS suspending the app" 
 func waitUntilIdle() async     // returns when no reader runs and no re-send or poll is pending (tests)
 
 // TripEditTestSupport.swift
+enum TripEditTestSupport {}                      // the `file_name` lint wants a type named after the file
 final class FakeChatStream: @unchecked Sendable {
-  enum Step { case event(Loci_Chat_StreamEvent), fail(any Error), hang }
+  enum Step { case event(Loci_Chat_StreamEvent), fail(any Error), hang }   // .hang ends when the reader is cancelled: onTermination finishes the continuation
   init(_ scripts: [[Step]])                      // one script per call, in order; a script with no .fail/.hang ends cleanly
   var requests: [Loci_Chat_ChatRequest] { get }  // every request opened
   var events: SearchSessionController.EventStream { get }
@@ -251,12 +271,14 @@ enum TripEvents {   // beside SearchStateTests' `Events`
   static func tripPick(_ candidates: [Loci_Chat_TripCandidate], message: String = "Which trip do you mean?", id: String) -> Loci_Chat_StreamEvent
   static func proposal(_ id: String, tripID: String, eventID: String) -> Loci_Chat_StreamEvent
   static func progress(_ stage: String, id: String) -> Loci_Chat_StreamEvent
-  static func payload(tripID: String = "t1", prior: Int64, applied: Int64, summary: String = "", added: [String] = [], changed: [String] = [], trip: Loci_Trip_TripDraft? = nil) -> Loci_Chat_TripEditPayload
+  static func payload(tripID: String = "t1", prior: Int64, applied: Int64, summary: String = "", added: [String] = [], changed: [String] = [],
+                      unresolved: [(query: String, city: String, day: Int32)] = [], awaitsOwner: Bool = false,
+                      trip: Loci_Trip_TripDraft? = nil) -> Loci_Chat_TripEditPayload
   static func trip(id: String = "t1", title: String = "Lisbon", version: Int64, stops: [(id: String, name: String, day: Int32)] = []) -> Loci_Trip_TripDraft
 }
 @MainActor struct ControllerHarness {
   let controller: SearchSessionController; let stream: FakeChatStream; let store: SearchStore
-  var slept: [Duration] { get }                  // what the injected sleep was asked for; it returns at once
+  var slept: [Duration] { get }                  // what the injected sleep was asked for; it returns at once and moves the harness clock forward by that much
   var notified: [SessionLink] { get }            // what the injected notify was asked to post
   var sessionReads: Int { get }                  // calls to the session seam
   var captured: [AnalyticsEvent] { get }         // what the injected capture was given
@@ -266,13 +288,14 @@ enum TripEvents {   // beside SearchStateTests' `Events`
 }
 ```
 
-- The `session` seam replaces the three direct `chat.getChatSession` calls (`checkServer`, `fetchStoredResult`, `state(for:)`). The `sleep` seam replaces the `Task.sleep` in `pollUntilFinished`. `primesPush: false` skips the `PushPrimer` task. The `capture` seam replaces the direct `Analytics.capture(.itineraryFinished, ...)` in `finish()`; `Analytics.swift` is fenced and its `capture` is live whenever the test host started analytics. The harness uses a fresh temp directory for `SearchStore`, recording `notify` and `capture` closures, and `primesPush: false`.
+- The `session` seam replaces the three direct `chat.getChatSession` calls (`checkServer`, `fetchStoredResult`, `state(for:)`). The `sleep` seam replaces the `Task.sleep` in `pollUntilFinished`. The `now` seam replaces `Date()` in `start` (`startedAt`), the poll deadline and `reconcileInBackground`; the harness's `now` is a clock that every `sleep` advances, so a poll with no answer reaches its deadline at once instead of spinning for ten real minutes.
+- Never call `waitUntilIdle()` while a `.hang` script is open: it does not return. `primesPush: false` skips the `PushPrimer` task. The `capture` seam replaces the direct `Analytics.capture(.itineraryFinished, ...)` in `finish()`; `Analytics.swift` is fenced and its `capture` is live whenever the test host started analytics. The harness uses a fresh temp directory for `SearchStore`, recording `notify` and `capture` closures, and `primesPush: false`.
 - Tests always call `start(..., useDefaultProfile: false)`, because the profile lookup is a network call.
 
 - [ ] **Step 1: Write the failing tests**
 
 ```swift
-@MainActor struct SearchControllerSeamTests {
+@MainActor struct SearchControllerSeamTests {   // all three are regression pins
   @Test func aScriptedSearchCompletesAsBefore() async throws {
     let h = ControllerHarness([[.event(Events.start("s1", domain: .accommodation)), .event(Events.hotels(["A"], id: "e1")), .event(Events.complete("s1", id: "e2"))]])
     try await h.controller.start(query: "hotels in Porto", useDefaultProfile: false)
@@ -289,6 +312,10 @@ enum TripEvents {   // beside SearchStateTests' `Events`
   }
   @Test func aDropWithNoSessionIsStillTheOldFailure() async throws {
     // script: [.fail(APIError.network("x"))], no surface -> status == .failed(...), requests.count == 1
+  }
+  @Test func aPollWithNoAnswerGivesUpAtTheDeadline() async throws {
+    // script: start("s1"), then .fail(APIError.network("x")); the session seam returns nil
+    // waitUntilIdle() returns; status == .failed("This search didn't finish. Try it again."); slept is not empty and is finite
   }
 }
 ```
@@ -354,7 +381,8 @@ nonisolated enum TripEditCopy {   // every string of design section 2, one const
   static func candidateLine(_ candidate: Loci_Chat_TripCandidate) -> String // "Lisbon · 3 days · Saved"; "Porto · 1 day · Draft"
   static func picked(_ title: String) -> String                          // "You picked Lisbon."
   static func replacePlan(_ action: Loci_Chat_ReplacePlanAction, summary: String) -> String
-  // plus the remaining fixed strings: titles, co-planner line, Undo lines, toast lines, Searched instead lines, limit fallbacks, replace-plan note and buttons
+  static let planReplaced = "Plan replaced."
+  // plus the remaining fixed strings: titles, the not-found lines, co-planner line, Undo lines, toast lines, Searched instead lines, limit fallbacks, replace-plan note and buttons
 }
 ```
 
@@ -402,7 +430,7 @@ struct TripTurnTests {
     #expect(edit.onlyTripEvents && edit.done)
   }
   @Test func aTurnWithOnlyCompleteShowsTheHandledLine() { /* fold complete -> showsHandledCopy, isVisible; TripEditCopy.handled == "That's already been handled." */ }
-  @Test func theCopyIsTheDesigns() { /* one #expect per fixed string of design section 2 */ }
+  @Test func theCopyIsTheDesigns() { /* one #expect per fixed string of design section 2, including "Couldn't find those places", "Nothing was changed.", "Couldn't find", "These weren't added. Check the spelling, or add them on the trip page." and "Plan replaced." */ }
 }
 ```
 
@@ -439,7 +467,7 @@ nonisolated enum StopHighlight: Equatable, Sendable { case added, changed }
 }
 
 @MainActor @Observable final class TripEditUndo {
-  enum Status: Equatable, Sendable { case idle, undoing, undone, stale, failed }
+  nonisolated enum Status: Equatable, Sendable { case idle, undoing, undone, stale, failed }   // nonisolated: the card layout compares it off the main actor
   static let shared = TripEditUndo()
   init(client: TripTrackingClient = .live, cache: LocalCache = .shared, toasts: ActionToastCenter = .shared,
        changes: TripListChanges = .shared, highlights: TripEditHighlights = .shared,
@@ -467,9 +495,9 @@ var highlight: StopHighlight? = nil
   - Success: `.undone`; write the returned trip to the cache; `refreshAll`, `bump`, `tripChanged()`; clear highlights; `toasts.show("Change undone")`.
   - `error.isVersionConflict` (ruling 8, code only): `.stale`; `toasts.show("This trip has changed since. Use History on the trip to go back.")`.
   - Anything else: `.failed`.
-- **`StopRow`:** with `highlight` set, a 2 pt ring in an existing colour (`Color.lociForest` for added, `Color.lociCoral` for changed; `LociTheme.swift` is fenced) and an accessibility value "Added by Loci" or "Changed by Loci". Nothing passes it before Task 13.
+- **`StopRow`:** with `highlight` set, a 2 pt ring in an existing colour (`Color.lociSuccess` for added, `Color.lociCoral` for changed; `lociForest` and `lociCoral` are the same value, and `LociTheme.swift` is fenced so no new token) and an accessibility value "Added by Loci" or "Changed by Loci". Nothing passes it before Task 13.
 
-- [ ] **Step 1: Write the failing tests** (the suite builds a `TripTrackingClient` whose `restoreVersion` and `list` are recording closures and whose other closures fail the test; a `LocalCache` in a temp directory; an `ActionToastCenter` with an instant sleep; fresh `TripListChanges` and `TripEditHighlights`)
+- [ ] **Step 1: Write the failing tests** (the suite builds a `TripTrackingClient` whose `restoreVersion` and `list` are recording closures and whose other closures fail the test; a `LocalCache` in a temp directory; an `ActionToastCenter` whose sleep never returns during the test (`{ _ in try await Task.sleep(for: .seconds(60)) }`, as `TripEditorTrackingTests` does: an instant sleep expires the toast at the test's first `await`); fresh `TripListChanges` and `TripEditHighlights`. The `list` closure records `await MainActor.run { changes.count }` into `countsAtList`)
 
 ```swift
 @MainActor struct TripEditApplierTests {
@@ -477,7 +505,7 @@ var highlight: StopHighlight? = nil
     // edit: prior 3, applied 4, added ["s1"], trip v4
     await applier.applied(edit)
     #expect(await cache.get(Loci_Trip_TripDraft.self, kind: .trip, id: "t1")?.value.version == 4)
-    #expect(log == ["list", "bump"])                    // "all" was fetched before the signal
+    #expect(countsAtList == [0] && changes.count == 1)  // "all" was fetched before the signal
     #expect(tripChangedCount == 1)
     #expect(highlights.kind(tripID: "t1", stopID: "s1") == .added)
     #expect(toasts.current?.message == "Trip updated" && toasts.current?.actionTitle == "Undo")
@@ -503,6 +531,7 @@ var highlight: StopHighlight? = nil
   }
   @Test func undoFromTheCardAndTheToastRestoresOnce() async {   // ruling 4
     await applier.applied(edit)
+    #expect(toasts.current?.actionTitle == "Undo")     // the toast path is really there
     async let card: Void = undo.undo(edit)
     async let toast: Void = toasts.performAction()
     _ = await (card, toast)
@@ -534,7 +563,7 @@ var highlight: StopHighlight? = nil
 
 **Files:**
 - Create: `Features/Trips/UI/TripEditCardView.swift`, `TripPickCardView.swift`, `TripNoticeView.swift`
-- Modify: `Features/Trips/UI/TripActionCardView.swift`, `Features/Trips/Services/TripActionService.swift`, `Features/Trips/Model/TripActionsModel.swift`
+- Modify: `Features/Trips/UI/TripActionCardView.swift`, `Features/Trips/Services/TripActionService.swift`, `Features/Trips/Model/TripActionsModel.swift`, `Features/Stays/UI/HotelReportCard.swift` (`addState`'s exhaustive switch: `.limited(text)` maps to `.failed(text)`)
 - Test: `TripEditCardTests.swift` (new), `TripActionsModelTests.swift`
 
 **Interfaces:**
@@ -563,27 +592,37 @@ struct TripPickCardView: View {
 struct TripNoticeView: View {
   init(notice: TripTurn.Notice, onRetry: @escaping () -> Void, onSearchInstead: (() -> Void)?)
 }
-// TripActionService.swift
-extension TripActionError.Kind { case limit }          // add the case to the enum
+// TripActionService.swift: add `case limit` to `TripActionError.Kind`, and its branch to `userMessage`
 // TripActionsModel.CardState
 case limited(String)                                   // a refused re-plan: the card stays, with the plans link
 // TripActionCardView
-static func confirmTitle(_ kind: Loci_Chat_TripAction.OneOf_Kind?) -> String   // "Replace plan" for .replacePlan, else today's
-static func dismissTitle(_ kind: Loci_Chat_TripAction.OneOf_Kind?, isSuggestion: Bool) -> String  // "Keep my plan" for .replacePlan
+nonisolated static func confirmTitle(_ kind: Loci_Chat_TripAction.OneOf_Kind?) -> String   // "Replace plan" for .replacePlan, else today's
+nonisolated static func dismissTitle(_ kind: Loci_Chat_TripAction.OneOf_Kind?, isSuggestion: Bool) -> String  // "Keep my plan" for .replacePlan
+// both are pure and `nonisolated`, because `TripEditCardTests` is a nonisolated suite
 ```
 
+- **`TripEditCardView`:** `offersSearch` is `onSearchInstead != nil`.
+- **`TripEditCardLayout.lines`**, per state, before the Undo and Searched-instead lines below are appended:
+
+  | State | Lines |
+  |---|---|
+  | `.failed` | `[summary]` (the server's message, else the fallback); the card has no separate title, `title == ""` |
+  | `.notFound` | title "Couldn't find those places"; the `unresolvedLine` of each place; "Nothing was changed."; the summary when it is not empty |
+  | `.unchanged` | `[summary]` |
+  | `.applied` | the trip title when set; the summary; "Added" and one `stopLine` per added stop, when any; "Changed" and one `stopLine` per changed stop, when any; when places were not found: "Couldn't find", one `unresolvedLine` each, then "These weren't added. Check the spelling, or add them on the trip page." |
+
 - **`TripEditCardLayout`** follows the table in design section 2, in this order of rules:
-  - `.failed`: title is `edit.summary` or the fallback; buttons `[.searchInstead]`.
+  - `.failed`: buttons `[.searchInstead]`.
   - `.notFound`: buttons `[.searchInstead, .openTrip]`. `.unchanged`: `[.openTrip, .searchInstead]`.
   - `.applied`: `[.openTrip, .undo, .searchInstead]`; `.undo` only when `edit.canUndo` and the status is `.idle` or `.failed`.
   - Undo status: `.undoing` adds "Undoing…"; `.undone` reads "Undone. Your trip is back to how it was." with `[.openTrip]` only; `.stale` adds the History line with `[.openTrip]`; `.failed` adds "Couldn't undo. Try again."
   - `awaitsOwner` adds the co-planner line and never `.undo`.
   - `searchedInstead` or `!offersSearch` removes `.searchInstead`. `searchedInstead` adds "Searched instead", and adds "Your trip keeps this change. Undo it if you didn't want it." only when `edit.canUndo` and the status is neither `.undone` nor `.stale`.
 - **`TripNoticeLayout`:** `.editLimit` gives `[.searchInstead, .plans]`; `.inFlight`, `.dropped` and `.failed` give `[.tryAgain]`. `.plans` is always present for `.editLimit` (owner decision).
-- **`TripPickCardView`:** rows are disabled while `isBusy` or once `pickedTripID` is set, and it keeps its own `@State` tapped guard so a double tap calls `onPick` once. With `pickedTripID` set it reads `TripEditCopy.picked(title)`.
+- **`TripPickCardView`:** rows are disabled by `isBusy || pickedTripID != nil` alone. It keeps no tapped guard of its own: a guard in view state would never reset, and after a failed pick the controller clears `pickedTripID` so the rows must work again (ruling 6). The controller's `pick` guard already stops a double send. With `pickedTripID` set it reads `TripEditCopy.picked(title)`.
 - **`TripActionError.init(_:fallback:)`:** check first, before the existing switch: `.resourceExhausted` with `QuotaReason.of(error) == QuotaReason.replanDaily` gives kind `.limit` and `message = error.message ?? "You've used today's AI re-plans. Try again tomorrow."`. `userMessage` for `.limit` is `message`.
 - **`TripActionsModel.apply`** and **`AskLociController.confirm`** (the latter in Task 9) set `.limited(error.message)` for kind `.limit`. `cards` keeps a limited card. Adding the case makes the compiler flag every exhaustive switch over `CardState`; treat `.limited` like `.failed` there (`grep -rn "CardState" loci/loci`).
-- **`TripActionCardView`:** `.limited(text)` shows the text and `Link("See Pro plans", destination: ProGate.pricingURL)`, and leaves Confirm enabled. For `.replacePlan` the body is `TripEditCopy.replacePlan(action, summary: proposal.summary)`, with "You can get your current plan back from History." under it, and the two button titles above.
+- **`TripActionCardView`:** `.limited(text)` shows the text and `Link("See Pro plans", destination: ProGate.pricingURL)`, and leaves Confirm enabled. For `.replacePlan` the body is `TripEditCopy.replacePlan(action, summary: proposal.summary)`, with "You can get your current plan back from History." under it, and the two button titles above. A `.replacePlan` card in state `.applied` reads "Plan replaced." (`TripEditCopy.planReplaced`). The planner's list filters applied cards out (`TripActionsModel.cards`), so that line shows in `TripTurnCards` and as the fallback note of Ask Loci's `settleCard` when the server sends no confirmation (Task 9).
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -594,6 +633,13 @@ struct TripEditCardTests {
     #expect(TripEditCardLayout(failed, undo: .idle, searchedInstead: false, offersSearch: true).buttons == [.searchInstead])
     #expect(TripEditCardLayout(notFound, undo: .idle, searchedInstead: false, offersSearch: true).buttons == [.searchInstead, .openTrip])
     #expect(TripEditCardLayout(unchanged, undo: .idle, searchedInstead: false, offersSearch: true).title == "Nothing to change")
+  }
+  @Test func theLinesAreTheDesigns() {
+    // notFound with one place and summary "s": lines == ["\"Pasteis de Belem\" in Lisbon, day 2", "Nothing was changed.", "s"], title "Couldn't find those places"
+    // applied (title "Lisbon", summary "Added 1 stop.", one added, one changed, one not found):
+    //   ["Lisbon", "Added 1 stop.", "Added", "Cafe A Brasileira · Day 1", "Changed", "LX Factory · Day 2", "Couldn't find", "\"X\"",
+    //    "These weren't added. Check the spelling, or add them on the trip page."]
+    // applied with nothing added, changed or missing: ["Lisbon", "Added 1 stop."]
   }
   @Test func undoneLeavesOnlyOpenTrip() { /* .undone: lines contain "Undone. Your trip is back to how it was."; buttons == [.openTrip] */ }
   @Test func aStaleTripPointsAtHistory() { /* .stale: the History sentence of design section 2; buttons == [.openTrip] */ }
@@ -618,6 +664,7 @@ struct TripEditCardTests {
     #expect(TripActionCardView.confirmTitle(.replacePlan(.init())) == "Replace plan")
     #expect(TripActionCardView.dismissTitle(.replacePlan(.init()), isSuggestion: false) == "Keep my plan")
     // replacePlan(dayCount 3, stopCount 12, summary "") == "Replace your plan with this: 3 days, 12 stops."
+    #expect(TripEditCopy.planReplaced == "Plan replaced.")
   }
 }
 // TripActionsModelTests
@@ -647,7 +694,7 @@ private(set) var tripTurn: TripTurn?
 var currentSurface: TripTurnSurface? { get }       // the surface of the current or last request
 init(/* Task 2 */, applied: @escaping @MainActor (TripEditModel) async -> Void = { await TripEditApplier.live.applied($0) })
 func start(query: String, /* existing */ tripId: String? = nil, surface: TripTurnSurface? = nil) async throws
-func searchInstead()                               // synchronous
+@discardableResult func searchInstead() -> Bool    // synchronous; false when it was a no-op
 func pick(tripID: String)                          // synchronous
 func retry()                                       // synchronous
 nonisolated struct FinishPlan: Equatable, Sendable { var savesResult, countsItinerary, promptsReview, notifies: Bool }
@@ -655,7 +702,7 @@ nonisolated static func finishPlan(handled: Bool, completed: Bool, hasResult: Bo
 ```
 
 - **`start` with a surface** makes a new `TripTurn(requestId:text:surface:)` (replacing any old one) and stores `surface` on the envelope. Without a surface it sets `tripTurn = nil`. Either way it also remembers `prior`: the current `state` when `sessionId != nil`, `state.sessionId == sessionId` and the state is not active; else nil.
-- **`receive`**, when the envelope has a surface: `tripTurn.fold(event)` first, then `envelope.tripOnly = turn.onlyTripEvents && turn.received > 0` (saved with the envelope), then the existing reduce. A `tripEdit` whose model is `.applied` calls `applied(model)`.
+- **`receive`**, when the envelope has a surface: `tripTurn.fold(event)` first, then `envelope.tripOnly = turn.onlyTripEvents && turn.received > 0` (saved with the envelope), then the existing reduce. A `tripEdit` whose model is `.applied` calls `applied(model)` as the **last** statement of `receive`, after the reduce and the envelope save: `applied` awaits a network read, and a `start()` during it must not find an old event still waiting to be reduced into the new search.
 - **Handled end.** A `complete` is handled when all hold: the envelope has a surface, the request was sent without a resume token, `turn.onlyTripEvents`, and `!complete.loadFromSession`. Then:
   - `state = prior ?? SearchState()`, `startedLink` untouched;
   - the envelope is marked finished and cleared from disk; the background task ends;
@@ -666,6 +713,7 @@ nonisolated static func finishPlan(handled: Bool, completed: Bool, hasResult: Bo
   - `pick(tripID:)`: needs `tripTurn`, `pickedTripID == nil`. Sets `pickedTripID`, `turn.begin(requestId: new)`, envelope: new id, `tripId = tripID`, `tripOnly = nil`, `lastEventId = nil`.
   - `retry()`: needs a notice of `.inFlight`, `.dropped` or `.failed`. Calls `turn.begin(requestId:)` with the **same** id and re-sends the envelope with the same id, intent and trip id (web P2), after setting `tripOnly = nil` and `lastEventId = nil`.
   - All three clear `tripOnly` and `lastEventId` because a foreground `resume` decides from the stored envelope.
+  - Each continuation also sets `finished = false`, `notified = false` and `startedAt = now()`, then `store.save(envelope)` before opening the stream. The handled end left the envelope finished and off disk; without this the continuation's search would skip `finish()` (no saved result, no `itineraryFinished`, no notification, a background task never ended), could not be resumed after a suspension, and would poll against a stale start time.
   - Each sets a fresh streaming `state` the way `start` does (keeping `prior`) and opens `request(from: envelope, resuming: false)`.
 - **A failure on a turn that already shows cards.** When the envelope has a surface, `turn.onlyTripEvents`, and `turn.hasCards`, a thrown error that is not a `TripStreamError` and not a network drop (Task 7 owns those), or an `error` event, becomes `notice = .failed(error.userMessage)`, clears `pickedTripID` when this request was a pick, restores `state = prior ?? SearchState()` and finishes like a handled end. It never sets `.failed` on the search state, because the results page's `FailureRail` offers "Run the search again", a charged search without the capability. With no cards yet, the failure takes today's path unchanged.
 - The Search-instead-from-a-panel case navigates like any search once `start` arrives (web P11, accepted there for the dashboard): the "Searched instead" card is then not seen on Discover or the Ask Loci tab. Record it in the pull request.
@@ -705,6 +753,8 @@ nonisolated static func finishPlan(handled: Bool, completed: Bool, hasResult: Bo
     #expect(try Data(contentsOf: resultURL) == before)
     #expect(h.controller.state.hotels.count == 1)
     #expect(h.controller.tripTurn?.showsHandledCopy == true)
+    #expect(h.captured.count == 1)                       // the first search only: finish() did not run again on the state put back
+    // no assert on `notified`: it depends on the live PushRegistration read
   }
   @Test func aLoadFromSessionCompleteIsNotAHandledTurn() async throws {   // ruling 9, the other side
     // a stored envelope {sessionId "s1", lastEventId "e2", surface .discover, tripOnly false}; sceneDidBecomeActive() resumes it;
@@ -712,6 +762,11 @@ nonisolated static func finishPlan(handled: Bool, completed: Bool, hasResult: Bo
     #expect(h.stream.requests[0].resumeToken == "e2")
     #expect(h.controller.state.status == .completed && h.controller.state.itinerary != nil)
     #expect(h.controller.state.sessionId == "s1")        // not put back to an empty state as a handled turn would be
+    // and without a resume, so the loadFromSession clause is what decides: a fresh controller,
+    // start(query: "more", sessionId: "s1", useDefaultProfile: false, surface: .results(sessionId: "s1")) streaming one complete built inline
+    // with complete.sessionID = "s1" and complete.loadFromSession = true (Events.complete has no such parameter); the session seam returns an itinerary
+    #expect(fresh.controller.state.status == .completed && fresh.controller.state.sessionId == "s1")
+    #expect(FileManager.default.fileExists(atPath: fresh.store.directory.appending(path: "result-s1.bin").path))
   }
   @Test func aSearchFromACapableBoxIsStillASearch() async throws {
     // [start("s1"), hotels, complete], surface: .discover -> status .completed, startedLink set, result saved, tripTurn?.isVisible == false
@@ -726,7 +781,7 @@ nonisolated static func finishPlan(handled: Bool, completed: Bool, hasResult: Bo
     #expect(h.controller.tripTurn?.searchedInstead == true && h.controller.tripTurn?.edit != nil)
   }
   @Test func searchInsteadTappedTwiceSendsOneSearch() async throws {   // ruling 5
-    h.controller.searchInstead(); h.controller.searchInstead(); await h.controller.waitUntilIdle()
+    #expect(h.controller.searchInstead()); #expect(!h.controller.searchInstead()); await h.controller.waitUntilIdle()
     #expect(h.stream.requests.count == 2)
   }
   @Test func aPickResendsTheMessageWithTheTrip() async throws {
@@ -749,8 +804,29 @@ nonisolated static func finishPlan(handled: Bool, completed: Bool, hasResult: Bo
     #expect(h.stream.requests[2].requestID == h.stream.requests[1].requestID)
     #expect(h.stream.requests[2].intent == .search && h.stream.requests[2].tripID.isEmpty)
   }
-  @Test func aReplayedEditIsHandedToTheApplierWithTheSameKey() async throws { /* [tripEdit, complete] then retry-style replay: applied keys are equal */ }
-  @Test func aRequestWithoutASurfaceBehavesAsToday() async throws {
+  @Test func aReplayedEditIsHandedToTheApplierWithTheSameKey() async throws {
+    // scripts: [tripEdit(id: "e1"), Events.error("boom", id: "e2")] (a card is showing, so the error is a .failed notice), [tripEdit(id: "e9"), complete]
+    h.controller.retry(); await h.controller.waitUntilIdle()
+    let r1 = h.stream.requests[0].requestID
+    #expect(h.applied.map(\.key) == [r1, r1] && h.stream.requests[1].requestID == r1)
+  }
+  @Test func searchInsteadFinishesAsASearch() async throws {
+    // scripts: [tripEdit, complete], [start("s2", domain: .accommodation), hotels, complete("s2")]
+    #expect(h.controller.searchInstead()); await h.controller.waitUntilIdle()
+    #expect(FileManager.default.fileExists(atPath: h.store.directory.appending(path: "result-s2.bin").path))
+    #expect(h.captured == [.itineraryFinished] && h.store.loadEnvelope() == nil)
+  }
+  @Test func aContinuationIsOnDiskWhileItRuns() async throws {
+    // scripts: [tripPick, complete], [.hang]; pick(tripID: "t2"); do not wait
+    // h.store.loadEnvelope(): finished == false, notified == false, tripId == "t2", a new requestId, startedAt == the harness clock's now
+    // then h.controller.stop() so the hang ends
+  }
+  @Test func aSearchInsteadNamesItsSession() async throws {
+    // scripts: [tripEdit, complete], [start("s2", domain: .general), complete]; after the handled turn startedLink == nil
+    h.controller.searchInstead(); await h.controller.waitUntilIdle()
+    #expect(h.controller.startedLink?.sessionId == "s2")
+  }
+  @Test func aRequestWithoutASurfaceBehavesAsToday() async throws {   // regression pin
     // no surface, stream [proposal, complete]: tripTurn == nil, state.status == .completed, state.proposals.count == 1
   }
 }
@@ -788,10 +864,11 @@ Every rule below applies only when the envelope has a surface. Without one, each
 | same | `turn.received == 0`, no session | `notice = .dropped(TripEditCopy.dropped)`, settle. Nothing is re-sent (ruling 7). |
 | same | `turn.received == 0`, with a session | One `checkServer` (it completes the search if the session has a result newer than the start); if it finds none, `notice = .dropped(...)`, settle. **Owner decision (2026-12-04), drop in a continued session:** one free session read, then "Try again". Web shows the notice at once; iOS does not copy that. |
 | same | a search event has arrived (`!turn.onlyTripEvents`) | Today's path: `.detached`, poll or resume (ruling 2). |
-| `resume` (foreground) | `envelope.tripOnly == true` | Re-send without a token, as above. Never `resumeToken` (Review Focus 1). If the app was relaunched, the turn is rebuilt from the envelope (`requestId`, `query`, `surface`) and the replay fills it. |
+| `resume` (foreground) | `envelope.tripOnly == true`, with or without a session | Re-send without a token, as above. Never `resumeToken` (Review Focus 1). If the app was relaunched, the turn is rebuilt from the envelope (`requestId`, `query`, `surface`) and the replay fills it. |
 | `resume` | no event yet (`lastEventId == nil`) | The two `received == 0` rows above, replacing "The search was interrupted before it started." for a capable request. |
 | `reconcileInBackground` | `tripOnly == true`, or no event yet | Return `true` and do nothing: no failure state, no notification, the envelope stays for the foreground. |
 
+- **In `resume`, the capable rows run before the existing `sessionId == nil` guard.** An edit typed on Discover or the Ask Loci tab has no session (a handled turn sends no `start`), and today's guard would fail it as "interrupted before it started".
 - **The rows test this request's events, never `hasCards`.** A continuation carries the earlier cards, so `hasCards` is true for a "Search instead" that has received nothing. Re-sending that automatically would be a second charged search, because the server ignores the request id of a search. With `received == 0` it gets the "Try again" rows.
 - An automatic re-send (the Aborted retry or the re-send after a drop) does not reset `received`, `onlyTripEvents` or `tripOnly`: the request is the same one. Only `TripTurn.begin(requestId:)` resets them.
 - "Settle" is the handled end of Task 6: `state = prior ?? SearchState()`, envelope finished and cleared from disk but kept in memory for `retry()`.
@@ -801,7 +878,7 @@ Every rule below applies only when the envelope has a surface. Without one, each
 
 ```swift
 @MainActor struct TripTurnRecoveryTests {
-  @Test func theWaitsArePinned() {
+  @Test func theWaitsArePinned() {   // regression pin of the two constants
     #expect(SearchSessionController.inFlightWaits == [.seconds(2), .seconds(4), .seconds(8)])
     #expect(SearchSessionController.resendWaits == [.seconds(2), .seconds(4)])
   }
@@ -831,7 +908,8 @@ Every rule below applies only when the envelope has a surface. Without one, each
   }
   @Test func foregroundingDuringASearchInsteadWithNoEventYetSendsNothing() async throws {
     // scripts: [tripEdit, complete], [.hang]; searchInstead(); the stored envelope now has tripOnly == nil and lastEventId == nil
-    // simulate the suspension (sceneDidEnterBackground, then the reader cancelled), then sceneDidBecomeActive()
+    // suspend as iOS does: sceneDidEnterBackground(), backgroundTimeExpired() (it cancels the reader, which ends the .hang),
+    // then sceneDidBecomeActive() and only now waitUntilIdle()
     #expect(h.stream.requests.count == 2 && h.controller.tripTurn?.notice == .dropped(TripEditCopy.dropped))
   }
   @Test func aDropBeforeAnyAnswerInASessionReadsTheSessionOnce() async throws {
@@ -863,13 +941,19 @@ Every rule below applies only when the envelope has a surface. Without one, each
     #expect(h.stream.requests.count == 1 && h.stream.requests[0].resumeToken.isEmpty && h.stream.requests[0].requestID == "r1")
     #expect(h.controller.tripTurn?.edit != nil)
   }
+  @Test func foregroundingAfterADiscoverEditResendsWithoutAToken() async throws {
+    // envelope {no session, requestId "r1", lastEventId "e1", surface .discover, tripOnly true}; script [tripEdit, complete]; sceneDidBecomeActive()
+    #expect(h.stream.requests.count == 1 && h.stream.requests[0].resumeToken.isEmpty && h.stream.requests[0].requestID == "r1")
+    #expect(h.controller.tripTurn?.edit != nil && h.controller.state.failureMessage == nil)
+  }
   @Test func foregroundingAfterASearchEventStillResumes() async throws {
-    // envelope {sessionId "s1", lastEventId "e2", surface .discover, tripOnly false} -> requests[0].resumeToken == "e2"
+    // envelope {sessionId "s1", lastEventId "e2", surface .discover, tripOnly false}; script [complete("s1", id: "e3")]
+    // -> requests[0].resumeToken == "e2", status == .completed
   }
   @Test func aBackgroundRefreshLeavesATripTurnAlone() async throws {
     // envelope {sessionId "s1", lastEventId "e1", surface, tripOnly true}: reconcileInBackground() == true, notified.isEmpty, the envelope is still in the store
   }
-  @Test func withoutASurfaceAbortedIsTodaysFailure() async throws {
+  @Test func withoutASurfaceAbortedIsTodaysFailure() async throws {   // regression pin
     // no surface, [.fail(APIError.conflict("x"))] -> status .failed, requests.count == 1, slept.isEmpty
   }
 }
@@ -895,7 +979,9 @@ Every rule below applies only when the envelope has a surface. Without one, each
 
 ```swift
 struct TripTurnCards: View {
-  init(surface: TripTurnSurface, showsProposals: Bool = true, pageQuery: String? = nil, onSearchStarted: @escaping () -> Void = {})
+  init(surface: TripTurnSurface, showsProposals: Bool = true, pageQuery: String? = nil,
+       onOpenTrip: ((String) -> Void)? = nil,          // nil: AppRouter.shared.open(.trip(id:))
+       onSearchStarted: @escaping () -> Void = {})
   /// The traveller's words to show as a user bubble above the cards; nil when the page already shows them.
   nonisolated static func typedText(_ turn: TripTurn, pageQuery: String?) -> String?
   nonisolated static func turn(_ turn: TripTurn?, for surface: TripTurnSurface) -> TripTurn?   // the turn when it is this surface's and isVisible
@@ -905,26 +991,26 @@ struct TripTurnCards: View {
 var tripSurface: TripTurnSurface = .discover
 nonisolated static func surface(sessionId: String?, tripSurface: TripTurnSurface) -> TripTurnSurface   // .results(sessionId:) when sessionId is set
 /// The next value of `awaitingStart`, given the last thing that happened to the composer.
-enum StartWait { case sent, searchInstead, started, stoppedStreaming }
-nonisolated static func awaitsStart(_ current: Bool, after change: StartWait) -> Bool   // sent, searchInstead -> true; started, stoppedStreaming -> false
+nonisolated enum StartWait: Equatable, Sendable { case sent, searchInstead, started, stoppedStreaming, failedToStart }
+nonisolated static func awaitsStart(_ current: Bool, after change: StartWait) -> Bool   // sent, searchInstead -> true; started, stoppedStreaming, failedToStart -> false
 // TripPlannerSheet
 nonisolated static func isOurs(surface: TripTurnSurface?, runningTripId: String?, tripId: String) -> Bool
 nonisolated static func adopts(_ edit: TripEditModel?, tripId: String) -> Loci_Trip_TripDraft?
 ```
 
 - **`TripTurnCards`** reads `SearchSessionController.shared.tripTurn` and draws, in order: the typed-text user bubble (results pages only, see the owner decision below), the edit card, the pick card, the notice, the proposal cards in server order (when `showsProposals`), then `TripEditCopy.handled` when `showsHandledCopy`.
-  - Search instead calls `onSearchStarted()` and then `controller.searchInstead()`. Pick calls `controller.pick(tripID:)`. Try again calls `controller.retry()`. `isBusy` for the pick card is `controller.state.isActive`.
-  - Open trip is `AppRouter.shared.open(.trip(id:))`, which compiles before and after live-day.
+  - Search instead calls `controller.searchInstead()`, and `onSearchStarted()` only when that returns true, so a no-op tap does not leave the composer waiting for a start. Pick calls `controller.pick(tripID:)`. Try again calls `controller.retry()`. `isBusy` for the pick card is `controller.state.isActive`.
+  - Open trip calls `onOpenTrip` when given, else `AppRouter.shared.open(.trip(id:))`, which compiles before and after live-day.
   - A proposal card applies with `TripActionsModel.forTrip(proposal.tripID).applyReadingVersion(...)` reading `TripAPI.trip(id:)`'s version, then `AskLociController.shared.tripChanged()`: the pattern of `ChatHotelReportCard.apply` (`Features/Stays/UI/HotelReportCard.swift:154-159`). `isSuggestion` is `turn.edit?.awaitsOwner == true`.
-  - `proposals(_:stayProposalID:)` leaves out the hotel report's own proposal, which the report card already draws.
-- **`SearchComposer`:** passes `surface: Self.surface(sessionId:tripSurface:)` to `controller.start`. The body becomes a `VStack` with `TripTurnCards(surface:onSearchStarted: { awaitingStart = true })` above the field, shown only when `sessionId == nil` (a results page draws its turn in the transcript). Add `.onChange(of: controller.state.isActive) { _, active in if !active { awaitingStart = Self.awaitsStart(awaitingStart, after: .stoppedStreaming) } }`, so a handled turn does not leave `awaitingStart` set for a later, unrelated `startedLink`. Every write of `awaitingStart` goes through `awaitsStart`.
+  - `proposals(_:stayProposalID:)` leaves out the hotel report's own proposal, which the report card already draws. The id passed is `controller.state.stayProposal?.id`.
+- **`SearchComposer`:** passes `surface: Self.surface(sessionId:tripSurface:)` to `controller.start`. The body becomes a `VStack` with `TripTurnCards(surface:onSearchStarted: { awaitingStart = true })` above the field, shown only when `sessionId == nil` (a results page draws its turn in the transcript). Add `.onChange(of: controller.state.isActive) { _, active in if !active { awaitingStart = Self.awaitsStart(awaitingStart, after: .stoppedStreaming) } }`, so a handled turn does not leave `awaitingStart` set for a later, unrelated `startedLink`. Every write of `awaitingStart` goes through `awaitsStart`, the two catch blocks of `start()` included (`.failedToStart`).
 - **`AssistantView`:** its composer passes `tripSurface: .assistant`. `DiscoverView` needs no change (the default). `SearchResultsView` needs no change: its composer has a `sessionId`.
 - **`MultiCityResults`:** `TripTurnCards(surface: .results(sessionId: state.sessionId ?? ""), pageQuery: state.query)` above the existing content, when `state.sessionId` is set. This covers both a live page and one restored from disk.
 - **`TripPlannerSheet`:**
   - `send()` passes `surface: .planner(tripId: trip.id)`.
   - `isOurs` becomes `Self.isOurs(surface: controller.currentSurface, runningTripId: controller.currentTripId, tripId: trip.id)`: when the request has a surface, true only for `.planner(tripId: trip.id)`; when it has none, today's rule (the running trip id is this trip's). A pick of this trip made from Discover has this trip's id and is not the planner's.
-  - `TripTurnCards(surface: .planner(tripId: trip.id), showsProposals: false)` above its card list; its own list keeps drawing the proposals. `collect()` also collects `controller.tripTurn?.proposals` when the turn is this surface's, because a handled turn puts the search state back.
-  - `.onChange(of: controller.tripTurn?.edit)`: `if let next = Self.adopts(edit, tripId: trip.id) { onTripChanged(next) }`. `adopts` returns the edit's trip only for an `.applied` edit on this trip.
+  - `TripTurnCards(surface: .planner(tripId: trip.id), showsProposals: false, onOpenTrip: { id in dismiss(); if id != trip.id { AppRouter.shared.open(.trip(id: id)) } })` above its card list. The sheet already sits on the trip, and `AppRouter.open` would push the same trip again under it; this is what the sheet's hotel card does (`TripPlannerSheet.swift:122-126`). Its own list keeps drawing the proposals. `collect()` also collects `controller.tripTurn?.proposals` when the turn is this surface's, because a handled turn puts the search state back.
+  - `.onChange(of: controller.tripTurn?.edit)`: `if let next = Self.adopts(edit, tripId: trip.id) { onTripChanged(next) }`. `adopts` returns the edit's trip only for an `.applied` edit on this trip. A replay carries the trip as it is now, so after an Undo a replayed edit hands the restored trip to `onTripChanged`; that is harmless and intended.
   - Add `.actionToastHost()` to the sheet's `NavigationStack`.
   - Update the type's doc comment: an edit can now change the trip without a tap.
 - Inside `MultiCityResults` the cards sit in the transcript's agent bubble, so a card bubble is nested there. Check it in Task 11's manual pass; if it reads badly, draw the cards with a plain background on that surface only.
@@ -981,21 +1067,16 @@ struct TripTurnSurfaceTests {
     waiting = SearchComposer.awaitsStart(waiting, after: .searchInstead)
     #expect(waiting)                                                           // the search's start pushes its page
     #expect(!SearchComposer.awaitsStart(waiting, after: .started))             // once
+    #expect(!SearchComposer.awaitsStart(true, after: .failedToStart))
   }
 }
-// TripTurnControllerTests, added here
-@Test func aSearchInsteadNamesItsSession() async throws {
-  // scripts: [tripEdit, complete], [start("s2", domain: .general), complete]; after the handled turn startedLink == nil
-  h.controller.searchInstead(); await h.controller.waitUntilIdle()
-  #expect(h.controller.startedLink?.sessionId == "s2")
-}
+
 ```
 
 - [ ] **Step 2: Run `TripTurnSurfaceTests`.** Expected: FAIL to compile.
 - [ ] **Step 3: Implement `TripTurnCards` and the four mount points.**
 - [ ] **Step 4: Run all tests.** Expected: PASS.
-- [ ] **Step 5: Confirm the fence.** `git diff --name-only 6b3c174 | grep -Fxf /Volumes/PortableSSD/Work/production/apps/Loci/.worktrees/phase3-issue-drafts/ios-livedayfiles.txt`. Expected: no output.
-- [ ] **Step 6: Lint, then commit** `feat(search): show a trip edit where it was typed`.
+- [ ] **Step 5: Lint (with the fence check), then commit** `feat(search): show a trip edit where it was typed`.
 
 ---
 
@@ -1014,7 +1095,9 @@ struct TripTurnSurfaceTests {
 - `AskLociController.run` calls `applied(model)` for a `tripEdited` event, outside the reducer.
 - `AskLociCardView` draws `.tripEdit` with `TripEditCardView(edit:onSearchInstead: nil, onOpenTrip:)`; Open trip closes the overlay, then `AppRouter.shared.open(.trip(id:))`.
 - `confirm` sets `cardStates[id] = .limited(error.message)` for a `TripActionError` of kind `.limit`; the card stays.
-- `AskLociOverlay` adds `.actionToastHost()`, because it is drawn above the tab bar's toast.
+- `AskLociOverlay` adds `.actionToastHost()` inside its `if controller.isOpen` branch (on the panel content), because the open overlay is drawn above the tab bar's toast. Not on the root: the overlay is always mounted, and a host there would draw a second toast over the tab bar's while it is closed. While it is open the tab bar's copy shows dimmed through the backdrop; that is accepted (Task 11 checks it).
+- `confirm`'s note for a confirmed `.replacePlan` card with an empty server confirmation is `TripEditCopy.planReplaced` in place of "Done.".
+- Every test here that feeds a `tripEdited` event injects `applied`: the default reaches `TripEditApplier.live` and so production.
 - An Ask Loci request has no request id, so a re-asked edit spends a second unit (design risk 11). Nothing to build.
 
 - [ ] **Step 1: Write the failing tests**
@@ -1030,7 +1113,8 @@ struct TripTurnSurfaceTests {
 }
 // AskLociControllerTests
 @Test func theRequestSaysThisBuildDrawsTripEdits() async { /* the fake service's recorded request: capabilities == [.tripEdit] */ }
-@Test func anAppliedEditIsHandedToTheApplierOnce() async { /* stream [tripEdited, done] -> applied.map(\.key) == ["t1:4"] */ }
+@Test func anAppliedEditIsHandedToTheApplierOnce() async { /* stream [tripEdited, done], `applied` injected -> applied.map(\.key) == ["t1:4"] */ }
+@Test func aConfirmedReplacePlanSaysSo() async { /* a .replacePlan card confirmed, empty confirmation -> the note reads "Plan replaced." */ }
 @Test func aRefusedRePlanKeepsTheCardWithTheLimitCopy() async {
   // confirm throws TripActionError(kind: .limit, message: "You've used today's AI re-plans. Try again tomorrow.")
   // state(ofCard:) == .limited(that message); the turn still holds the card
@@ -1057,7 +1141,7 @@ struct TripTurnSurfaceTests {
 - `ActivityFeed.entry`: kind `.tripEdit` gives `detail = "trip"` and `tripId = interaction.tripID`. The label is the server's description, unchanged. An empty kind is still `.prompt`.
 - `ActivityDestination.init?`: `.tripEdit` gives `.trip(id: entry.tripId)`, or nil when the id is empty.
 - `ActivityBadge`: `.tripEdit` is `("pencil", "Trip edit")`. **Owner decision (2026-12-04), badge word:** "Trip edit".
-- `RecentsView`: a row whose destination is `.trip(id)` is a `Button` that calls `AppRouter.shared.open(.trip(id: id))`, not a `NavigationLink`, so it opens whatever the trip route is before and after live-day. `ActivityDestinationView`'s switch gets the case too (an `EmptyView`; it is not reached).
+- `RecentsView`: a row whose destination is `.trip(id)` is a `Button` that calls `AppRouter.shared.open(.trip(id: id))`, not a `NavigationLink`, so it opens whatever the trip route is before and after live-day. `ActivityDestinationView`'s switch gets the case too (an `EmptyView`; it is not reached). `AppRouter.open` switches to the Calendar tab to show the trip; record that in the pull request.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -1068,7 +1152,7 @@ struct TripTurnSurfaceTests {
   // metadata ["kind": "trip_edit"], tripID "t1", description "Edited Lisbon · 3 days"
   #expect(entry.kind == .tripEdit && entry.tripId == "t1" && entry.label == "Edited Lisbon · 3 days")
 }
-@Test func aRowWithNoKindIsStillAPrompt() { /* interactionType .editTrip but no metadata kind -> .prompt */ }
+@Test func aRowWithNoKindIsStillAPrompt() {   // regression pin /* interactionType .editTrip but no metadata kind -> .prompt */ }
 @Test func theTripEditsChipFilters() { /* ActivityFilter.apply(entries, typeId: "trip-edit", query: "") returns only the trip edit */ }
 // ActivityDestinationTests
 @Test func aTripEditOpensItsTrip() { #expect(ActivityDestination(tripEditEntry) == .trip(id: "t1")) }
@@ -1102,9 +1186,10 @@ Each step records its result in the pull request description.
   - background the app during an edit, return: the card appears and no search is charged;
   - Recents lists the edit and a tap opens the trip;
   - a follow-up edit on a results page shows the typed words as a user bubble above the card, once (not twice while the turn runs, and not on Discover, the Ask Loci tab or the planner);
-  - the nested bubbles in the results transcript read acceptably.
+  - the nested bubbles in the results transcript read acceptably;
+  - with the Ask Loci overlay open, the toast shows once on the panel (the dimmed copy under the backdrop is accepted), and with it closed there is one toast, not two.
   - This pass also covers the simulator pass that loci-ios#129 never had (design risk 10): open, rename, keep and restore a trip once.
-- [ ] **Step 5: Docs.** Add a "Trip edits" section to `docs/ios/06-search.md` (surfaces, the handled turn, re-send versus resume) and to `docs/ios/07-trips.md` (the applier, Undo, highlights store), and a line under the next version in `CHANGELOG.md` in its existing style.
+- [ ] **Step 5: Docs.** Add a "Trip edits" section to `docs/ios/06-search.md` (surfaces, the handled turn, re-send versus resume, the JSON dependency of Step 1) and to `docs/ios/07-trips.md` (the applier, Undo, highlights store); add the trip-edit row, chip and tap to `docs/ios/15-recents.md`; add the edited-trip card and the capability to the Ask Loci doc (find it with `grep -ril "ask loci" docs/ios`); and a line under the next version in `CHANGELOG.md` in its existing style.
 - [ ] **Step 6: Run all tests and lint. Commit** `docs(ios): trip edits`.
 
 ---
