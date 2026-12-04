@@ -45,17 +45,54 @@ import UIKit
   private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
   private var isForeground = true
 
-  private let store: SearchStore
-  private let streams: ChatStreamClient
-  private let notifier: SearchNotifier
-  private let chat = Loci_Chat_ChatServiceClient(client: ConnectTransport.shared.protocolClient)
-  private let profiles = Loci_Profile_ProfileServiceClient(client: ConnectTransport.shared.protocolClient)
+  /// Opens one `StreamChat` call. The live one is `ChatStreamClient`; tests script it.
+  typealias EventStream = @Sendable (Loci_Chat_ChatRequest) -> AsyncThrowingStream<Loci_Chat_StreamEvent, Error>
 
-  init(store: SearchStore = SearchStore(), streams: ChatStreamClient = ChatStreamClient(), notifier: SearchNotifier = SearchNotifier()) {
+  private let store: SearchStore
+  private let events: EventStream
+  private let notify: @Sendable (SessionLink, Bool, String) async -> Void
+  private let readSession: @Sendable (String) async -> Loci_Chat_ChatSession?
+  private let sleep: @Sendable (Duration) async -> Void
+  private let capture: @MainActor (AnalyticsEvent, [String: Any]) -> Void
+  private let now: @MainActor () -> Date
+  private let primesPush: Bool
+
+  init(
+    store: SearchStore = SearchStore(),
+    events: @escaping EventStream = { ChatStreamClient().events($0) },
+    notify: @escaping @Sendable (SessionLink, Bool, String) async -> Void = { await SearchNotifier().post(link: $0, succeeded: $1, query: $2) },
+    session: @escaping @Sendable (String) async -> Loci_Chat_ChatSession? = SearchSessionController.liveSession,
+    sleep: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
+    capture: @escaping @MainActor (AnalyticsEvent, [String: Any]) -> Void = { Analytics.capture($0, $1) },
+    now: @escaping @MainActor () -> Date = Date.init,
+    primesPush: Bool = true
+  ) {
     self.store = store
-    self.streams = streams
-    self.notifier = notifier
+    self.events = events
+    self.notify = notify
+    self.readSession = session
+    self.sleep = sleep
+    self.capture = capture
+    self.now = now
+    self.primesPush = primesPush
     self.envelope = store.loadEnvelope()
+  }
+
+  /// GetChatSession; nil on any failure.
+  @Sendable static func liveSession(_ sessionId: String) async -> Loci_Chat_ChatSession? {
+    let chat = Loci_Chat_ChatServiceClient(client: ConnectTransport.shared.protocolClient)
+    var request = Loci_Chat_GetChatSessionRequest()
+    request.sessionID = sessionId
+    return try? await rpc("", request, { await chat.getChatSession(request: $0, headers: [:]) }).session
+  }
+
+  /// Returns when no reader runs and no re-send or poll is pending. For tests;
+  /// never call it while a stream is held open.
+  func waitUntilIdle() async {
+    while let task = streamTask {
+      await task.value
+      if streamTask == task { streamTask = nil }
+    }
   }
 
   // MARK: - Starting and stopping
@@ -86,7 +123,7 @@ import UIKit
 
     stop()
     // Not awaited: the search runs while the user reads why we'd like to notify them.
-    Task { await PushPrimer.shared.primeIfNeeded() }
+    if primesPush { Task { await PushPrimer.shared.primeIfNeeded() } }
 
     let envelope = SearchEnvelope(
       sessionId: sessionId,
@@ -96,7 +133,7 @@ import UIKit
       cityName: cityName,
       latitude: latitude,
       longitude: longitude,
-      startedAt: Date(),
+      startedAt: now(),
       finished: false,
       notified: false,
       stops: stops.count >= 2 ? stops : nil,
@@ -133,7 +170,7 @@ import UIKit
   // MARK: - Reading the stream
 
   private func open(_ request: Loci_Chat_ChatRequest) {
-    let events = streams.events(request)
+    let events = events(request)
     let generation = nextStreamGeneration()
     streamTask = Task { [weak self] in
       do {
@@ -222,7 +259,7 @@ import UIKit
     if state.status == .completed || state.hasResult { store.saveResult(state) }
     // Metric: finished itinerary (web: chatStream.ts, on COMPLETE). Every
     // completion — streamed, resumed or polled — passes through here once.
-    if state.status == .completed { Analytics.capture(.itineraryFinished, ["city": state.cityName ?? ""]) }
+    if state.status == .completed { capture(.itineraryFinished, ["city": state.cityName ?? ""]) }
     let isViewing = isForeground && viewingSessionId != nil && viewingSessionId == state.sessionId
     // Watching a search land is the moment a rating ask is earned.
     if state.status == .completed, isViewing { ReviewPrompter.shared.recordSuccess() }
@@ -230,7 +267,7 @@ import UIKit
     // itself, killed app included; a local notification would be a second banner.
     if !envelope.notified, !isViewing, !PushRegistration.shared.isRegistered, let link = state.link {
       envelope.notified = true
-      await notifier.post(link: link, succeeded: state.status == .completed, query: state.query)
+      await notify(link, state.status == .completed, state.query)
     }
     self.envelope = envelope
     store.clearEnvelope()
@@ -270,10 +307,10 @@ import UIKit
     }
     guard let envelope, let sessionId = envelope.sessionId else { return }
     var delay: TimeInterval = 2
-    while Date().timeIntervalSince(envelope.startedAt) < Self.generationDeadline + 30 {
+    while now().timeIntervalSince(envelope.startedAt) < Self.generationDeadline + 30 {
       if Task.isCancelled || !state.isActive { return }
       if await checkServer(sessionId: sessionId, since: envelope.startedAt) { return }
-      try? await Task.sleep(for: .seconds(delay))
+      await sleep(.seconds(delay))
       delay = min(delay * 2, 30)
     }
     state.status = .failed("This search didn't finish. Try it again.")
@@ -283,10 +320,8 @@ import UIKit
   /// One GetChatSession. True when the session has a result saved after this
   /// search started (a follow-up reuses a session that already had one).
   @discardableResult private func checkServer(sessionId: String, since started: Date) async -> Bool {
-    var request = Loci_Chat_GetChatSessionRequest()
-    request.sessionID = sessionId
     guard
-      let session = try? await rpc("", request, { await self.chat.getChatSession(request: $0, headers: [:]) }).session,
+      let session = await readSession(sessionId),
       session.hasCurrentItinerary, session.updatedAt.date >= started.addingTimeInterval(-5),
       // Stopped, or replaced by another search, while the call was out.
       !Task.isCancelled, state.sessionId == sessionId
@@ -299,10 +334,7 @@ import UIKit
 
   /// GetChatSession for a result the stream announced but did not carry.
   private func fetchStoredResult(sessionId: String) async {
-    var request = Loci_Chat_GetChatSessionRequest()
-    request.sessionID = sessionId
-    guard let session = try? await rpc("", request, { await self.chat.getChatSession(request: $0, headers: [:]) }).session,
-      session.hasCurrentItinerary
+    guard let session = await readSession(sessionId), session.hasCurrentItinerary
     else { return }
     state.adopt(session.currentItinerary)
     state.needsSessionFetch = false
@@ -329,7 +361,8 @@ import UIKit
 
   /// iOS is about to suspend the app: let go of the stream, keep the envelope,
   /// and ask for a background refresh to check on the search.
-  private func backgroundTimeExpired() {
+  /// Also the tests' stand-in for iOS suspending the app.
+  func backgroundTimeExpired() {
     streamTask?.cancel()
     streamTask = nil
     if state.isActive { state.status = .detached }
@@ -376,7 +409,7 @@ import UIKit
       return true
     }
     if await checkServer(sessionId: sessionId, since: envelope.startedAt) { return true }
-    if Date().timeIntervalSince(envelope.startedAt) > Self.generationDeadline + 60 {
+    if now().timeIntervalSince(envelope.startedAt) > Self.generationDeadline + 60 {
       state.status = .failed("This search didn't finish. Try it again.")
       await finish()
       return true
@@ -394,10 +427,7 @@ import UIKit
   func state(for link: SessionLink) async -> SearchState? {
     if state.sessionId == link.sessionId { return state }
     if let saved = store.loadResult(for: link) { return saved }
-    var request = Loci_Chat_GetChatSessionRequest()
-    request.sessionID = link.sessionId
-    guard let session = try? await rpc("", request, { await self.chat.getChatSession(request: $0, headers: [:]) }).session
-    else { return nil }
+    guard let session = await readSession(link.sessionId) else { return nil }
     if session.hasCurrentItinerary {
       let restored = SearchState.restored(link: link, result: session.currentItinerary)
       if restored.hasResult { return restored }
@@ -409,8 +439,9 @@ import UIKit
   // MARK: - Helpers
 
   private func defaultProfileId() async throws -> String? {
+    let profiles = Loci_Profile_ProfileServiceClient(client: ConnectTransport.shared.protocolClient)
     let response = try await rpc("Could not load your travel profiles.") {
-      await self.profiles.getUserPreferenceProfiles(request: .init(), headers: [:])
+      await profiles.getUserPreferenceProfiles(request: .init(), headers: [:])
     }
     return (response.profiles.first(where: \.isDefault) ?? response.profiles.first)?.id
   }
