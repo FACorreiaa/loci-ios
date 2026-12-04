@@ -42,6 +42,8 @@ import UIKit
   private var prior: SearchState?
   /// The open request carried a resume token: its `complete` can never be a handled turn.
   private var openedWithToken = false
+  /// The automatic re-sends the current request has had.
+  private var tripRetries = TripRetries()
   /// The trip the current or last search is about, if any.
   var currentTripId: String? { envelope?.tripId }
   private var streamTask: Task<Void, Never>?
@@ -159,6 +161,7 @@ import UIKit
     self.envelope = envelope
     store.save(envelope)
     tripTurn = surface.map { TripTurn(requestId: envelope.requestId, text: trimmed, surface: $0) }
+    tripRetries = TripRetries()
 
     var fresh = SearchState()
     fresh.query = trimmed
@@ -263,13 +266,14 @@ import UIKit
   private func streamEnded(_ generation: Int) async {
     defer { releaseStream(generation) }
     guard state.isActive else { return }
+    if await tripTurnRecoversDrop(generation) { return }
     state.status = .detached
     await pollUntilFinished()
   }
 
   private func streamFailed(_ error: Error, _ generation: Int) async {
     defer { releaseStream(generation) }
-    if tripTurnAbsorbs(error) { return }
+    if await tripTurnAbsorbs(error, generation) { return }
     // A dropped connection mid-search is not the search failing: the server keeps going.
     if case APIError.network = error, state.sessionId != nil {
       state.status = .detached
@@ -313,6 +317,7 @@ import UIKit
 
   /// Replay what was missed, then poll if the replay does not reach COMPLETE.
   private func resume(_ envelope: SearchEnvelope) {
+    if resumeTripTurn(envelope) { return }
     guard envelope.sessionId != nil else {
       // Never got as far as a session id: nothing on the server to find.
       state.status = .failed("The search was interrupted before it started. Try again.")
@@ -435,7 +440,9 @@ import UIKit
 
   /// Called by the background refresh: one server check, then notify or reschedule.
   func reconcileInBackground() async -> Bool {
-    guard let envelope = envelope ?? store.loadEnvelope(), !envelope.finished, let sessionId = envelope.sessionId else { return true }
+    guard let envelope = envelope ?? store.loadEnvelope(), !envelope.finished, !Self.waitsForForeground(envelope),
+      let sessionId = envelope.sessionId
+    else { return true }
     self.envelope = envelope
     if state.sessionId != sessionId { state = Self.placeholder(from: envelope) }
     state.status = .detached
@@ -627,19 +634,6 @@ extension SearchSessionController {
     return tripTurn.onlyTripEvents && tripTurn.hasCards
   }
 
-  /// A thrown error on a capable request, before today's handling. True when the turn took it.
-  private func tripTurnAbsorbs(_ error: Error) -> Bool {
-    guard let envelope, envelope.surface != nil else { return false }
-    // Already settled (or finished): a late throw must not mark the page put back as failed.
-    if envelope.finished, !state.isActive { return true }
-    // TripStreamError first, then the drop: both are the recovery's (today's path until then).
-    if error is TripStreamError { return false }
-    if case APIError.network = error { return false }
-    guard turnShowsCards else { return false }
-    failTurn(error.userMessage)
-    return true
-  }
-
   /// A failure under cards: a notice, never `.failed` on the search state, whose
   /// rail would offer "Run the search again", a charged search without the capability.
   private func failTurn(_ message: String) {
@@ -676,16 +670,179 @@ extension SearchSessionController {
     envelope.startedAt = now()
     self.envelope = envelope
     store.save(envelope)
+    tripRetries = TripRetries()
     // The last request's reader may still be closing; its late end must not detach this one.
     streamTask?.cancel()
     streamTask = nil
+    showStreaming(envelope)
+    startedLink = nil
+    open(Self.request(from: envelope, resuming: false))
+  }
+}
+
+// MARK: - Trip recovery
+
+extension SearchSessionController {
+  /// `Aborted` ("still working on your last message"): the wait before each re-send, then the notice (ruling 7).
+  nonisolated static let inFlightWaits: [Duration] = [.seconds(2), .seconds(4), .seconds(8)]
+  /// A drop after only trip events: the wait before each re-send, then the cards are the answer (rulings 2, 10).
+  nonisolated static let resendWaits: [Duration] = [.seconds(2), .seconds(4)]
+
+  /// Automatic re-sends of one request. Only a new request or Try again starts from none.
+  struct TripRetries {
+    var inFlight = 0
+    var resent = 0
+  }
+
+  /// What a capable request does when its stream ends without an answer.
+  private nonisolated enum TripRecovery {
+    /// Only trip events so far: the same request again, same id, no resume token. A resume could charge a search.
+    case resend
+    /// Nothing yet, in a session: one free session read, then Try again (owner decision, 2026-12-04).
+    case readSessionOnce
+    /// Nothing yet, no session: Try again. Never re-sent: a search would be charged twice (ruling 7).
+    case tryAgain
+    /// A search event came: today's detach, poll or resume (ruling 2).
+    case today
+  }
+
+  /// Read from `envelope.tripOnly`, which `receive` keeps as `onlyTripEvents && received > 0`
+  /// for this request's own events (never `hasCards`), and which survives a relaunch.
+  private nonisolated static func recovery(for envelope: SearchEnvelope) -> TripRecovery {
+    guard envelope.surface != nil else { return .today }
+    switch envelope.tripOnly {
+    case true?: return .resend
+    case false?: return .today
+    case nil: return envelope.sessionId != nil ? .readSessionOnce : .tryAgain
+    }
+  }
+
+  /// A trip turn waits for the foreground, which re-sends it or offers Try again.
+  /// In the background a session read could only finish it as a search.
+  nonisolated static func waitsForForeground(_ envelope: SearchEnvelope) -> Bool {
+    recovery(for: envelope) != .today
+  }
+
+  /// A thrown error on a capable request, before today's handling. True when the turn took it.
+  private func tripTurnAbsorbs(_ error: Error, _ generation: Int) async -> Bool {
+    guard let envelope, envelope.surface != nil else { return false }
+    let settled = envelope.finished && !state.isActive
+    // Typed first, even once settled: an error event and then the edit limit is the edit limit.
+    // After a search event it is that search's failure, and a re-sent search is charged twice.
+    if let typed = error as? TripStreamError, tripTurn != nil, Self.recovery(for: envelope) != .today {
+      await recover(from: typed, settled: settled, generation)
+      return true
+    }
+    // Already settled (or finished): a late throw must not mark the page put back as failed.
+    if settled { return true }
+    if case APIError.network = error { return await tripTurnRecoversDrop(generation) }
+    guard turnShowsCards else { return false }
+    failTurn(error.userMessage)
+    return true
+  }
+
+  private func recover(from error: TripStreamError, settled: Bool, _ generation: Int) async {
+    switch error {
+    case .editLimit(let message):
+      endTurn(notice: .editLimit(message))
+    case .inFlight(let message):
+      // Once the turn has ended nothing is re-sent; the notice offers Try again.
+      guard !settled, tripRetries.inFlight < Self.inFlightWaits.count else {
+        endTurn(notice: .inFlight(message))
+        return
+      }
+      let wait = Self.inFlightWaits[tripRetries.inFlight]
+      tripRetries.inFlight += 1
+      await resend(after: wait, generation)
+    }
+  }
+
+  /// A drop, or a stream that closed without `complete`. True when the turn took it.
+  private func tripTurnRecoversDrop(_ generation: Int) async -> Bool {
+    guard let envelope, tripTurn != nil else { return false }
+    switch Self.recovery(for: envelope) {
+    case .today:
+      return false
+    case .resend:
+      guard tripRetries.resent < Self.resendWaits.count else {
+        // Still dropping: the cards shown are the answer, with no notice.
+        endTurn(notice: nil)
+        return true
+      }
+      let wait = Self.resendWaits[tripRetries.resent]
+      tripRetries.resent += 1
+      await resend(after: wait, generation)
+    case .readSessionOnce, .tryAgain:
+      await endBeforeAnyEvent(generation)
+    }
+    return true
+  }
+
+  /// The same request again, from the in-memory envelope: same id, no resume token. The turn's
+  /// count of events is kept, since it is the same request, and the envelope was never settled.
+  private func resend(after wait: Duration, _ generation: Int) async {
+    await sleep(wait)
+    // Stopped, replaced or suspended while waiting: whichever it was handled the rest.
+    guard isCurrent(generation), state.isActive, let envelope else { return }
+    open(Self.request(from: envelope, resuming: false))
+  }
+
+  /// Nothing of this request came. In a session, one free read first: it finishes the search if the
+  /// session has a result newer than the start. Otherwise Try again. Never re-sent.
+  private func endBeforeAnyEvent(_ generation: Int) async {
+    if let envelope, let sessionId = envelope.sessionId {
+      if await checkServer(sessionId: sessionId, since: envelope.startedAt) { return }
+      // False also when stopped or replaced during the read: that run is not this one to settle.
+      guard isCurrent(generation) else { return }
+    }
+    endTurn(notice: .dropped(TripEditCopy.dropped))
+  }
+
+  /// Back in the foreground with a capable request that had only trip events, or none yet. Runs
+  /// before today's `sessionId == nil` guard: an edit typed on Discover has no session. False for today's resume.
+  private func resumeTripTurn(_ envelope: SearchEnvelope) -> Bool {
+    guard let surface = envelope.surface, Self.waitsForForeground(envelope) else { return false }
+    if tripTurn == nil {
+      // Relaunched: rebuilt from the envelope. A re-send's replay fills it.
+      var turn = TripTurn(requestId: envelope.requestId, text: envelope.query, surface: surface)
+      turn.searchedInstead = envelope.intent == "search"
+      tripTurn = turn
+    }
+    if Self.recovery(for: envelope) == .resend {
+      // Never the stored token: it is a trip event's, and a resume can charge a search (Review Focus 1).
+      showStreaming(envelope)
+      open(Self.request(from: envelope, resuming: false))
+      return true
+    }
+    if let sessionId = envelope.sessionId, state.sessionId != sessionId { state = Self.placeholder(from: envelope) }
+    state.status = .detached
+    let generation = nextStreamGeneration()
+    streamTask = Task { [weak self] in
+      await self?.endBeforeAnyEvent(generation)
+      self?.releaseStream(generation)
+    }
+    return true
+  }
+
+  /// Settles the turn showing `notice`, or none.
+  private func endTurn(notice: TripTurn.Notice?) {
+    if var turn = tripTurn {
+      turn.notice = notice
+      tripTurn = turn
+    }
+    settleTurn()
+  }
+
+  /// A fresh streaming state for this request, as `start` shows one. `prior` stays for the handled end.
+  private func showStreaming(_ envelope: SearchEnvelope) {
     var fresh = SearchState()
     fresh.query = envelope.query
     fresh.cityName = envelope.cityName
     fresh.sessionId = envelope.sessionId
     fresh.status = .streaming
     state = fresh
-    startedLink = nil
-    open(Self.request(from: envelope, resuming: false))
   }
+
+  /// Still the reader numbered `generation`, and not cancelled.
+  private func isCurrent(_ generation: Int) -> Bool { !Task.isCancelled && generation == streamGeneration }
 }

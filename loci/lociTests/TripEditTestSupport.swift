@@ -215,10 +215,12 @@ private final class HarnessRecorder: @unchecked Sendable {
   func advance(_ seconds: TimeInterval) { recorder.advance(seconds) }
 
   /// `envelope` is saved to the store before the controller is built, as if the app had been suspended mid-turn.
+  /// `resendGate` holds every sleep, once recorded, until the test opens it.
   init(
     _ scripts: [[FakeChatStream.Step]],
     envelope: SearchEnvelope? = nil,
-    session: @escaping @Sendable (String) async -> Loci_Chat_ChatSession? = { _ in nil }
+    session: @escaping @Sendable (String) async -> Loci_Chat_ChatSession? = { _ in nil },
+    resendGate: ResendGate? = nil
   ) {
     let store = SearchStore(directory: FileManager.default.temporaryDirectory.appending(path: "loci-tests-\(UUID().uuidString)"))
     if let envelope { store.save(envelope) }
@@ -239,7 +241,10 @@ private final class HarnessRecorder: @unchecked Sendable {
         recorder.readSession()
         return await session(id)
       },
-      sleep: { recorder.sleep($0) },
+      sleep: { duration in
+        recorder.sleep(duration)
+        await resendGate?.wait()
+      },
       capture: { event, _ in captures.events.append(event) },
       now: { recorder.now },
       primesPush: false,
@@ -247,6 +252,23 @@ private final class HarnessRecorder: @unchecked Sendable {
       // The live read is this simulator's APNs history.
       pushRegistered: { false }
     )
+  }
+}
+
+/// Holds the harness's sleep, so a test can act while a re-send waits.
+actor ResendGate {
+  private var isOpen = false
+  private var waiting: [CheckedContinuation<Void, Never>] = []
+
+  func wait() async {
+    guard !isOpen else { return }
+    await withCheckedContinuation { waiting.append($0) }
+  }
+
+  func open() {
+    isOpen = true
+    for continuation in waiting { continuation.resume() }
+    waiting.removeAll()
   }
 }
 
