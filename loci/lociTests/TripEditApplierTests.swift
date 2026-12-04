@@ -1,0 +1,263 @@
+import Connect
+import Foundation
+import LociConnectProto
+import Testing
+
+@testable import loci
+
+@MainActor struct TripEditApplierTests {
+  struct Restore: Equatable, Sendable {
+    let tripID: String
+    let version: Int64
+    let base: Int64
+  }
+
+  /// What the fake server was asked. The client's closures run off the main actor.
+  private actor Server {
+    var restores: [Restore] = []
+    var countsAtList: [Int] = []
+    var restoreFailure: TripRPCError?
+
+    func restored(_ call: Restore) { restores.append(call) }
+    func listed(atCount count: Int) { countsAtList.append(count) }
+    func failRestore(with error: TripRPCError?) { restoreFailure = error }
+  }
+
+  @MainActor private final class Counter { var count = 0 }
+
+  /// Every seam closed: a fake client, a temp-directory cache, a toast that never expires during the test.
+  @MainActor private struct Harness {
+    let server = Server()
+    let cache = LocalCache(root: FileManager.default.temporaryDirectory.appending(path: "loci-trip-edit-\(UUID().uuidString)"))
+    let toasts: ActionToastCenter
+    let changes = TripListChanges()
+    let highlights = TripEditHighlights()
+    let tripChangedCalls = Counter()
+    let client: TripTrackingClient
+    let undo: TripEditUndo
+
+    init() {
+      toasts = ActionToastCenter(sleep: { _ in try await Task.sleep(for: .seconds(60)) }, isVoiceOverRunning: { false }, announce: { _ in })
+      client = Self.client(server, changes: changes)
+      let calls = tripChangedCalls
+      undo = TripEditUndo(
+        client: client,
+        cache: cache,
+        toasts: toasts,
+        changes: changes,
+        highlights: highlights,
+        tripChanged: { calls.count += 1 }
+      )
+    }
+
+    /// A new applier over the same undo, as after the surface is built again.
+    func applier() -> TripEditApplier {
+      let calls = tripChangedCalls
+      return TripEditApplier(
+        undo: undo,
+        client: client,
+        cache: cache,
+        toasts: toasts,
+        changes: changes,
+        highlights: highlights,
+        tripChanged: { calls.count += 1 }
+      )
+    }
+
+    /// The list bump and the Ask Loci signal, in that order.
+    var signals: [Int] { [changes.count, tripChangedCalls.count] }
+    var restores: [Restore] { get async { await server.restores } }
+    var countsAtList: [Int] { get async { await server.countsAtList } }
+
+    func cachedVersion(_ tripID: String = "t1") async -> Int64? {
+      await cache.get(Loci_Trip_TripDraft.self, kind: .trip, id: tripID)?.value.version
+    }
+
+    /// A call the test did not expect: records an issue and hands back an error to throw.
+    nonisolated private static func fail(_ name: String) -> TripRPCError {
+      Issue.record("unexpected \(name)")
+      return TripRPCError(code: nil, message: "unused")
+    }
+
+    private static func client(_ server: Server, changes: TripListChanges) -> TripTrackingClient {
+      TripTrackingClient(
+        list: { _, _ throws(TripRPCError) in
+          await server.listed(atCount: await MainActor.run { changes.count })
+          return []
+        },
+        get: { _ throws(TripRPCError) in throw fail("get") },
+        setKept: { _, _ throws(TripRPCError) in throw fail("setKept") },
+        rename: { _, _, _ throws(TripRPCError) in throw fail("rename") },
+        delete: { _ throws(TripRPCError) in throw fail("delete") },
+        restoreDeleted: { _ throws(TripRPCError) in throw fail("restoreDeleted") },
+        addDay: { _, _, _ throws(TripRPCError) in throw fail("addDay") },
+        removeDay: { _, _, _ throws(TripRPCError) in throw fail("removeDay") },
+        setStopNote: { _, _, _, _ throws(TripRPCError) in throw fail("setStopNote") },
+        versions: { _ throws(TripRPCError) in throw fail("versions") },
+        restoreVersion: { id, version, base throws(TripRPCError) in
+          await server.restored(Restore(tripID: id, version: version, base: base))
+          if let error = await server.restoreFailure { throw error }
+          // The restore is a new version, above the applied one.
+          return TripEvents.trip(id: id, version: base + 1, stops: [("s0", "Miradouro", 1)])
+        },
+        copy: { _ throws(TripRPCError) in throw fail("copy") }
+      )
+    }
+  }
+
+  /// Prior 3, applied 4, "s1" added, the trip at version 4.
+  /// `notFound` adds one place the server could not find.
+  private static func edit(
+    prior: Int64 = 3,
+    applied: Int64 = 4,
+    summary: String = "Added 1 stop.",
+    notFound: Bool = false,
+    awaitsOwner: Bool = false,
+    withTrip: Bool = true,
+    key: String = "r1"
+  ) -> TripEditModel {
+    let trip = TripEvents.trip(version: applied, stops: [("s1", "Cafe A Brasileira", 1), ("s2", "LX Factory", 2)])
+    let payload = TripEvents.payload(
+      prior: prior,
+      applied: applied,
+      summary: summary,
+      added: ["s1"],
+      changed: ["s2"],
+      unresolved: notFound ? [("Pasteis de Belem", "Lisbon", 2)] : [],
+      awaitsOwner: awaitsOwner,
+      trip: withTrip ? trip : nil
+    )
+    return TripEditModel(payload, message: "", key: key)
+  }
+
+  @Test func anAppliedEditWritesTheTripRefreshesAllThenBumpsAndOffersUndo() async {
+    let harness = Harness()
+    await harness.applier().applied(Self.edit())
+    #expect(await harness.cachedVersion() == 4)
+    #expect(await harness.countsAtList == [0] && harness.changes.count == 1)  // "all" was fetched before the signal
+    #expect(harness.tripChangedCalls.count == 1)
+    #expect(harness.highlights.kind(tripID: "t1", stopID: "s1") == .added)
+    #expect(harness.highlights.kind(tripID: "t1", stopID: "s2") == .changed)
+    #expect(harness.highlights.version("t1") == 4 && harness.highlights.first("t1") == "s1")
+    #expect(harness.toasts.current?.message == "Trip updated" && harness.toasts.current?.actionTitle == "Undo")
+    #expect(await harness.restores.isEmpty)
+  }
+
+  @Test func anEditThatChangedNothingDoesNothing() async {
+    let edits = [
+      Self.edit(prior: 3, applied: 3, summary: "It's already on day 2."),
+      Self.edit(prior: 3, applied: 3, notFound: true),
+      Self.edit(prior: 0, applied: 0, summary: ""),
+    ]
+    #expect(edits.map(\.state) == [.unchanged, .notFound, .failed] && edits.allSatisfy { $0.trip != nil })
+    for edit in edits {
+      let harness = Harness()
+      await harness.applier().applied(edit)
+      #expect(await harness.cachedVersion() == nil)
+      #expect(harness.signals == [0, 0])
+      #expect(await harness.countsAtList.isEmpty)
+      #expect(harness.toasts.current == nil && harness.highlights.version("t1") == nil)
+    }
+  }
+
+  @Test func aCoPlannersEditShowsNoToast() async {
+    let harness = Harness()
+    await harness.applier().applied(Self.edit(awaitsOwner: true, withTrip: false))
+    #expect(harness.toasts.current == nil)
+    #expect(await harness.cachedVersion() == nil)
+    #expect(harness.signals == [0, 0])
+  }
+
+  @Test func aReplayOlderThanTheCacheLeavesTheCacheAlone() async {  // ruling 3
+    let harness = Harness()
+    try? await harness.cache.put(TripEvents.trip(version: 5), kind: .trip, id: "t1")
+    await harness.applier().applied(Self.edit())
+    #expect(await harness.cachedVersion() == 5)
+    // The same version is not older: it is written.
+    try? await harness.cache.put(TripEvents.trip(version: 4, stops: [("old", "Old", 1)]), kind: .trip, id: "t1")
+    await harness.applier().applied(Self.edit(key: "r2"))
+    let cached = await harness.cache.get(Loci_Trip_TripDraft.self, kind: .trip, id: "t1")?.value
+    #expect(cached?.days.first?.stops.first?.id == "s1")
+  }
+
+  @Test func aReplayOfTheSameRequestShowsNothingAgain() async {
+    let harness = Harness()
+    let applier = harness.applier()
+    await applier.applied(Self.edit())
+    harness.toasts.dismiss()
+    harness.highlights.clear(tripID: "t1")
+    await applier.applied(Self.edit())
+    #expect(harness.toasts.current == nil && harness.highlights.kind(tripID: "t1", stopID: "s1") == nil)
+    #expect(harness.changes.count == 1 && harness.tripChangedCalls.count == 1)
+  }
+
+  @Test func undoSendsThePriorVersionAgainstTheAppliedOne() async {
+    let harness = Harness()
+    await harness.applier().applied(Self.edit())
+    await harness.undo.undo(Self.edit())
+    #expect(await harness.restores == [.init(tripID: "t1", version: 3, base: 4)])
+    #expect(harness.undo.status("r1") == .undone)
+    #expect(await harness.cachedVersion() == 5)
+    #expect(harness.highlights.kind(tripID: "t1", stopID: "s1") == nil)
+    #expect(harness.toasts.current?.message == "Change undone" && harness.toasts.current?.actionTitle == nil)
+    // The apply and the undo each fetched "all" before their bump.
+    #expect(await harness.countsAtList == [0, 1] && harness.changes.count == 2)
+    #expect(harness.tripChangedCalls.count == 2)
+  }
+
+  @Test func undoFromTheCardAndTheToastRestoresOnce() async {  // ruling 4
+    let harness = Harness()
+    let edit = Self.edit()
+    await harness.applier().applied(edit)
+    #expect(harness.toasts.current?.actionTitle == "Undo")  // the toast path is really there
+    async let card: Void = harness.undo.undo(edit)
+    async let toast: Void = harness.toasts.performAction()
+    _ = await (card, toast)
+    #expect(await harness.restores.count == 1 && harness.undo.status("r1") == .undone)
+  }
+
+  @Test func aConflictIsReadFromTheCode() async {  // ruling 8
+    let harness = Harness()
+    await harness.server.failRestore(with: TripRPCError(code: .failedPrecondition, message: "nothing about versions here"))
+    await harness.undo.undo(Self.edit())
+    #expect(harness.undo.status("r1") == .stale)
+    #expect(harness.toasts.current?.message == "This trip has changed since. Use History on the trip to go back.")
+    #expect(harness.signals == [0, 0])
+
+    let other = Harness()
+    await other.server.failRestore(with: TripRPCError(code: .internalError, message: "trip version conflict"))
+    await other.undo.undo(Self.edit())
+    #expect(other.undo.status("r1") == .failed && other.toasts.current == nil)
+    await other.server.failRestore(with: nil)
+    await other.undo.undo(Self.edit())  // a failed undo can be tried again
+    #expect(await other.restores.count == 2 && other.undo.status("r1") == .undone)
+  }
+
+  @Test func aReplayAfterUndoShowsNothingAgain() async {  // Review Focus 4
+    let harness = Harness()
+    await harness.applier().applied(Self.edit())
+    await harness.undo.undo(Self.edit())
+    harness.toasts.dismiss()
+    // A new applier, same undo: as after the surface is built again.
+    await harness.applier().applied(Self.edit())
+    #expect(harness.toasts.current == nil && harness.undo.status("r1") == .undone)
+    #expect(harness.highlights.kind(tripID: "t1", stopID: "s1") == nil)
+    #expect(await harness.cachedVersion() == 5)  // the replay's v4 is older than the restore
+  }
+
+  @Test func highlightsExpireAfterTenMinutes() {
+    var now = Date(timeIntervalSince1970: 1_000_000)
+    let highlights = TripEditHighlights(now: { now })
+    highlights.set(tripID: "t1", added: ["s1"], changed: ["s1", "s2"], version: 4)
+    #expect(highlights.kind(tripID: "t1", stopID: "s1") == .added)  // added wins over changed
+    #expect(highlights.kind(tripID: "t1", stopID: "s2") == .changed)
+    #expect(highlights.kind(tripID: "t1", stopID: "s3") == nil && highlights.kind(tripID: "t2", stopID: "s1") == nil)
+    now += 599
+    #expect(highlights.kind(tripID: "t1", stopID: "s1") == .added)
+    now += 2
+    #expect(highlights.kind(tripID: "t1", stopID: "s1") == nil && highlights.kind(tripID: "t1", stopID: "s2") == nil)
+    let scrollTarget = highlights.first("t1")
+    #expect(highlights.version("t1") == nil && scrollTarget == nil)
+    #expect(TripEditHighlights.lifetime == .seconds(600))
+  }
+}

@@ -161,12 +161,17 @@ nonisolated enum TripEditCopy {
   static let coPlanner = "You're a co-planner on this trip, so your changes go to the owner as suggestions."
   static let proposalSent = "Sent to the trip's planner. It's on the trip page for everyone to see."
 
+  static let undo = "Undo"
   static let undoing = "Undoing…"
   static let undone = "Undone. Your trip is back to how it was."
   static let undoStale = "This trip has changed since, so Undo can't put it back. Open History on the trip to restore an earlier version."
   static let undoFailed = "Couldn't undo. Try again."
   static let toastUndone = "Change undone"
   static let toastStale = "This trip has changed since. Use History on the trip to go back."
+
+  /// A stop row's accessibility value while its ring shows.
+  static let addedByLoci = "Added by Loci"
+  static let changedByLoci = "Changed by Loci"
 
   static let searchedInstead = "Searched instead"
   static let keepsChange = "Your trip keeps this change. Undo it if you didn't want it."
