@@ -80,22 +80,31 @@ nonisolated enum ProgressReporter {
   }
 
   /// A place reached on the spot. Needs a recent fix: the server scores only a
-  /// visit the phone was actually at.
-  static func arrived(_ visit: SpotVisit, location: CLLocation?) {
-    guard let location, !visit.cityName.isEmpty else { return }
+  /// visit the phone was actually at. A trip's stop is recorded once, whether
+  /// a walk reached it or the traveller ticked it off.
+  @MainActor @discardableResult static func arrived(
+    _ visit: SpotVisit,
+    location: CLLocation?,
+    accountID: String = AuthSessionManager.shared.currentUserID ?? "",
+    ledger: StopVisitLedger = StopVisitLedger(),
+    record: @escaping @Sendable (SpotVisit, CLLocation) async throws -> Int = { try await ProgressAPI.recordVisit($0, at: $1) }
+  ) -> Task<Void, Never>? {
+    guard let location, !visit.cityName.isEmpty else { return nil }
     Task { @MainActor in
       // Asked later: on arrival the traveller has only just got there.
       RatePrompter.shared.enqueueArrival(poiID: visit.poiID, name: visit.poiName, cityName: visit.cityName, category: "")
     }
-    Task {
+    guard ledger.claim(visit, accountID: accountID, on: location.timestamp) else { return nil }
+    return Task {
       do {
-        let points = try await ProgressAPI.recordVisit(visit, at: location)
+        let points = try await record(visit, location)
         await MainActor.run {
           PointsFeedback.shared.show(points: points, label: "Visited \(visit.poiName)")
           if points > 0 { Analytics.capture(.pointsAwarded, ["kind": "visit", "points": points]) }
         }
       } catch {
         // Best effort: the walk goes on without the points.
+        ledger.release(visit, accountID: accountID, on: location.timestamp)
       }
     }
   }

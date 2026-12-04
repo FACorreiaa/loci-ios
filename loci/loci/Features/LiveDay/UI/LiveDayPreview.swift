@@ -146,6 +146,8 @@ struct LiveDayPreview: View {
       cache: cache(isOffline: isOffline),
       preferences: preferences,
       outbox: StopMarkOutbox(defaults: defaults),
+      ledger: StopVisitLedger(defaults: defaults),
+      recordVisit: { _, _ in },
       accountID: { "preview" },
       location: location,
       tripCache: nil,

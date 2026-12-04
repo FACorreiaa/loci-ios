@@ -2,6 +2,7 @@ import Connect
 import CoreLocation
 import Foundation
 import LociConnectProto
+import SwiftProtobuf
 
 /// One tick: a stop of a trip day set to open, done or skipped.
 nonisolated struct StopMark: Codable, Equatable, Sendable {
@@ -13,8 +14,11 @@ nonisolated struct StopMark: Codable, Equatable, Sendable {
   var status: LiveStopStatus
   /// When the traveller tapped, which is not when it reaches the server.
   var markedAt: Date
-  /// Where the phone was, when it knew.
+  /// Where the phone was at that moment, when it knew. Kept with the tick and
+  /// sent as it was, however late: it says when the traveller was there.
   var fix: Fix?
+  /// The visit the stop stands for, for a server that does not file it.
+  var visit: SpotVisit?
 
   nonisolated struct Fix: Codable, Equatable, Sendable {
     var latitude: Double
@@ -22,11 +26,34 @@ nonisolated struct StopMark: Codable, Equatable, Sendable {
     var accuracy: Double
     var observedAt: Date
 
-    init(_ location: CLLocation) {
+    /// Nil for a reading that says nothing: CoreLocation marks one with a
+    /// negative accuracy, and the server turns away one worse than 10 km,
+    /// along with the tick it came with.
+    init?(_ location: CLLocation) {
+      guard (0...10_000).contains(location.horizontalAccuracy), CLLocationCoordinate2DIsValid(location.coordinate) else { return nil }
       latitude = location.coordinate.latitude
       longitude = location.coordinate.longitude
-      accuracy = max(location.horizontalAccuracy, 0)
+      accuracy = location.horizontalAccuracy
       observedAt = location.timestamp
+    }
+
+    var location: CLLocation {
+      CLLocation(
+        coordinate: CLLocationCoordinate2D(latitude: latitude, longitude: longitude),
+        altitude: 0,
+        horizontalAccuracy: accuracy,
+        verticalAccuracy: -1,
+        timestamp: observedAt
+      )
+    }
+
+    var proto: Loci_Travelhistory_DeviceFix {
+      var fix = Loci_Travelhistory_DeviceFix()
+      fix.latitude = latitude
+      fix.longitude = longitude
+      fix.accuracyM = accuracy
+      fix.observedAt = .init(date: observedAt)
+      return fix
     }
   }
 }
@@ -74,8 +101,8 @@ nonisolated enum StopMarkAPI {
     request.stopID = mark.stopID
     request.status = mark.status.proto
     request.timezone = timezone
-    // `device_location` is not in the released proto yet. After the release,
-    // send `mark.fix` here when the status is done.
+    // Only a stop marked done is a visit. An older server ignores the field.
+    if mark.status == .done, let fix = mark.fix { request.deviceLocation = fix.proto }
     return request
   }
 }

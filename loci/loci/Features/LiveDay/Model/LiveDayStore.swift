@@ -32,6 +32,10 @@ import SwiftProtobuf
   /// And moving asks for that leg no more often than this.
   static let refetchSeconds: TimeInterval = 30
 
+  /// A reading this old still says where the phone is at a tick: it stands
+  /// still at a stop, and CoreLocation is quiet while it does.
+  static let freshFix: TimeInterval = 5 * 60
+
   static let signedOutNotice = String(localized: "Sign in again to tick stops off.")
 
   /// The wait before kept ticks are tried again: 5 s, doubled each time they
@@ -79,6 +83,9 @@ import SwiftProtobuf
   @ObservationIgnored private let cache: RouteLegCache
   @ObservationIgnored private let preferences: OriginStore
   @ObservationIgnored private let outbox: StopMarkOutbox
+  @ObservationIgnored private let ledger: StopVisitLedger
+  /// RecordVisit, for a server that files no visit with a tick.
+  @ObservationIgnored private let recordVisit: (SpotVisit, CLLocation) -> Void
   /// The account signed in now.
   @ObservationIgnored private let accountID: () -> String
   /// The waits that are not a save's: tries and refetches put off.
@@ -86,6 +93,8 @@ import SwiftProtobuf
   @ObservationIgnored private let now: () -> Date
   /// The screen is up: what was put off is tried again by itself.
   @ObservationIgnored private var isShowing = false
+  /// The phone's last reading, for a tick made now.
+  @ObservationIgnored private var phone: CLLocation?
   @ObservationIgnored private var hasStarted = false
   @ObservationIgnored private var routeCount = 0
   @ObservationIgnored private var markCount = 0
@@ -112,6 +121,8 @@ import SwiftProtobuf
     cache: RouteLegCache = .shared,
     preferences: OriginStore = OriginStore(),
     outbox: StopMarkOutbox = StopMarkOutbox(),
+    ledger: StopVisitLedger = StopVisitLedger(),
+    recordVisit: @escaping (SpotVisit, CLLocation) -> Void = { ProgressReporter.arrived($0, location: $1) },
     accountID: @escaping () -> String = { AuthSessionManager.shared.currentUserID ?? "" },
     delay: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
     pause: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
@@ -125,6 +136,8 @@ import SwiftProtobuf
     self.cache = cache
     self.preferences = preferences
     self.outbox = outbox
+    self.ledger = ledger
+    self.recordVisit = recordVisit
     self.accountID = accountID
     self.pause = pause
     self.now = now
@@ -237,7 +250,8 @@ import SwiftProtobuf
 
   /// A location fix, or the lack of one. The first one draws the route; after
   /// that only its first leg follows the phone (`follow`).
-  func updateLocation(_ fix: LocationFix) {
+  func updateLocation(_ fix: LocationFix, reading: CLLocation? = nil) {
+    phone = reading
     location = fix
     guard fix != routeLocation else { return }
     guard routeLocation.coordinate != nil, fix.coordinate != nil else {
@@ -410,7 +424,7 @@ import SwiftProtobuf
 
   /// Marks a stop open, done or skipped. The screen changes at once. Offline,
   /// the tick is kept and sent later; refused, it is taken back and said.
-  func mark(stopID: String, _ status: LiveStopStatus, at location: CLLocation? = nil) async {
+  func mark(stopID: String, _ status: LiveStopStatus) async {
     guard canEdit, !ReorderQueue.isBeingAdded(stopID), let stop = stops.first(where: { $0.id == stopID }), stop.status != status
     else { return }
     let account = accountID()
@@ -426,7 +440,8 @@ import SwiftProtobuf
       stopID: stopID,
       status: status,
       markedAt: now(),
-      fix: location.map(StopMark.Fix.init)
+      fix: status == .done ? fixNow() : nil,
+      visit: visit(to: stop)
     )
     unsent[stopID] = mark
     // Kept on the phone from the moment it is set, so an app killed before
@@ -434,6 +449,31 @@ import SwiftProtobuf
     outbox.put(mark)
     scheduleRoute()
     await enqueue { await self.send(mark, name: stop.name) }
+  }
+
+  /// One visit per stop: the server's own, or the app's RecordVisit on a
+  /// server that files none. Never both.
+  private func noteVisit(_ mark: StopMark, recorded: Bool) {
+    guard let visit = mark.visit else { return }
+    switch StopVisitRule(mark, visit: visit, recorded: recorded) {
+    case .held: ledger.hold(visit, accountID: mark.accountID, on: mark.fix?.observedAt ?? mark.markedAt, now: now())
+    case .record(let location): recordVisit(visit, location)
+    case .elsewhere: break
+    case .reopened: ledger.reopened(visit, accountID: mark.accountID, now: now())
+    }
+  }
+
+  /// Where the phone is at this tick, when it has said so lately.
+  private func fixNow() -> StopMark.Fix? {
+    guard let phone, abs(now().timeIntervalSince(phone.timestamp)) <= Self.freshFix else { return nil }
+    return StopMark.Fix(phone)
+  }
+
+  private func visit(to stop: LiveStop) -> SpotVisit? {
+    guard var place = stop.place else { return nil }
+    place.name = stop.name
+    if place.city.isEmpty { place.city = stop.cityName }
+    return SpotVisit(place, tripID: queue.server.id)
   }
 
   /// Sends the ticks kept while offline.
@@ -476,6 +516,7 @@ import SwiftProtobuf
     if unsent[mark.stopID] == mark { unsent[mark.stopID] = nil }
     queue.noteStatus(mark.status, stopID: mark.stopID, at: mark.markedAt)
     lastMark = response
+    noteVisit(mark, recorded: response.visitRecorded)
     onMarked?()
   }
 

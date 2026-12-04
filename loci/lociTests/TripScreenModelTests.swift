@@ -65,6 +65,8 @@ import Testing
       cache: RouteLegCache(directions: directions.closure, pacing: .init(limit: 10_000)),
       preferences: OriginStore(defaults: suite),
       outbox: StopMarkOutbox(defaults: suite),
+      ledger: StopVisitLedger(defaults: suite),
+      recordVisit: { _, _ in },
       accountID: { "me" },
       location: .fixed(.denied, access: .denied),
       tripCache: cache,

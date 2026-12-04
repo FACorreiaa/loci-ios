@@ -1,3 +1,4 @@
+import CoreLocation
 import LociConnectProto
 import SwiftUI
 
@@ -14,6 +15,9 @@ nonisolated struct LiveDayEnvironment: Sendable {
   var cache = RouteLegCache.shared
   var preferences = OriginStore()
   var outbox = StopMarkOutbox()
+  var ledger = StopVisitLedger()
+  /// RecordVisit, for a server that files no visit with a tick.
+  var recordVisit: @MainActor @Sendable (SpotVisit, CLLocation) -> Void = { ProgressReporter.arrived($0, location: $1) }
   /// The account signed in: whose ticks these are.
   var accountID: @MainActor @Sendable () -> String = { AuthSessionManager.shared.currentUserID ?? "" }
   var location = LiveDayLocationClient.live

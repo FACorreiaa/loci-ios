@@ -28,6 +28,13 @@ struct LiveDayModelTests {
     #expect(LiveDayModel(trip: trip, dayID: "missing") == nil)
   }
 
+  @Test func aLockedStopIsLocked() throws {
+    var kept = Fixtures.stop("kept")
+    kept.locked = true
+    let model = try #require(LiveDayModel(trip: Fixtures.trip([Fixtures.day("d1", [kept, Fixtures.stop("free", north: 1)])]), dayID: "d1"))
+    #expect(model.stops.map(\.isLocked) == [true, false])
+  }
+
   @Test func zeroZeroIsNoPosition() throws {
     var stop = Fixtures.stop("a", north: nil)
     stop.latitude = 0

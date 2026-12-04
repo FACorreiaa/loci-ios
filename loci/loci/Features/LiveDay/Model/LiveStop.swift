@@ -26,10 +26,10 @@ nonisolated enum LiveStopStatus: String, Codable, Sendable {
   }
 }
 
-/// `TripStop.locked` is not in the released proto yet. Until it is, no stop
-/// is locked; after the release this is the one line to change.
+/// Whether the traveller wants the stop to keep its place in the day. A server
+/// that predates locks says no for every stop.
 nonisolated enum LiveStopLock {
-  static func isLocked(_ stop: Loci_Trip_TripStop) -> Bool { false }
+  static func isLocked(_ stop: Loci_Trip_TripStop) -> Bool { stop.locked }
 }
 
 /// One stop of the day as the live day screen shows it.

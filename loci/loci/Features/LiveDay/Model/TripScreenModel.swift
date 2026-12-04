@@ -117,6 +117,8 @@ import Observation
       cache: environment.cache,
       preferences: environment.preferences,
       outbox: environment.outbox,
+      ledger: environment.ledger,
+      recordVisit: environment.recordVisit,
       accountID: environment.accountID
     )
     store.queue.onServerTrip = { [weak self] old, new in

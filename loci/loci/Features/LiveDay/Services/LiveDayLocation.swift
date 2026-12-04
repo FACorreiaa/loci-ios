@@ -13,10 +13,22 @@ nonisolated enum LocationAccess: Equatable, Sendable {
 /// Where the phone is, for the live day. A value of closures so previews and
 /// tests hand in their own.
 nonisolated struct LiveDayLocationClient: Sendable {
+  /// A fix, and the reading behind it, which a tick is sent with.
+  struct Reading: Sendable {
+    var fix: LocationFix
+    var location: CLLocation?
+
+    static let denied = Reading(fix: .denied)
+
+    static func at(_ location: CLLocation) -> Reading {
+      Reading(fix: .at(latitude: location.coordinate.latitude, longitude: location.coordinate.longitude), location: location)
+    }
+  }
+
   var access: @Sendable () -> LocationAccess
   /// Fixes for as long as someone listens. Only asked for once access is
   /// granted, so it never raises the permission prompt.
-  var fixes: @Sendable () -> AsyncStream<LocationFix>
+  var fixes: @Sendable () -> AsyncStream<Reading>
   /// Asks for permission the way the rest of the app does. Only from a tap.
   var request: @Sendable () async -> LocationAccess
 
@@ -31,7 +43,7 @@ nonisolated struct LiveDayLocationClient: Sendable {
               if update.authorizationDenied || update.authorizationDeniedGlobally {
                 continuation.yield(.denied)
               } else if let location = update.location {
-                continuation.yield(.at(latitude: location.coordinate.latitude, longitude: location.coordinate.longitude))
+                continuation.yield(.at(location))
               }
             }
           } catch {}
@@ -52,7 +64,7 @@ nonisolated struct LiveDayLocationClient: Sendable {
       access: { access },
       fixes: {
         AsyncStream { continuation in
-          continuation.yield(fix)
+          continuation.yield(Reading(fix: fix))
           continuation.finish()
         }
       },
@@ -91,9 +103,9 @@ nonisolated struct LiveDayLocationClient: Sendable {
       store.updateLocation(.denied)
       return
     }
-    for await fix in client.fixes() {
-      store.updateLocation(fix)
-      if fix == .denied { access = .denied }
+    for await reading in client.fixes() {
+      store.updateLocation(reading.fix, reading: reading.location)
+      if reading.fix == .denied { access = .denied }
     }
   }
 

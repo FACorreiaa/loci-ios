@@ -69,7 +69,7 @@ struct LiveDayView: View {
           location: location,
           selectedID: $selectedID,
           detent: $detent,
-          container: proxy.size.height,
+          container: max(proxy.size.height, 0),
           onRestingHeight: { panelHeight = $0 },
           actions: sheetActions
         )

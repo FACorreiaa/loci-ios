@@ -220,12 +220,15 @@ nonisolated final class FakeClock: @unchecked Sendable {
 /// MarkStop that records what it was sent and fails when told to.
 actor FakeMarks {
   private(set) var sent: [StopMark] = []
+  private var recordsVisits = false
   private var failures: [TripRPCError?] = []
   private var alwaysFail: TripRPCError?
   let gate = Gate()
 
   func failNext(_ errors: [TripRPCError?]) { failures = errors }
   func failAlways(_ error: TripRPCError?) { alwaysFail = error }
+  /// A server that files a stop's visit with its tick; by default it is one from before that.
+  func recordVisits() { recordsVisits = true }
 
   nonisolated var client: StopMarkClient {
     StopMarkClient { mark throws(TripRPCError) in try await self.mark(mark) }
@@ -239,6 +242,7 @@ actor FakeMarks {
     var response = Loci_Gamification_MarkStopResponse()
     response.status = mark.status.proto
     response.pointsAwarded = mark.status == .done ? 10 : 0
+    response.visitRecorded = recordsVisits && mark.status == .done
     return response
   }
 }
