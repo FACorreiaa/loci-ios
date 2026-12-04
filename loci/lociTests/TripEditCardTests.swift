@@ -73,6 +73,16 @@ struct TripEditCardTests {
     #expect(layout(unchanged).lines == ["Day 2 already has a cafe."])
   }
 
+  @Test func optionalLinesAreLeftOutWhenEmpty() {
+    let quietNotFound = Self.edit(TripEvents.payload(prior: 3, applied: 3, unresolved: [(query: "X", city: "", day: 0)]))
+    #expect(layout(quietNotFound).lines == ["\"X\"", "Nothing was changed."])
+    // A co-planner's payload carries no trip, so there is no trip title line and no Undo.
+    let suggestion = Self.edit(TripEvents.payload(prior: 3, applied: 4, summary: "Added 1 stop.", awaitsOwner: true))
+    let card = layout(suggestion)
+    #expect(card.lines == ["Added 1 stop.", "You're a co-planner on this trip, so your changes go to the owner as suggestions."])
+    #expect(card.buttons == [.openTrip, .searchInstead])
+  }
+
   @Test func theListLabelsAreHeadings() {
     let headings = layout(appliedInFull).rows.filter { $0.role == .heading }.map(\.text)
     #expect(headings == ["Added", "Changed", "Couldn't find"])
