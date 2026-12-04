@@ -139,8 +139,10 @@ struct TripEditCardView: View {
           ForEach(layout.rows.enumerated(), id: \.offset) { _, row in line(row) }
         }
         if !layout.buttons.isEmpty {
-          AdaptiveStack(spacing: 8) {
-            ForEach(layout.buttons, id: \.self) { action($0) }
+          // Three pills overflow a bubble on smaller phones: stack them when they do not fit.
+          ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { ForEach(layout.buttons, id: \.self) { action($0) } }
+            VStack(alignment: .leading, spacing: 8) { ForEach(layout.buttons, id: \.self) { action($0) } }
           }
         }
       }

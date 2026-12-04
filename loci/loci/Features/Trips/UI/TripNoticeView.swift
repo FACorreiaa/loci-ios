@@ -40,8 +40,9 @@ struct TripNoticeView: View {
     MuseBubble(role: .agent) {
       VStack(alignment: .leading, spacing: 10) {
         Text(verbatim: layout.message)
-        AdaptiveStack(spacing: 8) {
-          ForEach(layout.buttons, id: \.self) { action($0) }
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: 8) { ForEach(layout.buttons, id: \.self) { action($0) } }
+          VStack(alignment: .leading, spacing: 8) { ForEach(layout.buttons, id: \.self) { action($0) } }
         }
       }
     }
