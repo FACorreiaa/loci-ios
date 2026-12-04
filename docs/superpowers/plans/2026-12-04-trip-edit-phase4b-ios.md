@@ -462,7 +462,7 @@ var highlight: StopHighlight? = nil
 - **`applied`:** does nothing unless `edit.state == .applied` and `edit.trip != nil`.
   1. Cache (ruling 3): write `LocalCache` `.trip` only when the cached copy is absent or `edit.trip.version >= cached.version`. This runs on every call, replays included.
   2. Once per `edit.key` (a plain `Set` on the applier), and only when `undo.status(edit.key) == .idle`: set highlights (`version: edit.appliedVersion`), `await TripListCache.refreshAll(using: client, cache: cache)`, `changes.bump()`, `tripChanged()`, then `toasts.show("Trip updated", actionTitle: "Undo") { await undo.undo(edit) }` when `edit.canUndo`. The order is the one `TripEditorActions.syncLists` uses: "all" before the bump.
-  - **OWNER CALL (toast time):** the toast uses `ActionToastCenter`'s default 6 s, as the design says. Web uses 8 s.
+  - **Owner decision (2026-12-04), toast time:** 6 s, `ActionToastCenter`'s default. Web's 8 s is not copied.
 - **`undo`:** returns unless the status is `.idle` or `.failed`; sets `.undoing` before its first `await` (ruling 4). Calls `client.restoreVersion(edit.tripID, edit.priorVersion, edit.appliedVersion)`.
   - Success: `.undone`; write the returned trip to the cache; `refreshAll`, `bump`, `tripChanged()`; clear highlights; `toasts.show("Change undone")`.
   - `error.isVersionConflict` (ruling 8, code only): `.stale`; `toasts.show("This trip has changed since. Use History on the trip to go back.")`.
@@ -786,7 +786,7 @@ Every rule below applies only when the envelope has a surface. Without one, each
 | `streamFailed` | `TripStreamError.editLimit` | `notice = .editLimit(message)`, settle. Nothing is re-sent. |
 | `streamEnded`, or `streamFailed` with `APIError.network` | `turn.onlyTripEvents && turn.received > 0` (this request's own events; the same fact as `envelope.tripOnly == true`) | Wait `resendWaits[n]`, re-send the same request with the same id and no resume token. After two re-sends still drop: settle with the cards shown and **no notice** (rulings 2, 10). |
 | same | `turn.received == 0`, no session | `notice = .dropped(TripEditCopy.dropped)`, settle. Nothing is re-sent (ruling 7). |
-| same | `turn.received == 0`, with a session | One `checkServer` (it completes the search if the session has a result newer than the start); if it finds none, `notice = .dropped(...)`, settle. **OWNER CALL (drop in a continued session):** the one free read is this plan's default; web shows the notice at once. |
+| same | `turn.received == 0`, with a session | One `checkServer` (it completes the search if the session has a result newer than the start); if it finds none, `notice = .dropped(...)`, settle. **Owner decision (2026-12-04), drop in a continued session:** one free session read, then "Try again". Web shows the notice at once; iOS does not copy that. |
 | same | a search event has arrived (`!turn.onlyTripEvents`) | Today's path: `.detached`, poll or resume (ruling 2). |
 | `resume` (foreground) | `envelope.tripOnly == true` | Re-send without a token, as above. Never `resumeToken` (Review Focus 1). If the app was relaunched, the turn is rebuilt from the envelope (`requestId`, `query`, `surface`) and the replay fills it. |
 | `resume` | no event yet (`lastEventId == nil`) | The two `received == 0` rows above, replacing "The search was interrupted before it started." for a capable request. |
@@ -895,7 +895,9 @@ Every rule below applies only when the envelope has a surface. Without one, each
 
 ```swift
 struct TripTurnCards: View {
-  init(surface: TripTurnSurface, showsProposals: Bool = true, onSearchStarted: @escaping () -> Void = {})
+  init(surface: TripTurnSurface, showsProposals: Bool = true, pageQuery: String? = nil, onSearchStarted: @escaping () -> Void = {})
+  /// The traveller's words to show as a user bubble above the cards; nil when the page already shows them.
+  nonisolated static func typedText(_ turn: TripTurn, pageQuery: String?) -> String?
   nonisolated static func turn(_ turn: TripTurn?, for surface: TripTurnSurface) -> TripTurn?   // the turn when it is this surface's and isVisible
   nonisolated static func proposals(_ turn: TripTurn, stayProposalID: String?) -> [Loci_Chat_ActionProposal]
 }
@@ -910,14 +912,14 @@ nonisolated static func isOurs(surface: TripTurnSurface?, runningTripId: String?
 nonisolated static func adopts(_ edit: TripEditModel?, tripId: String) -> Loci_Trip_TripDraft?
 ```
 
-- **`TripTurnCards`** reads `SearchSessionController.shared.tripTurn` and draws, in order: the edit card, the pick card, the notice, the proposal cards in server order (when `showsProposals`), then `TripEditCopy.handled` when `showsHandledCopy`.
+- **`TripTurnCards`** reads `SearchSessionController.shared.tripTurn` and draws, in order: the typed-text user bubble (results pages only, see the owner decision below), the edit card, the pick card, the notice, the proposal cards in server order (when `showsProposals`), then `TripEditCopy.handled` when `showsHandledCopy`.
   - Search instead calls `onSearchStarted()` and then `controller.searchInstead()`. Pick calls `controller.pick(tripID:)`. Try again calls `controller.retry()`. `isBusy` for the pick card is `controller.state.isActive`.
   - Open trip is `AppRouter.shared.open(.trip(id:))`, which compiles before and after live-day.
   - A proposal card applies with `TripActionsModel.forTrip(proposal.tripID).applyReadingVersion(...)` reading `TripAPI.trip(id:)`'s version, then `AskLociController.shared.tripChanged()`: the pattern of `ChatHotelReportCard.apply` (`Features/Stays/UI/HotelReportCard.swift:154-159`). `isSuggestion` is `turn.edit?.awaitsOwner == true`.
   - `proposals(_:stayProposalID:)` leaves out the hotel report's own proposal, which the report card already draws.
 - **`SearchComposer`:** passes `surface: Self.surface(sessionId:tripSurface:)` to `controller.start`. The body becomes a `VStack` with `TripTurnCards(surface:onSearchStarted: { awaitingStart = true })` above the field, shown only when `sessionId == nil` (a results page draws its turn in the transcript). Add `.onChange(of: controller.state.isActive) { _, active in if !active { awaitingStart = Self.awaitsStart(awaitingStart, after: .stoppedStreaming) } }`, so a handled turn does not leave `awaitingStart` set for a later, unrelated `startedLink`. Every write of `awaitingStart` goes through `awaitsStart`.
 - **`AssistantView`:** its composer passes `tripSurface: .assistant`. `DiscoverView` needs no change (the default). `SearchResultsView` needs no change: its composer has a `sessionId`.
-- **`MultiCityResults`:** `TripTurnCards(surface: .results(sessionId: state.sessionId ?? ""))` above the existing content, when `state.sessionId` is set. This covers both a live page and one restored from disk.
+- **`MultiCityResults`:** `TripTurnCards(surface: .results(sessionId: state.sessionId ?? ""), pageQuery: state.query)` above the existing content, when `state.sessionId` is set. This covers both a live page and one restored from disk.
 - **`TripPlannerSheet`:**
   - `send()` passes `surface: .planner(tripId: trip.id)`.
   - `isOurs` becomes `Self.isOurs(surface: controller.currentSurface, runningTripId: controller.currentTripId, tripId: trip.id)`: when the request has a surface, true only for `.planner(tripId: trip.id)`; when it has none, today's rule (the running trip id is this trip's). A pick of this trip made from Discover has this trip's id and is not the planner's.
@@ -926,7 +928,10 @@ nonisolated static func adopts(_ edit: TripEditModel?, tripId: String) -> Loci_T
   - Add `.actionToastHost()` to the sheet's `NavigationStack`.
   - Update the type's doc comment: an edit can now change the trip without a tap.
 - Inside `MultiCityResults` the cards sit in the transcript's agent bubble, so a card bubble is nested there. Check it in Task 11's manual pass; if it reads badly, draw the cards with a plain background on that surface only.
-- **OWNER CALL (the typed message on a results page):** after a handled follow-up the page shows the card above the itinerary but not the words the traveller typed (the transcript's user bubble is the original query). Default: card only, as the design's table says. Alternative: a user bubble with the typed text above the card.
+- **Owner decision (2026-12-04), the typed message on a results page:** a user bubble with the typed text shows above the card.
+  - After a handled follow-up the search state is put back, so the transcript's own user bubble is the original query again. `TripTurnCards` therefore draws `MuseBubble(role: .user) { Text(text) }` as its first row when `Self.typedText(turn, pageQuery:)` is non-nil.
+  - `typedText` returns `turn.text` only for a `.results` surface, when `pageQuery` is non-nil and differs from `turn.text` after trimming. While the turn is in flight, and after "Search instead" on the page, the transcript's own bubble already shows those words (`state.query == turn.text`), so nothing is drawn twice. Composer panels and the planner pass no `pageQuery` and draw no bubble.
+  - **What waits for Task 13:** only the bubble's position. `MultiCityResults` sits inside the transcript's agent bubble, so until then the user bubble is drawn inside that bubble, trailing-aligned. Making it a sibling bubble of the transcript needs `SearchTranscript`, which is in the fenced `SearchResultsView.swift`. The text, the rule and its tests are all built here.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -946,6 +951,16 @@ struct TripTurnSurfaceTests {
   @Test func aComposerWithASessionIsAResultsSurface() {
     #expect(SearchComposer.surface(sessionId: "s1", tripSurface: .discover) == .results(sessionId: "s1"))
     #expect(SearchComposer.surface(sessionId: nil, tripSurface: .assistant) == .assistant)
+  }
+  @Test func aResultsPageShowsTheTypedWordsAboveTheCard() {   // owner decision
+    var turn = TripTurn(requestId: "r1", text: "add a cafe to day 2", surface: .results(sessionId: "s1"))
+    turn.fold(TripEvents.tripEdit(TripEvents.payload(prior: 3, applied: 4), id: "e1"))
+    #expect(TripTurnCards.typedText(turn, pageQuery: "3 days in Lisbon") == "add a cafe to day 2")   // the page is back on its itinerary
+    #expect(TripTurnCards.typedText(turn, pageQuery: " add a cafe to day 2\n") == nil)               // in flight, or searched instead: the transcript shows it
+    #expect(TripTurnCards.typedText(turn, pageQuery: nil) == nil)
+  }
+  @Test func aPanelAndThePlannerShowNoTypedBubble() {
+    // the same turn with surface .discover, .assistant and .planner(tripId: "t1"): typedText(turn, pageQuery: "anything") == nil
   }
   @Test func theReportsOwnProposalIsNotDrawnTwice() { /* proposals(turn, stayProposalID: "p1") drops p1, keeps p2 in order */ }
   @Test func thePlannerOwnsItsSurfaceAndItsTrip() {
@@ -1041,7 +1056,7 @@ struct TripTurnSurfaceTests {
 - `historyRequest` sets `includeTripEdits = true`; the other fields are today's.
 - `ActivityFeed.entry`: kind `.tripEdit` gives `detail = "trip"` and `tripId = interaction.tripID`. The label is the server's description, unchanged. An empty kind is still `.prompt`.
 - `ActivityDestination.init?`: `.tripEdit` gives `.trip(id: entry.tripId)`, or nil when the id is empty.
-- `ActivityBadge`: `.tripEdit` is `("pencil", "Trip edit")`. **OWNER CALL (badge word):** "Trip edit" is this plan's default; the design names only the chip.
+- `ActivityBadge`: `.tripEdit` is `("pencil", "Trip edit")`. **Owner decision (2026-12-04), badge word:** "Trip edit".
 - `RecentsView`: a row whose destination is `.trip(id)` is a `Button` that calls `AppRouter.shared.open(.trip(id: id))`, not a `NavigationLink`, so it opens whatever the trip route is before and after live-day. `ActivityDestinationView`'s switch gets the case too (an `EmptyView`; it is not reached).
 
 - [ ] **Step 1: Write the failing tests**
@@ -1086,7 +1101,8 @@ Each step records its result in the pull request description.
   - a follow-up on a results page opened from Recents keeps the itinerary on screen under the card;
   - background the app during an edit, return: the card appears and no search is charged;
   - Recents lists the edit and a tap opens the trip;
-  - the nested bubble in the results transcript reads acceptably.
+  - a follow-up edit on a results page shows the typed words as a user bubble above the card, once (not twice while the turn runs, and not on Discover, the Ask Loci tab or the planner);
+  - the nested bubbles in the results transcript read acceptably.
   - This pass also covers the simulator pass that loci-ios#129 never had (design risk 10): open, rename, keep and restore a trip once.
 - [ ] **Step 5: Docs.** Add a "Trip edits" section to `docs/ios/06-search.md` (surfaces, the handled turn, re-send versus resume) and to `docs/ios/07-trips.md` (the applier, Undo, highlights store), and a line under the next version in `CHANGELOG.md` in its existing style.
 - [ ] **Step 6: Run all tests and lint. Commit** `docs(ios): trip edits`.
@@ -1136,6 +1152,7 @@ Designed against `.worktrees/ios-live-day` @ 44f2e02. That worktree also has unc
 - `TripEditorView`: pass `highlight: TripEditHighlights.shared.kind(tripID:stopID:)` to `StopRow`; scroll to `TripEditHighlights.shared.first(tripID)` once per appearance; clear the highlights when the shown trip's `version` differs from `TripEditHighlights.shared.version(tripID)` (the first edit after the AI's).
 - `TripScreenModel`: when highlights are pending for the trip and no explicit tab or day was asked for, open on Overview.
 - `SearchResultsView`: add the trip turn to the `day.load` busy predicate (`SearchSessionController.shared.tripTurn?.surface == .results(sessionId: sessionId)`), so a page with a card stays on the answer; and reload the day's trip on `AskLociController.shared.changes` (`day.trip?.store?.reload()`), because a handled turn leaves `ResultsDay.key` unchanged.
+- `SearchTranscript` (in `SearchResultsView.swift`): draw the typed-text user bubble as a sibling of the agent bubble, placed just above it, from `TripTurnCards.typedText(turn, pageQuery: state.query)` for the turn of `.results(sessionId: state.sessionId)`. `MultiCityResults` then stops passing `pageQuery`, so the bubble is drawn in one place. The rule and its tests (Task 8) do not change.
 - `ResultsPage`: call its existing `refreshTrip` on `AskLociController.shared.changes`, so the itinerary under the card shows the edit (design risk 9).
 - Analytics: `tripEditApplied` and `tripEditUndone` in the applier and `TripEditUndo`, with `added`, `changed` and `unresolved` counts and no text; `tripEditSearchInstead` and `tripPickChosen` in `TripTurnCards`, with the surface's name.
 
@@ -1146,23 +1163,21 @@ Designed against `.worktrees/ios-live-day` @ 44f2e02. That worktree also has unc
 - [ ] **Step 5: Pass, scroll and clear the highlights in `TripEditorView`; the Overview rule in `TripScreenModel`.**
 - [ ] **Step 6: The two `SearchResultsView` lines and the `ResultsPage` line.**
 - [ ] **Step 7: Run all tests and lint.** Expected: PASS.
-- [ ] **Step 8: Manual check:** an edit from a results page keeps the page on the answer with the card; Open trip lands on Overview with the changed stops ringed and the first one in view.
+- [ ] **Step 8: Manual check:** an edit from a results page keeps the page on the answer with the card, and the typed words are a bubble of their own above the answer, shown once; Open trip lands on Overview with the changed stops ringed and the first one in view.
 - [ ] **Step 9: Commit** `feat(trips): highlight the stops an AI edit touched`.
 
 ---
 
-## Owner calls
+## Owner decisions (2026-12-04)
 
-Each has a default built into the plan and is marked "OWNER CALL" where it applies.
+The four questions this plan raised, as the owner answered them. Each is marked "Owner decision (2026-12-04)" where it applies.
 
-| # | Question | Default in this plan | Alternative |
+| # | Question | Decision | Not chosen |
 |---|---|---|---|
-| 1 | A capable request in a continued session drops before any event (Task 7). It may have been an edit or a search that is still running. | Read the session once (free). If it has a new result, show it; if not, show "Try again". | Exactly as web: show "Try again" at once. Or poll as a search does today, which leaves an edit turn waiting ten minutes. |
-| 2 | How long the "Trip updated" toast stays (Task 4). | 6 s, the app's toast default and the design's number. | 8 s, as web. |
-| 3 | After a handled follow-up on a results page, the traveller's typed words are not shown (Task 8). | Card only, above the itinerary. | A user bubble with the typed text above the card. |
-| 4 | The word on a trip edit's Recents badge (Task 10). | "Trip edit", with a pencil. | Another word, or reuse the chip's "Trip edits". |
-
-Carried from web, already ruled there and applied here without a new decision: a drop after an edit card is re-sent automatically (the replay is free); "Search instead" from a composer panel navigates to the search, so "Searched instead" is not seen on Discover or the Ask Loci tab.
+| 1 | A capable request in a continued session drops before any event (Task 7). It may have been an edit or a search that is still running. | Read the session once (free). If it has a new result, show it; if not, show "Try again". | Showing "Try again" at once, as web; polling as a search does. |
+| 2 | How long the "Trip updated" toast stays (Task 4). | 6 s. | 8 s, as web. |
+| 3 | After a handled follow-up on a results page, are the traveller's typed words shown (Task 8)? | Yes: a user bubble with the typed text above the card. Built and tested in Task 8; Task 13 only moves it out of the agent bubble. | Card only. |
+| 4 | The word on a trip edit's Recents badge (Task 10). | "Trip edit", with a pencil. | Another word. |
 
 ## Risks
 
