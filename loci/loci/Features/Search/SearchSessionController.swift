@@ -455,7 +455,8 @@ import UIKit
     if let tripId = envelope.tripId, !tripId.isEmpty { request.tripID = tripId }
     // Sent on every request, resumes included: without it the server answers
     // pasted hotel links with something an older build can draw.
-    request.capabilities = [.hotelComparison]
+    request.capabilities = envelope.surface != nil ? [.hotelComparison, .tripEdit] : [.hotelComparison]
+    if envelope.intent == "search" { request.intent = .search }
     return request
   }
 }

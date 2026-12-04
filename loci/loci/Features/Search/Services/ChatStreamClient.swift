@@ -55,17 +55,57 @@ nonisolated struct ChatStreamClient: Sendable {
         case .message(let event):
           sawEvent = true
           continuation.yield(event)
-        case let .complete(code, error, _):
+        case let .complete(code, error, trailers):
           if code == .ok { return .finished }
           if code == .unauthenticated, !sawEvent { return .unauthenticatedBeforeFirstEvent }
           if code == .canceled { throw CancellationError() }
-          let connectError = error as? ConnectError ?? ConnectError(code: code, message: nil, exception: error)
-          throw APIError(connect: connectError, fallback: "The search stopped.")
+          throw Self.streamError(code: code, error: error, trailers: trailers, capable: request.capabilities.contains(.tripEdit))
         }
       }
       return .finished
     } onCancel: {
       stream.cancel()
     }
+  }
+}
+
+/// What a trip-edit-capable stream can end with besides today's errors.
+nonisolated enum TripStreamError: Error, Equatable, Sendable {
+  /// The server is still on the last message of this session.
+  case inFlight(String)
+  /// Today's AI edits are used up.
+  case editLimit(String)
+
+  /// From the Connect code and the quota header, never from message text. Nil for anything else.
+  init?(_ error: ConnectError) {
+    switch error.code {
+    case .aborted:
+      self = .inFlight(error.message ?? "Still working on your last message. Try again in a moment.")
+    case .resourceExhausted where QuotaReason.of(error) == QuotaReason.editDaily:
+      self = .editLimit(error.message ?? "You've used today's AI edits. You can still edit the trip by hand, or try again tomorrow.")
+    default:
+      return nil
+    }
+  }
+}
+
+nonisolated extension ChatStreamClient {
+  /// What a stream that ended with a non-ok code throws. connect-swift hands a
+  /// stream error's metadata over as trailers, so both are merged (keys lowercased).
+  static func streamError(code: Code, error: Error?, trailers: Trailers?, capable: Bool) -> Error {
+    let original = error as? ConnectError
+    var metadata: [String: [String]] = [:]
+    for (key, values) in (original?.metadata ?? [:]).merging(trailers ?? [:], uniquingKeysWith: { $0 + $1 }) {
+      metadata[key.lowercased(), default: []] += values
+    }
+    let merged = ConnectError(
+      code: code,
+      message: original?.message,
+      exception: original?.exception ?? error,
+      details: original?.details ?? [],
+      metadata: metadata
+    )
+    if capable, let typed = TripStreamError(merged) { return typed }
+    return APIError(connect: merged, fallback: "The search stopped.")
   }
 }

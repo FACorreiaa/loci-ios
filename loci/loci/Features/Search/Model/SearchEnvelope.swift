@@ -27,6 +27,12 @@ nonisolated struct SearchEnvelope: Codable, Equatable, Sendable {
   var routeData: Data?
   /// The trip this search is about: its turns propose changes to it (ChatRequest.trip_id).
   var tripId: String?
+  /// "search" when the traveller chose to search rather than edit, else nil.
+  var intent: String?
+  /// Set: this request says it can draw trip edits, and where.
+  var surface: TripTurnSurface?
+  /// True while every event received so far is a trip event and one has arrived.
+  var tripOnly: Bool?
 }
 
 /// One city of a multi-city search, as the stop builder hands it over.
