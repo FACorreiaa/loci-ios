@@ -359,10 +359,13 @@ import UIKit
 
   /// One GetChatSession. True when the session has a result saved after this
   /// search started (a follow-up reuses a session that already had one).
-  @discardableResult private func checkServer(sessionId: String, since started: Date) async -> Bool {
+  /// `isNew` replaces the `updated_at` test where a touched session is not enough.
+  @discardableResult private func checkServer(
+    sessionId: String, since started: Date, isNew: ((Loci_Chat_ChatSession) -> Bool)? = nil
+  ) async -> Bool {
     guard
       let session = await readSession(sessionId),
-      session.hasCurrentItinerary, session.updatedAt.date >= started.addingTimeInterval(-5),
+      session.hasCurrentItinerary, isNew?(session) ?? (session.updatedAt.date >= started.addingTimeInterval(-5)),
       // Stopped, or replaced by another search, while the call was out.
       !Task.isCancelled, state.sessionId == sessionId
     else { return false }
@@ -713,7 +716,11 @@ extension SearchSessionController {
     switch envelope.tripOnly {
     case true?: return .resend
     case false?: return .today
-    case nil: return envelope.sessionId != nil ? .readSessionOnce : .tryAgain
+    case nil:
+      guard envelope.sessionId != nil else { return .tryAgain }
+      // Search instead is a search: charged before its first event and still running after a drop,
+      // so today's free poll finds it, where Try again would charge it twice.
+      return envelope.intent == "search" ? .today : .readSessionOnce
     }
   }
 
@@ -729,7 +736,7 @@ extension SearchSessionController {
     let settled = envelope.finished && !state.isActive
     // Typed first, even once settled: an error event and then the edit limit is the edit limit.
     // After a search event it is that search's failure, and a re-sent search is charged twice.
-    if let typed = error as? TripStreamError, tripTurn != nil, Self.recovery(for: envelope) != .today {
+    if let typed = error as? TripStreamError, tripTurn != nil, envelope.tripOnly != false {
       await recover(from: typed, settled: settled, generation)
       return true
     }
@@ -791,7 +798,9 @@ extension SearchSessionController {
   /// session has a result newer than the start. Otherwise Try again. Never re-sent.
   private func endBeforeAnyEvent(_ generation: Int) async {
     if let envelope, let sessionId = envelope.sessionId {
-      if await checkServer(sessionId: sessionId, since: envelope.startedAt) { return }
+      let held = prior?.itinerary
+      let started = envelope.startedAt
+      if await checkServer(sessionId: sessionId, since: started, isNew: { Self.answersSince(started, $0, held: held) }) { return }
       // False also when stopped or replaced during the read: that run is not this one to settle.
       guard isCurrent(generation) else { return }
     }
@@ -822,6 +831,16 @@ extension SearchSessionController {
       self?.releaseStream(generation)
     }
     return true
+  }
+
+  /// A result of this request's own: a reply posted at or after the start (no slack), or an itinerary
+  /// other than the one the page held. `updated_at` is not enough: watch runs, confirmed cards,
+  /// EndSession and other devices move it. With no itinerary held, only the reply counts.
+  nonisolated static func answersSince(_ started: Date, _ session: Loci_Chat_ChatSession, held: Loci_Chat_AiCityResponse?) -> Bool {
+    let replied = session.conversationHistory.contains {
+      $0.role == .assistant && $0.origin != .proactive && $0.timestamp.date >= started
+    }
+    return replied || held.map { $0 != session.currentItinerary } == true
   }
 
   /// Settles the turn showing `notice`, or none.

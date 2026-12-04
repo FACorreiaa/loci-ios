@@ -25,13 +25,39 @@ import Testing
     .event(Events.start("s1", domain: .accommodation)), .event(Events.hotels(["A"], id: "e1")), .event(Events.complete("s1", id: "e2")),
   ]
 
-  private static func storedSession(_ id: String) -> Loci_Chat_ChatSession {
+  private nonisolated static func storedSession(_ id: String) -> Loci_Chat_ChatSession {
     var itinerary = Loci_Chat_AiCityResponse()
     itinerary.sessionID = id
     itinerary.generalCityData.city = "Porto"
     var session = Loci_Chat_ChatSession()
     session.currentItinerary = itinerary
     session.updatedAt = .init(date: Date())
+    return session
+  }
+
+  private nonisolated static func message(_ role: Loci_Chat_MessageRole, _ origin: Loci_Chat_MessageOrigin, at date: Date) -> Loci_Chat_ConversationMessage {
+    var message = Loci_Chat_ConversationMessage()
+    message.id = UUID().uuidString
+    message.role = role
+    message.content = "Here's Porto."
+    message.origin = origin
+    message.timestamp = .init(date: date)
+    return message
+  }
+
+  /// The session after a search ran in it: a reply posted now. Built in the seam, so "now" is after the start.
+  private nonisolated static func answeredSession(_ id: String) -> Loci_Chat_ChatSession {
+    var session = storedSession(id)
+    session.conversationHistory = [message(.user, .unspecified, at: Date()), message(.assistant, .reply, at: Date())]
+    return session
+  }
+
+  /// A session touched now (a watch run) with no reply since long before the start.
+  private nonisolated static func touchedSession(_ id: String) -> Loci_Chat_ChatSession {
+    var session = storedSession(id)
+    session.conversationHistory = [
+      message(.assistant, .reply, at: Date().addingTimeInterval(-3600)), message(.assistant, .proactive, at: Date()),
+    ]
     return session
   }
 
@@ -206,12 +232,68 @@ import Testing
     #expect(none.sessionReads == 1 && none.stream.requests.count == 1 && none.slept.isEmpty)
     #expect(none.controller.tripTurn?.notice == .dropped(TripEditCopy.dropped))
 
-    let stored = Self.storedSession("s1")
-    let found = ControllerHarness([[Self.drop]], session: { _ in stored })
+    // A reply posted since the start is this request's search: it finishes.
+    let found = ControllerHarness([[Self.drop]], session: { _ in Self.answeredSession("s1") })
     try await found.controller.start(query: "add a cafe", sessionId: "s1", useDefaultProfile: false, surface: .results(sessionId: "s1"))
     await found.controller.waitUntilIdle()
     #expect(found.sessionReads == 1 && found.stream.requests.count == 1)
     #expect(found.controller.state.status == .completed && found.controller.tripTurn?.notice == nil)
+  }
+
+  @Test func aTouchedSessionWithoutANewReplyIsNotTheAnswer() async throws {  // review Important 1
+    let touched = Self.touchedSession("s1")
+    let h = ControllerHarness([Self.hotelsSearch, [Self.drop]], session: { _ in touched })
+    try await h.controller.start(query: "hotels in Porto", useDefaultProfile: false)
+    await h.controller.waitUntilIdle()
+    var page = h.controller.state
+    page.hotelReport = Loci_Chat_HotelComparisonReport()
+    h.store.saveResult(page)
+    let resultURL = h.store.directory.appending(path: "result-s1.bin")
+    let reportURL = h.store.directory.appending(path: "hotel-report-s1.bin")
+    let saved = try Data(contentsOf: resultURL)
+    try await h.controller.start(query: "add a cafe", sessionId: "s1", useDefaultProfile: false, surface: .results(sessionId: "s1"))
+    await h.controller.waitUntilIdle()
+    #expect(h.sessionReads == 1 && h.stream.requests.count == 2)
+    #expect(h.controller.tripTurn?.notice == .dropped(TripEditCopy.dropped))
+    #expect(try Data(contentsOf: resultURL) == saved && FileManager.default.fileExists(atPath: reportURL.path()))
+    #expect(h.controller.state.hotels.count == 1 && h.captured.count == 1)  // the page put back; finish() did not run again
+  }
+
+  @Test func searchInsteadDroppedInASessionPollsForItsSearch() async throws {  // review (i): Try again would charge twice
+    let reads = ReadCount()
+    let h = ControllerHarness(
+      [[Self.edit(id: "e1"), Self.complete(id: "e2")], [Self.drop]],
+      session: { _ in reads.next() > 1 ? Self.answeredSession("s1") : nil }
+    )
+    try await h.controller.start(query: "add a cafe", sessionId: "s1", useDefaultProfile: false, surface: .results(sessionId: "s1"))
+    await h.controller.waitUntilIdle()
+    h.controller.searchInstead()
+    await h.controller.waitUntilIdle()
+    #expect(h.sessionReads == 2 && h.slept == [.seconds(2)])  // today's poll, past its first miss
+    #expect(h.controller.tripTurn?.notice == nil && h.controller.state.status == .completed)
+    h.controller.retry()
+    await h.controller.waitUntilIdle()
+    #expect(h.stream.requests.count == 2)  // no Try again to offer
+  }
+
+  @Test func aStartDuringTheSessionReadKeepsTheNewSearch() async throws {  // pins isCurrent after the read
+    let gate = ResendGate()
+    let h = ControllerHarness([[Self.drop], [.hang]], session: { _ in
+      await gate.wait()
+      return nil
+    })
+    try await h.controller.start(query: "add a cafe", sessionId: "s1", useDefaultProfile: false, surface: .results(sessionId: "s1"))
+    await Self.yield { h.sessionReads == 1 }
+    try #require(h.sessionReads == 1)
+    try await h.controller.start(query: "hotels in Lisbon", useDefaultProfile: false, surface: .discover)
+    await gate.open()
+    await Self.yield { false }
+    try #require(h.stream.requests.count == 2)
+    #expect(h.controller.state.status == .streaming && h.controller.state.query == "hotels in Lisbon")
+    #expect(h.controller.tripTurn?.notice == nil && h.controller.tripTurn?.surface == .discover)
+    let stored = h.store.loadEnvelope()
+    #expect(stored?.requestId == h.stream.requests[1].requestID && stored?.finished == false)
+    h.controller.stop()
   }
 
   // MARK: - A drop after trip events
@@ -350,5 +432,18 @@ import Testing
     await h.controller.waitUntilIdle()
     #expect(h.controller.state.status == .failed("x"))
     #expect(h.stream.requests.count == 1 && h.slept.isEmpty)
+  }
+}
+
+/// Counts the session seam's calls; it runs off the main actor.
+private final class ReadCount: @unchecked Sendable {
+  private let lock = NSLock()
+  private var count = 0
+
+  func next() -> Int {
+    lock.lock()
+    defer { lock.unlock() }
+    count += 1
+    return count
   }
 }
