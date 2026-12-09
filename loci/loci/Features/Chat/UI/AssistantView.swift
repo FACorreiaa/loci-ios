@@ -47,10 +47,12 @@ struct AssistantView: View {
           )
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-          SearchComposer(style: .muse, focusRequest: composerFocus, onFocusChange: { isComposing = $0 }) { path.append($0) }
-            .padding(.horizontal, LociTheme.defaultPadding)
-            .padding(.vertical, 10)
-            .background(Color.museCanvas)
+          SearchComposer(tripSurface: .assistant, style: .muse, focusRequest: composerFocus, onFocusChange: { isComposing = $0 }) {
+            path.append($0)
+          }
+          .padding(.horizontal, LociTheme.defaultPadding)
+          .padding(.vertical, 10)
+          .background(Color.museCanvas)
         }
       }
       .navigationTitle("Ask Loci")

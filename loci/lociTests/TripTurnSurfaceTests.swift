@@ -1,0 +1,217 @@
+import Foundation
+import LociConnectProto
+import Testing
+
+@testable import loci
+
+/// Where a trip turn is drawn, and what a results page keeps while a turn typed on it stops or fails.
+@MainActor struct TripTurnSurfaceTests {
+  private static func appliedTurn(_ surface: TripTurnSurface, text: String = "add a cafe") -> TripTurn {
+    var turn = TripTurn(requestId: "r1", text: text, surface: surface)
+    turn.fold(TripEvents.tripEdit(TripEvents.payload(prior: 3, applied: 4), id: "e1"))
+    return turn
+  }
+
+  private static func proposal(_ id: String) -> Loci_Chat_ActionProposal {
+    var proposal = Loci_Chat_ActionProposal()
+    proposal.id = id
+    proposal.tripID = "t1"
+    return proposal
+  }
+
+  /// A finished hotels search in session s1, the page a follow-up is typed on.
+  private static let hotelsSearch: [FakeChatStream.Step] = [
+    .event(Events.start("s1", domain: .accommodation)), .event(Events.hotels(["A"], id: "e1")), .event(Events.complete("s1", id: "e2")),
+  ]
+
+  /// Lets the reader run up to `condition` while a `.hang` script holds it open.
+  private static func yield(until condition: () -> Bool) async {
+    for _ in 0..<1000 where !condition() { await Task.yield() }
+  }
+
+  // MARK: - Which surface draws the turn
+
+  @Test func aPanelShowsOnlyItsOwnSurfacesTurn() {  // Review Focus 3
+    let turn = Self.appliedTurn(.discover)
+    #expect(TripTurnCards.turn(turn, for: .discover) != nil)
+    #expect(TripTurnCards.turn(turn, for: .assistant) == nil)
+    #expect(TripTurnCards.turn(turn, for: .planner(tripId: "t1")) == nil)
+  }
+
+  @Test func anEmptyTurnShowsNothing() {
+    let turn = TripTurn(requestId: "r1", text: "add a cafe", surface: .discover)
+    #expect(TripTurnCards.turn(turn, for: .discover) == nil)
+    #expect(TripTurnCards.turn(nil, for: .discover) == nil)
+  }
+
+  @Test func theResultsPageShowsItsOwnSessionsTurn() {  // Review Focus 2
+    let turn = Self.appliedTurn(.results(sessionId: "s1"))
+    #expect(TripTurnCards.turn(turn, for: .results(sessionId: "s1")) != nil)
+    #expect(TripTurnCards.turn(turn, for: .results(sessionId: "s2")) == nil)
+  }
+
+  @Test func aComposerWithASessionIsAResultsSurface() {
+    #expect(SearchComposer.surface(sessionId: "s1", tripSurface: .discover) == .results(sessionId: "s1"))
+    #expect(SearchComposer.surface(sessionId: nil, tripSurface: .assistant) == .assistant)
+    #expect(SearchComposer.surface(sessionId: nil, tripSurface: .discover) == .discover)
+  }
+
+  // MARK: - The typed words (owner decision, 2026-12-04)
+
+  @Test func aResultsPageShowsTheTypedWordsAboveTheCard() {
+    let turn = Self.appliedTurn(.results(sessionId: "s1"), text: "add a cafe to day 2")
+    // The page is back on its itinerary.
+    #expect(TripTurnCards.typedText(turn, pageQuery: "3 days in Lisbon") == "add a cafe to day 2")
+    // In flight, or searched instead: the transcript shows it.
+    #expect(TripTurnCards.typedText(turn, pageQuery: " add a cafe to day 2\n") == nil)
+    #expect(TripTurnCards.typedText(turn, pageQuery: nil) == nil)
+  }
+
+  @Test func aPanelAndThePlannerShowNoTypedBubble() {
+    for surface: TripTurnSurface in [.discover, .assistant, .planner(tripId: "t1")] {
+      #expect(TripTurnCards.typedText(Self.appliedTurn(surface), pageQuery: "anything") == nil)
+    }
+  }
+
+  // MARK: - Proposals
+
+  @Test func theReportsOwnProposalIsNotDrawnTwice() {
+    var turn = TripTurn(requestId: "r1", text: "find a hotel", surface: .assistant)
+    turn.fold(TripEvents.proposal("p1", tripID: "t1", eventID: "e1"))
+    turn.fold(TripEvents.proposal("p2", tripID: "t1", eventID: "e2"))
+    turn.fold(TripEvents.proposal("p3", tripID: "t1", eventID: "e3"))
+    #expect(TripTurnCards.proposals(turn, stayProposalID: "p1").map(\.id) == ["p2", "p3"])
+    #expect(TripTurnCards.proposals(turn, stayProposalID: "p2").map(\.id) == ["p1", "p3"])
+    #expect(TripTurnCards.proposals(turn, stayProposalID: nil).map(\.id) == ["p1", "p2", "p3"])
+  }
+
+  @Test func aTappedProposalLeavesUnlessItIsAReplacedPlan() {
+    var replan = Self.proposal("p1")
+    replan.action.replacePlan = Loci_Chat_ReplacePlanAction()
+    let stop = Self.proposal("p2")
+    #expect(TripTurnCards.showsProposal(stop, state: .ready))
+    #expect(TripTurnCards.showsProposal(stop, state: .failed("x")))
+    #expect(!TripTurnCards.showsProposal(stop, state: .dismissed))
+    #expect(!TripTurnCards.showsProposal(stop, state: .applied))
+    #expect(TripTurnCards.showsProposal(replan, state: .applied))  // "Plan replaced."
+    #expect(!TripTurnCards.showsProposal(replan, state: .dismissed))
+  }
+
+  // MARK: - The planner sheet
+
+  @Test func thePlannerOwnsItsSurfaceAndItsTrip() {
+    // After Search instead cleared the trip id.
+    #expect(TripPlannerSheet.isOurs(surface: .planner(tripId: "t1"), runningTripId: nil, tripId: "t1"))
+    #expect(!TripPlannerSheet.isOurs(surface: .planner(tripId: "t2"), runningTripId: "t1", tripId: "t1"))
+    #expect(!TripPlannerSheet.isOurs(surface: .discover, runningTripId: nil, tripId: "t1"))
+    // A Discover pick of this trip.
+    #expect(!TripPlannerSheet.isOurs(surface: .discover, runningTripId: "t1", tripId: "t1"))
+    #expect(TripPlannerSheet.isOurs(surface: nil, runningTripId: "t1", tripId: "t1"))
+    #expect(!TripPlannerSheet.isOurs(surface: nil, runningTripId: "t2", tripId: "t1"))
+  }
+
+  @Test func thePlannerAdoptsAnAppliedEditOfItsOwnTrip() {
+    let trip = TripEvents.trip(version: 4, stops: [("s1", "Cafe A Brasileira", 1)])
+    let applied = TripEvents.payload(prior: 3, applied: 4, summary: "Added a cafe.", added: ["s1"], trip: trip)
+    let appliedOnT1 = TripEditModel(applied, message: "", key: "r1")
+    let unchangedOnT1 = TripEditModel(TripEvents.payload(prior: 4, applied: 4, summary: "Already there.", trip: trip), message: "", key: "r1")
+    #expect(TripPlannerSheet.adopts(appliedOnT1, tripId: "t1")?.version == 4)
+    #expect(TripPlannerSheet.adopts(appliedOnT1, tripId: "t2") == nil)
+    #expect(TripPlannerSheet.adopts(unchangedOnT1, tripId: "t1") == nil)
+    #expect(TripPlannerSheet.adopts(nil, tripId: "t1") == nil)
+  }
+
+  // MARK: - The composer's wait for a start
+
+  @Test func searchInsteadFromAPanelStillNavigates() {  // Review Focus 5
+    var waiting = SearchComposer.awaitsStart(false, after: .sent)
+    #expect(waiting)
+    waiting = SearchComposer.awaitsStart(waiting, after: .stoppedStreaming)  // the handled turn ended
+    #expect(!waiting)  // a later, unrelated startedLink pushes nothing
+    waiting = SearchComposer.awaitsStart(waiting, after: .searchInstead)
+    #expect(waiting)  // the search's start pushes its page
+    #expect(!SearchComposer.awaitsStart(waiting, after: .started))  // once
+    #expect(!SearchComposer.awaitsStart(true, after: .failedToStart))
+  }
+
+  // MARK: - Stop and failure on a results page (Task 8 carried items 1 and 2)
+
+  @Test func stoppingAFollowUpTurnPutsThePageBack() async throws {  // carry 1
+    let h = ControllerHarness([Self.hotelsSearch, [.hang]])
+    try await h.controller.start(query: "hotels in Porto", useDefaultProfile: false)
+    await h.controller.waitUntilIdle()
+    try await h.controller.start(query: "add a cafe", sessionId: "s1", useDefaultProfile: false, surface: .results(sessionId: "s1"))
+    #expect(h.controller.state.isActive)
+    h.controller.stop()
+    #expect(h.controller.state.status == .completed)  // never .failed("Stopped."), whose rail re-runs the words as a search
+    #expect(h.controller.state.hotels.count == 1 && h.controller.state.query == "hotels in Porto")
+    #expect(h.controller.tripTurn?.notice == nil)
+    #expect(h.store.loadEnvelope() == nil)
+  }
+
+  @Test func stoppingATurnOnARestoredPageLetsThePageFallBack() async throws {  // carry 1, Review Focus 2
+    let h = ControllerHarness([[.hang]])
+    try await h.controller.start(query: "add a cafe", sessionId: "s9", useDefaultProfile: false, surface: .results(sessionId: "s9"))
+    h.controller.stop()
+    #expect(h.controller.state.sessionId == nil)  // the page's own restored copy shows again
+    #expect(h.controller.state.status == .idle)
+  }
+
+  @Test func stoppingAfterASearchEventIsTodaysStop() async throws {  // carry 1, the other side
+    let h = ControllerHarness([Self.hotelsSearch, [.event(TripEvents.progress("searching", id: "e3")), .hang]])
+    try await h.controller.start(query: "hotels in Porto", useDefaultProfile: false)
+    await h.controller.waitUntilIdle()
+    try await h.controller.start(query: "hotels in Lisbon", sessionId: "s1", useDefaultProfile: false, surface: .results(sessionId: "s1"))
+    await Self.yield { h.controller.state.progressStage != nil }
+    try #require(h.controller.state.progressStage == "searching")
+    h.controller.stop()
+    #expect(h.controller.state.status == .failed(SearchState.stoppedMessage))
+  }
+
+  @Test func stoppingARequestWithoutASurfaceIsTodaysStop() async throws {  // regression pin
+    let h = ControllerHarness([[.hang]])
+    try await h.controller.start(query: "add a cafe", sessionId: "s9", useDefaultProfile: false)
+    h.controller.stop()
+    #expect(h.controller.state.status == .failed(SearchState.stoppedMessage) && h.controller.state.sessionId == "s9")
+  }
+
+  @Test func aThrownFailureBeforeAnyEventOnAResultsPageIsTheTurnsNotice() async throws {  // carry 2
+    let h = ControllerHarness([Self.hotelsSearch, [.fail(APIError.custom("boom"))]])
+    try await h.controller.start(query: "hotels in Porto", useDefaultProfile: false)
+    await h.controller.waitUntilIdle()
+    let resultURL = h.store.directory.appending(path: "result-s1.bin")
+    let before = try Data(contentsOf: resultURL)
+    let notified = h.notified.count  // the hotels search's own, posted while nobody was viewing it
+    try await h.controller.start(query: "add a cafe", sessionId: "s1", useDefaultProfile: false, surface: .results(sessionId: "s1"))
+    await h.controller.waitUntilIdle()
+    #expect(h.controller.tripTurn?.notice == .failed("boom"))
+    #expect(h.controller.state.status == .completed && h.controller.state.hotels.count == 1)
+    #expect(try Data(contentsOf: resultURL) == before)
+    #expect(h.notified.count == notified && h.sessionReads == 0)
+  }
+
+  @Test func anErrorEventBeforeAnyCardOnARestoredPageIsTheTurnsNotice() async throws {  // carry 2, the event form
+    let h = ControllerHarness([[.event(Events.error("boom", id: "e1"))]])
+    try await h.controller.start(query: "add a cafe", sessionId: "s9", useDefaultProfile: false, surface: .results(sessionId: "s9"))
+    await h.controller.waitUntilIdle()
+    #expect(h.controller.tripTurn?.notice == .failed("boom"))
+    #expect(h.controller.state.sessionId == nil && h.controller.state.status == .idle)
+    #expect(h.notified.isEmpty)
+  }
+
+  @Test func aFailedSearchInsteadUnderTheCardKeepsTheCard() async throws {  // regression pin (Task 6)
+    let h = ControllerHarness([
+      Self.hotelsSearch,
+      [.event(TripEvents.tripEdit(TripEvents.payload(prior: 3, applied: 4, summary: "Added."), id: "e3")), .event(Events.complete("", id: "e4"))],
+      [.fail(APIError.custom("boom"))],
+    ])
+    try await h.controller.start(query: "hotels in Porto", useDefaultProfile: false)
+    await h.controller.waitUntilIdle()
+    try await h.controller.start(query: "add a cafe", sessionId: "s1", useDefaultProfile: false, surface: .results(sessionId: "s1"))
+    await h.controller.waitUntilIdle()
+    #expect(h.controller.searchInstead())
+    await h.controller.waitUntilIdle()
+    // Under the edit card a failure was already the turn's (Task 6); the card stays.
+    #expect(h.controller.tripTurn?.notice == .failed("boom") && h.controller.tripTurn?.edit != nil)
+  }
+}

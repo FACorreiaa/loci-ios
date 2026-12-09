@@ -177,7 +177,7 @@ import UIKit
   func stop() {
     streamTask?.cancel()
     streamTask = nil
-    if state.isActive { state.status = state.hasResult ? .completed : .failed(SearchState.stoppedMessage) }
+    if state.isActive { state = Self.stopped(state, prior: prior, keepsPage: Self.keepsPage(envelope)) }
     if var envelope {
       envelope.finished = true
       envelope.notified = true
@@ -249,7 +249,7 @@ import UIKit
       // Replaced or stopped while fetching: this search is no longer the one in `state`.
       guard !Task.isCancelled else { return }
       await finish()
-    case .failed(let message, _) where turnShowsCards:
+    case .failed(let message, _) where turnTakesFailure:
       failTurn(message.isEmpty ? "The search failed." : message)
     case .failed: await finish()
     case nil: break
@@ -631,10 +631,10 @@ extension SearchSessionController {
     return !complete.loadFromSession
   }
 
-  /// The turn already shows cards and nothing but trip events came: a failure is a notice on them.
-  private var turnShowsCards: Bool {
-    guard envelope?.surface != nil, let tripTurn else { return false }
-    return tripTurn.onlyTripEvents && tripTurn.hasCards
+  /// Nothing but trip events came, and cards show or the turn keeps a results page: a failure is the turn's notice.
+  private var turnTakesFailure: Bool {
+    guard envelope?.surface != nil, let tripTurn, tripTurn.onlyTripEvents else { return false }
+    return tripTurn.hasCards || Self.keepsPage(envelope)
   }
 
   /// A failure under cards: a notice, never `.failed` on the search state, whose
@@ -743,7 +743,7 @@ extension SearchSessionController {
     // Already settled (or finished): a late throw must not mark the page put back as failed.
     if settled { return true }
     if case APIError.network = error { return await tripTurnRecoversDrop(generation) }
-    guard turnShowsCards else { return false }
+    guard turnTakesFailure else { return false }
     failTurn(error.userMessage)
     return true
   }
