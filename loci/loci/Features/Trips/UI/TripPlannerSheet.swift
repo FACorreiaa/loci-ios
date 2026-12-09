@@ -51,6 +51,10 @@ struct TripPlannerSheet: View {
     return surface == .planner(tripId: tripId)
   }
 
+  /// Open trip from a card in this sheet: closing it is enough for its own trip, which sits under
+  /// the sheet; the router would push that trip again. Only another trip is opened.
+  nonisolated static func opensAnotherTrip(_ id: String, from tripId: String) -> Bool { id != tripId }
+
   /// The trip an applied AI edit of this trip left, for the page under the sheet. A replay carries the
   /// trip as it is now, so after an Undo it hands back the restored trip, which is harmless.
   nonisolated static func adopts(_ edit: TripEditModel?, tripId: String) -> Loci_Trip_TripDraft? {
@@ -82,8 +86,7 @@ struct TripPlannerSheet: View {
             showsProposals: false,
             onOpenTrip: { id in
               dismiss()
-              // This sheet sits on the trip; the router would push it again under the sheet.
-              if id != trip.id { AppRouter.shared.open(.trip(id: id)) }
+              if Self.opensAnotherTrip(id, from: trip.id) { AppRouter.shared.open(.trip(id: id)) }
             }
           )
           if let report { hotelReport(report) }

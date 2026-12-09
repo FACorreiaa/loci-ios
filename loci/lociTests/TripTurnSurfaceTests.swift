@@ -110,6 +110,11 @@ import Testing
     #expect(!TripPlannerSheet.isOurs(surface: nil, runningTripId: "t2", tripId: "t1"))
   }
 
+  @Test func thePlannerOpensOnlyAnotherTrip() {  // carry 4 (F14): its own trip sits under the sheet
+    #expect(!TripPlannerSheet.opensAnotherTrip("t1", from: "t1"))
+    #expect(TripPlannerSheet.opensAnotherTrip("t2", from: "t1"))
+  }
+
   @Test func thePlannerAdoptsAnAppliedEditOfItsOwnTrip() {
     let trip = TripEvents.trip(version: 4, stops: [("s1", "Cafe A Brasileira", 1)])
     let applied = TripEvents.payload(prior: 3, applied: 4, summary: "Added a cafe.", added: ["s1"], trip: trip)
@@ -132,6 +137,24 @@ import Testing
     #expect(waiting)  // the search's start pushes its page
     #expect(!SearchComposer.awaitsStart(waiting, after: .started))  // once
     #expect(!SearchComposer.awaitsStart(true, after: .failedToStart))
+  }
+
+  @Test func tryAgainFromAPanelWaitsForItsStart() async throws {  // Review Focus 5, through Try again
+    let h = ControllerHarness([[.fail(APIError.network("offline"))], [.hang]])
+    try await h.controller.start(query: "add a cafe", useDefaultProfile: false, surface: .discover)
+    await h.controller.waitUntilIdle()
+    try #require(h.controller.tripTurn?.notice == .dropped(TripEditCopy.dropped))
+    let waiting = SearchComposer.awaitsStart(true, after: .stoppedStreaming)  // the dropped turn ended
+    var wasActive = h.controller.state.isActive
+    h.controller.retry()
+    // The re-send may be answered as a search: the composer waits for its start again.
+    #expect(TripTurnCards.sent(wasActive: wasActive, isActive: h.controller.state.isActive))
+    #expect(SearchComposer.awaitsStart(waiting, after: .searchInstead))
+    wasActive = h.controller.state.isActive
+    h.controller.retry()  // busy: nothing sent, nothing to wait for
+    #expect(!TripTurnCards.sent(wasActive: wasActive, isActive: h.controller.state.isActive))
+    #expect(h.stream.requests.count == 2)
+    h.controller.stop()
   }
 
   // MARK: - Stop and failure on a results page (Task 8 carried items 1 and 2)
@@ -164,6 +187,13 @@ import Testing
     try await h.controller.start(query: "hotels in Lisbon", sessionId: "s1", useDefaultProfile: false, surface: .results(sessionId: "s1"))
     await Self.yield { h.controller.state.progressStage != nil }
     try #require(h.controller.state.progressStage == "searching")
+    h.controller.stop()
+    #expect(h.controller.state.status == .failed(SearchState.stoppedMessage))
+  }
+
+  @Test func stoppingADiscoverTurnIsTodaysStop() async throws {  // regression pin: results pages only
+    let h = ControllerHarness([[.hang]])
+    try await h.controller.start(query: "add a cafe", useDefaultProfile: false, surface: .discover)
     h.controller.stop()
     #expect(h.controller.state.status == .failed(SearchState.stoppedMessage))
   }

@@ -10,7 +10,8 @@ struct TripTurnCards: View {
   /// The words the page's own user bubble shows; nil off a results page.
   let pageQuery: String?
   let onOpenTrip: ((String) -> Void)?
-  /// Told when Search instead sent a search, so a composer can push its page.
+  /// Told when a tap here sent a request (Search instead, Try again, a pick), so a composer
+  /// waits for its start: a request the server answers as a search pushes its page, as a send does.
   let onSearchStarted: () -> Void
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -48,6 +49,9 @@ struct TripTurnCards: View {
   nonisolated static func proposals(_ turn: TripTurn, stayProposalID: String?) -> [Loci_Chat_ActionProposal] {
     turn.proposals.filter { $0.id != stayProposalID }
   }
+
+  /// A tap sent a request: nothing ran before it, and one runs now. A no-op tap sends nothing.
+  nonisolated static func sent(wasActive: Bool, isActive: Bool) -> Bool { !wasActive && isActive }
 
   /// A card goes once it is turned down or applied, as on the planner sheet; a replaced plan stays as "Plan replaced.".
   nonisolated static func showsProposal(_ proposal: Loci_Chat_ActionProposal, state: TripActionsModel.CardState) -> Bool {
@@ -130,9 +134,15 @@ struct TripTurnCards: View {
     return { searchInstead() }
   }
 
-  private func pick(_ tripID: String) { controller.pick(tripID: tripID) }
+  private func pick(_ tripID: String) { continuing { controller.pick(tripID: tripID) } }
 
-  private func retry() { controller.retry() }
+  private func retry() { continuing { controller.retry() } }
+
+  private func continuing(_ send: () -> Void) {
+    let wasActive = controller.state.isActive
+    send()
+    if Self.sent(wasActive: wasActive, isActive: controller.state.isActive) { onSearchStarted() }
+  }
 
   /// A tap that sent nothing (already searched, or a request running) leaves the composer as it was.
   private func searchInstead() {

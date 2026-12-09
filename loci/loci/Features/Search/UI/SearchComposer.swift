@@ -168,6 +168,7 @@ struct SearchComposer: View {
   }
 
   private var cards: some View {
+    // Search instead, Try again or a pick: the request may start a search, whose page this composer pushes.
     TripTurnCards(surface: surface, onSearchStarted: { awaitingStart = Self.awaitsStart(awaitingStart, after: .searchInstead) })
   }
 
