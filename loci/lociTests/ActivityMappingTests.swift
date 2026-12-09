@@ -204,4 +204,38 @@ struct ActivityMappingTests {
     let none = RecentCities.filter([city], query: "lis")
     #expect(none.isEmpty)
   }
+
+  // MARK: Trip edits
+
+  private func tripEditEntry() -> ActivityEntry {
+    var row = interaction(kind: "trip_edit", entityType: "trip", description: "Edited Lisbon · 3 days")
+    row.tripID = "t1"
+    return ActivityFeed.entry(row)
+  }
+
+  @Test func theFeedAsksForTripEdits() {
+    #expect(RecentsAPI.historyRequest(userId: "u", limit: 40).includeTripEdits)
+  }
+
+  @Test func aTripEditRowKeepsItsTripAndTheServersWords() {
+    let entry = tripEditEntry()
+    #expect(entry.kind == .tripEdit)
+    #expect(entry.detail == "trip")
+    #expect(entry.tripId == "t1")
+    #expect(entry.label == "Edited Lisbon · 3 days")
+    #expect(ActivityBadge(entry) == ActivityBadge(systemImage: "pencil", label: "Trip edit"))
+  }
+
+  // Regression pin: a row with an edit-trip type but no metadata kind is still a prompt.
+  @Test func aRowWithNoKindIsStillAPrompt() {
+    var row = interaction()
+    row.interactionType = .editTrip
+    #expect(ActivityFeed.entry(row).kind == .prompt)
+  }
+
+  @Test func theTripEditsChipFilters() {
+    let entries = [tripEditEntry(), ActivityFeed.entry(interaction(kind: "prompt", entityType: "dining"))]
+    let hits = ActivityFilter.apply(entries, typeId: "trip-edit", query: "")
+    #expect(hits.map(\.kind) == [.tripEdit])
+  }
 }
