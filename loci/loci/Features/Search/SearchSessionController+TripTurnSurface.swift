@@ -13,6 +13,17 @@ extension SearchSessionController {
     return waitsForForeground(envelope)
   }
 
+  /// The turn Stop leaves. A trip turn with nothing applied gets "Stopped." and Try again, which
+  /// re-sends the same request id. A held pick stays held: the server may already have applied it
+  /// (ruling 6), and the replay then brings back its card and Undo. A Search instead is a search:
+  /// Try again could charge it twice. Anything else is left as it is.
+  nonisolated static func stoppedTurn(_ turn: TripTurn?, envelope: SearchEnvelope?) -> TripTurn? {
+    guard var turn, let envelope, envelope.intent != "search", waitsForForeground(envelope), turn.edit?.state != .applied
+    else { return turn }
+    turn.notice = .failed(TripEditCopy.stopped)
+    return turn
+  }
+
   /// What Stop leaves. A turn that keeps its page puts back the page it was typed on, or none, so a
   /// page restored from disk falls back to its own copy. Anything else is today's stop.
   nonisolated static func stopped(_ state: SearchState, prior: SearchState?, keepsPage: Bool) -> SearchState {

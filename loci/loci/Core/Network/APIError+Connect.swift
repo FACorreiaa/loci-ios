@@ -28,6 +28,8 @@ nonisolated extension ResponseMessage {
 /// (loci-client/src/lib/quota-error.ts).
 nonisolated enum QuotaReason {
   static let editDaily = "edit_daily_limit"
+  /// The search quotas: today's free searches, and fair use.
+  static let search: Set<String> = ["free_daily_limit", "fair_use"]
   static let replanDaily = "replan_daily_limit"
 
   /// The header's value, lowercased.

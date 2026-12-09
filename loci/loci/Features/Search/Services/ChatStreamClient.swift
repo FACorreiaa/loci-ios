@@ -89,6 +89,15 @@ nonisolated enum TripStreamError: Error, Equatable, Sendable {
   }
 }
 
+/// A trip-edit-capable stream refused for the search quota (free searches, fair use), read from
+/// the code and the header. It stays a search's failure: the page's rail links the plans, and a
+/// turn notice's Try again or Search instead would only hit the limit again.
+nonisolated struct SearchLimitError: Error, Equatable, Sendable, LocalizedError {
+  let message: String
+
+  var errorDescription: String? { message }
+}
+
 /// Its own words wherever `userMessage` reads it, as an `APIError` gives them.
 nonisolated extension TripStreamError: LocalizedError {
   var errorDescription: String? {
@@ -115,6 +124,12 @@ nonisolated extension ChatStreamClient {
       metadata: metadata
     )
     if capable, let typed = TripStreamError(merged) { return typed }
-    return APIError(connect: merged, fallback: "The search stopped.")
+    let mapped = APIError(connect: merged, fallback: "The search stopped.")
+    if capable, code == .resourceExhausted, let reason = QuotaReason.of(merged), QuotaReason.search.contains(reason),
+      case .custom(let message) = mapped
+    {
+      return SearchLimitError(message: message)
+    }
+    return mapped
   }
 }

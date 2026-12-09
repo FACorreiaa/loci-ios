@@ -1,3 +1,4 @@
+import Connect
 import Foundation
 import LociConnectProto
 import Testing
@@ -22,6 +23,20 @@ import Testing
   /// A finished hotels search in session s1, the page a follow-up is typed on.
   private static let hotelsSearch: [FakeChatStream.Step] = [
     .event(Events.start("s1", domain: .accommodation)), .event(Events.hotels(["A"], id: "e1")), .event(Events.complete("s1", id: "e2")),
+  ]
+
+  private static func candidate(_ id: String, _ title: String) -> Loci_Chat_TripCandidate {
+    var candidate = Loci_Chat_TripCandidate()
+    candidate.tripID = id
+    candidate.title = title
+    candidate.cityName = title
+    candidate.dayCount = 2
+    return candidate
+  }
+
+  /// "Which trip do you mean?", answered by the server and settled.
+  private static let pickTurn: [FakeChatStream.Step] = [
+    .event(TripEvents.tripPick([candidate("t1", "Lisbon"), candidate("t2", "Porto")], id: "p1")), .event(Events.complete("", id: "p2")),
   ]
 
   /// Lets the reader run up to `condition` while a `.hang` script holds it open.
@@ -168,7 +183,8 @@ import Testing
     h.controller.stop()
     #expect(h.controller.state.status == .completed)  // never .failed("Stopped."), whose rail re-runs the words as a search
     #expect(h.controller.state.hotels.count == 1 && h.controller.state.query == "hotels in Porto")
-    #expect(h.controller.tripTurn?.notice == nil)
+    // Nothing was applied: Try again re-sends it (ruling 2026-12-09).
+    #expect(h.controller.tripTurn?.notice == .failed(TripEditCopy.stopped))
     #expect(h.store.loadEnvelope() == nil)
   }
 
@@ -243,5 +259,79 @@ import Testing
     await h.controller.waitUntilIdle()
     // Under the edit card a failure was already the turn's (Task 6); the card stays.
     #expect(h.controller.tripTurn?.notice == .failed("boom") && h.controller.tripTurn?.edit != nil)
+  }
+
+  // MARK: - Stop during a pick (review I1, ruling 2026-12-09)
+
+  /// Stop leaves the rows held (the server may already have applied the pick, ruling 6) and offers Try again.
+  private static func expectStoppedPickRetriesTheSameRequest(_ h: ControllerHarness, picked: Int) throws {
+    #expect(h.controller.tripTurn?.notice == .failed(TripEditCopy.stopped))
+    #expect(h.controller.tripTurn?.pickedTripID == "t2")
+    #expect(TripPickCardView.rowsDisabled(isBusy: h.controller.state.isActive, pickedTripID: h.controller.tripTurn?.pickedTripID))
+    h.controller.retry()
+    try #require(h.stream.requests.count == picked + 2)
+    let pick = h.stream.requests[picked]
+    let again = h.stream.requests[picked + 1]
+    #expect(again.requestID == pick.requestID && again.tripID == "t2" && again.resumeToken.isEmpty)
+    h.controller.stop()
+  }
+
+  @Test func stoppingAPickOnAResultsPageHoldsTheRowsAndOffersTryAgain() async throws {
+    let h = ControllerHarness([Self.hotelsSearch, Self.pickTurn, [.hang], [.hang]])
+    try await h.controller.start(query: "hotels in Porto", useDefaultProfile: false)
+    await h.controller.waitUntilIdle()
+    try await h.controller.start(query: "add a cafe", sessionId: "s1", useDefaultProfile: false, surface: .results(sessionId: "s1"))
+    await h.controller.waitUntilIdle()
+    h.controller.pick(tripID: "t2")
+    h.controller.stop()
+    #expect(h.controller.state.status == .completed && h.controller.state.hotels.count == 1)  // the page is put back
+    try Self.expectStoppedPickRetriesTheSameRequest(h, picked: 2)
+  }
+
+  @Test func stoppingAPickOnAPanelHoldsTheRowsAndOffersTryAgain() async throws {
+    let h = ControllerHarness([Self.pickTurn, [.hang], [.hang]])
+    try await h.controller.start(query: "add a cafe", useDefaultProfile: false, surface: .discover)
+    await h.controller.waitUntilIdle()
+    h.controller.pick(tripID: "t2")
+    h.controller.stop()
+    try Self.expectStoppedPickRetriesTheSameRequest(h, picked: 1)
+  }
+
+  @Test func stoppingAfterAnAppliedEditAddsNoNotice() async throws {  // nothing to try again: the card and Undo stand
+    let edit = TripEvents.tripEdit(TripEvents.payload(prior: 3, applied: 4, summary: "Added."), id: "e1")
+    let h = ControllerHarness([[.event(edit), .hang]])
+    try await h.controller.start(query: "add a cafe", useDefaultProfile: false, surface: .discover)
+    await Self.yield { h.controller.tripTurn?.edit != nil }
+    try #require(h.controller.tripTurn?.edit?.state == .applied)
+    h.controller.stop()
+    #expect(h.controller.tripTurn?.notice == nil)
+  }
+
+  // MARK: - The search quota (review I3, ruling 2026-12-09)
+
+  @Test func theSearchQuotaIsReadFromTheCodeAndTheHeader() {
+    let wire = ConnectError(code: .resourceExhausted, message: "m", exception: nil, details: [], metadata: [:])
+    let free = ["x-loci-quota-reason": ["free_daily_limit"]]
+    let fair = ["x-loci-quota-reason": ["fair_use"]]
+    #expect(
+      ChatStreamClient.streamError(code: .resourceExhausted, error: wire, trailers: free, capable: true) as? SearchLimitError
+        == SearchLimitError(message: "You've used today's 10 free searches. They reset at midnight UTC."))
+    #expect(ChatStreamClient.streamError(code: .resourceExhausted, error: wire, trailers: fair, capable: true) is SearchLimitError)
+    // Without the capability, or without a search reason, it is what it was.
+    #expect(ChatStreamClient.streamError(code: .resourceExhausted, error: wire, trailers: free, capable: false) is APIError)
+    #expect(ChatStreamClient.streamError(code: .resourceExhausted, error: wire, trailers: nil, capable: true) as? APIError == .custom("m"))
+  }
+
+  @Test func aFollowUpOverTheSearchQuotaKeepsTodaysQuotaFailure() async throws {
+    let limit = SearchLimitError(message: "You've used today's 10 free searches. They reset at midnight UTC.")
+    let h = ControllerHarness([Self.hotelsSearch, [.fail(limit)]])
+    try await h.controller.start(query: "hotels in Porto", useDefaultProfile: false)
+    await h.controller.waitUntilIdle()
+    try await h.controller.start(query: "hotels in Lisbon", sessionId: "s1", useDefaultProfile: false, surface: .results(sessionId: "s1"))
+    await h.controller.waitUntilIdle()
+    // Not a turn notice, whose Try again and Search instead would hit the limit again: the page's
+    // FailureRail shows it, with "See Pro plans".
+    #expect(h.controller.tripTurn?.notice == nil)
+    #expect(h.controller.state.status == .failed(limit.message))
   }
 }

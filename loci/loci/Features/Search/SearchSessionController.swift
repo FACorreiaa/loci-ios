@@ -177,7 +177,10 @@ import UIKit
   func stop() {
     streamTask?.cancel()
     streamTask = nil
-    if state.isActive { state = Self.stopped(state, prior: prior, keepsPage: Self.keepsPage(envelope)) }
+    if state.isActive {
+      tripTurn = Self.stoppedTurn(tripTurn, envelope: envelope)
+      state = Self.stopped(state, prior: prior, keepsPage: Self.keepsPage(envelope))
+    }
     if var envelope {
       envelope.finished = true
       envelope.notified = true
@@ -742,6 +745,8 @@ extension SearchSessionController {
     }
     // Already settled (or finished): a late throw must not mark the page put back as failed.
     if settled { return true }
+    // The search quota is the search's: the page's rail links the plans; a notice would only offer the limit again.
+    if error is SearchLimitError { return false }
     if case APIError.network = error { return await tripTurnRecoversDrop(generation) }
     guard turnTakesFailure else { return false }
     failTurn(error.userMessage)

@@ -147,6 +147,8 @@ nonisolated enum TripEditCopy {
   static let pickFallback = "Which trip do you mean?"
   static let dropped = "The connection dropped before Loci answered. Try again."
   static let aborted = "Still working on your last message. Try again in a moment."
+  /// A trip turn the traveller stopped: Try again re-sends it under the same id (ruling 2026-12-09).
+  static let stopped = "Stopped."
   static let editLimitFallback = "You've used today's AI edits. You can still edit the trip by hand, or try again tomorrow."
   static let replanLimitFallback = "You've used today's AI re-plans. Try again tomorrow."
 
