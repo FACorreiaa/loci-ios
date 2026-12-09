@@ -253,7 +253,7 @@ import UIKit
       guard !Task.isCancelled else { return }
       await finish()
     case .failed(let message, _) where turnTakesFailure:
-      failTurn(message.isEmpty ? "The search failed." : message)
+      failTurn(.failed(message.isEmpty ? "The search failed." : message))
     case .failed: await finish()
     case nil: break
     }
@@ -607,7 +607,7 @@ extension SearchSessionController {
     guard !state.isActive, var turn = tripTurn, let envelope else { return }
     switch turn.notice {
     case .inFlight, .dropped, .failed: break
-    case .editLimit, nil: return
+    case .editLimit, .searchLimit, nil: return
     }
     turn.begin(requestId: envelope.requestId)
     // Re-sending a pick holds its rows again: a tap on another would be a second edit under this key.
@@ -642,9 +642,9 @@ extension SearchSessionController {
 
   /// A failure under cards: a notice, never `.failed` on the search state, whose
   /// rail would offer "Run the search again", a charged search without the capability.
-  private func failTurn(_ message: String) {
+  private func failTurn(_ notice: TripTurn.Notice) {
     guard var turn = tripTurn else { return }
-    turn.notice = .failed(message)
+    turn.notice = notice
     // A failed pick frees the rows (ruling 6), unless it already applied an edit:
     // another row would then be a second edit under the same key and Undo.
     if let picked = turn.pickedTripID, envelope?.tripId == picked, turn.edit?.state != .applied { turn.pickedTripID = nil }
@@ -745,11 +745,16 @@ extension SearchSessionController {
     }
     // Already settled (or finished): a late throw must not mark the page put back as failed.
     if settled { return true }
-    // The search quota is the search's: the page's rail links the plans; a notice would only offer the limit again.
-    if error is SearchLimitError { return false }
+    // The search quota: a results page with no card yet shows it on its rail, with the plans. Elsewhere nothing
+    // draws a failed search, so it is the turn's limit notice, with the plans and no Try again.
+    if let limit = error as? SearchLimitError {
+      guard Self.limitIsTheTurns(envelope, turn: tripTurn) else { return false }
+      failTurn(.searchLimit(limit.message))
+      return true
+    }
     if case APIError.network = error { return await tripTurnRecoversDrop(generation) }
     guard turnTakesFailure else { return false }
-    failTurn(error.userMessage)
+    failTurn(.failed(error.userMessage))
     return true
   }
 

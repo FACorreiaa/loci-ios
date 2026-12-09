@@ -68,7 +68,8 @@ nonisolated struct TripEditModel: Equatable, Sendable {
 
 /// One chat request's trip answer: the cards its events drew, and what it says about the run.
 nonisolated struct TripTurn: Equatable, Sendable {
-  enum Notice: Equatable, Sendable { case editLimit(String), inFlight(String), dropped(String), failed(String) }
+  /// `searchLimit`: the search quota where no page's rail shows it (a panel, or under a card).
+  enum Notice: Equatable, Sendable { case editLimit(String), searchLimit(String), inFlight(String), dropped(String), failed(String) }
 
   var requestId: String
   var text: String

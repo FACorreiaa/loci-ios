@@ -13,6 +13,15 @@ extension SearchSessionController {
     return waitsForForeground(envelope)
   }
 
+  /// Where a search-quota refusal shows. On a results page with no card yet, `keepsPage` puts nothing
+  /// back over it, so today's failed state reaches the page's rail and its "See Pro plans": false.
+  /// On a panel or under a card nothing draws a failed search state: the turn's limit notice, true.
+  /// After a search event it is that search's failure, on its own results page: false.
+  nonisolated static func limitIsTheTurns(_ envelope: SearchEnvelope, turn: TripTurn?) -> Bool {
+    guard let turn, turn.onlyTripEvents else { return false }
+    return !(keepsPage(envelope) && !turn.hasCards)
+  }
+
   /// The turn Stop leaves. A trip turn with nothing applied gets "Stopped." and Try again, which
   /// re-sends the same request id. A held pick stays held: the server may already have applied it
   /// (ruling 6), and the replay then brings back its card and Undo. A Search instead is a search:

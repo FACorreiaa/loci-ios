@@ -334,4 +334,44 @@ import Testing
     #expect(h.controller.tripTurn?.notice == nil)
     #expect(h.controller.state.status == .failed(limit.message))
   }
+
+  // MARK: - The search quota away from a results page's rail (re-review, ruling 2026-12-09)
+
+  private static let quota = SearchLimitError(message: "You've used today's 10 free searches. They reset at midnight UTC.")
+
+  @Test func theSearchQuotaOnAPanelIsALimitNoticeWithThePlans() async throws {
+    let h = ControllerHarness([[.fail(Self.quota)]])
+    try await h.controller.start(query: "add a cafe", useDefaultProfile: false, surface: .discover)
+    await h.controller.waitUntilIdle()
+    // Nothing on a panel draws a failed search state, so the turn shows it.
+    let notice = try #require(h.controller.tripTurn?.notice)
+    #expect(notice == .searchLimit(Self.quota.message))
+    // The plans only: Try again and Search instead would hit the limit again.
+    #expect(TripNoticeLayout(notice, offersSearch: true).buttons == [.plans])
+    #expect(TripTurnCards.turn(h.controller.tripTurn, for: .discover) != nil)
+    #expect(!h.controller.state.isActive)
+  }
+
+  @Test func theSearchQuotaOnAPicksResendFreesTheRows() async throws {
+    let h = ControllerHarness([Self.pickTurn, [.fail(Self.quota)]])
+    try await h.controller.start(query: "add a cafe", useDefaultProfile: false, surface: .discover)
+    await h.controller.waitUntilIdle()
+    h.controller.pick(tripID: "t2")
+    await h.controller.waitUntilIdle()
+    #expect(h.controller.tripTurn?.notice == .searchLimit(Self.quota.message))
+    #expect(h.controller.tripTurn?.pickedTripID == nil)  // nothing was applied: another row may be tried
+    #expect(!TripPickCardView.rowsDisabled(isBusy: h.controller.state.isActive, pickedTripID: h.controller.tripTurn?.pickedTripID))
+  }
+
+  @Test func theSearchQuotaUnderACardOnAResultsPageIsTheNotice() async throws {  // the rail would replace the card
+    let h = ControllerHarness([Self.hotelsSearch, Self.pickTurn, [.fail(Self.quota)]])
+    try await h.controller.start(query: "hotels in Porto", useDefaultProfile: false)
+    await h.controller.waitUntilIdle()
+    try await h.controller.start(query: "add a cafe", sessionId: "s1", useDefaultProfile: false, surface: .results(sessionId: "s1"))
+    await h.controller.waitUntilIdle()
+    h.controller.pick(tripID: "t2")
+    await h.controller.waitUntilIdle()
+    #expect(h.controller.tripTurn?.notice == .searchLimit(Self.quota.message))
+    #expect(h.controller.state.status == .completed && h.controller.state.hotels.count == 1)
+  }
 }

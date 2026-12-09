@@ -14,6 +14,10 @@ nonisolated struct TripNoticeLayout: Equatable, Sendable {
     case .editLimit(let text):
       message = text
       buttons = offersSearch ? [.searchInstead, .plans] : [.plans]
+    case .searchLimit(let text):
+      // Try again and Search instead would hit the same limit.
+      message = text
+      buttons = [.plans]
     case .inFlight(let text), .dropped(let text), .failed(let text):
       message = text
       buttons = [.tryAgain]
