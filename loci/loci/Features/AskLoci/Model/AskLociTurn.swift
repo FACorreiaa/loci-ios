@@ -17,6 +17,8 @@ nonisolated struct AskLociHotelReport: Equatable, Sendable {
 nonisolated enum AskLociCard: Equatable, Sendable, Identifiable {
   case trip(Loci_Chat_ActionProposal, awaitsOwner: Bool)
   case hotelReport(AskLociHotelReport)
+  /// An edit the assistant already made to a trip.
+  case tripEdit(TripEditModel)
   case place(Loci_Assistant_PlaceAction)
   case handoff(id: String, query: String, city: String?)
   /// What a card became once the person answered it.
@@ -26,6 +28,7 @@ nonisolated enum AskLociCard: Equatable, Sendable, Identifiable {
     switch self {
     case let .trip(proposal, _): proposal.id
     case let .hotelReport(card): "hotel-report-\(card.report.id)"
+    case let .tripEdit(edit): "trip-edit-\(edit.key)"
     case let .place(place): place.id
     case let .handoff(id, _, _): id
     case let .note(id, _): id
@@ -85,8 +88,20 @@ nonisolated struct AskLociTurn: Equatable, Sendable, Identifiable {
       degraded = finished.degraded
     case let .hotelReport(report):
       addHotelReport(report)
-    case .tripEdited, nil:
-      break  // trip edits only reach an app that says it can show them
+    case let .tripEdited(payload):
+      addTripEdit(TripEditModel(payload, message: "", key: "\(payload.tripID):\(payload.appliedVersion)"))
+    case nil:
+      break
+    }
+  }
+
+  /// The edit as one card; the same edit sent again replaces the one shown.
+  private mutating func addTripEdit(_ edit: TripEditModel) {
+    let card = AskLociCard.tripEdit(edit)
+    if let index = cards.firstIndex(where: { $0.id == card.id }) {
+      cards[index] = card
+    } else {
+      cards.append(card)
     }
   }
 

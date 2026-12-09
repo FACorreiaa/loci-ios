@@ -21,6 +21,9 @@ struct AskLociOverlay: View {
             .transition(.opacity)
           AskLociPanel(controller: controller, available: proxy.size.height, backdropGap: Self.backdropGap)
             .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+            // The open overlay is drawn above the tab bar's toast. Only while open:
+            // this view is always mounted, and a host on the root would double it.
+            .actionToastHost()
         }
       }
       .frame(width: proxy.size.width, height: proxy.size.height, alignment: .bottom)

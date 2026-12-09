@@ -40,6 +40,15 @@ struct AskLociCardView: View {
           AppRouter.shared.open(.plan(prompt: prompt))
         }
       )
+    case let .tripEdit(edit):
+      TripEditCardView(
+        edit: edit,
+        onSearchInstead: nil,
+        onOpenTrip: { id in
+          controller.close()
+          AppRouter.shared.open(.trip(id: id))
+        }
+      )
     case let .place(place):
       AskLociPlaceCard(
         summary: place.summary,
