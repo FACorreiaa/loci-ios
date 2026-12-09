@@ -8,7 +8,10 @@ struct AppLinkDestination: View {
 
   var body: some View {
     switch link {
-    case let .trip(id, swapStopID): TripEditorView(tripID: id, swapStopID: swapStopID)
+    case let .trip(id, swapStopID, showsOverview):
+      TripScreen(tripID: id, opensOn: showsOverview ? .overview : nil, swapStopID: swapStopID)
+        // A second link to the trip already open is a new page.
+        .id(link)
     case .list(let id): ListDetailView(listID: id)
     case .pack(let slug): PackDetailView(slug: slug)
     case .recents: YouDestination.recents.screen

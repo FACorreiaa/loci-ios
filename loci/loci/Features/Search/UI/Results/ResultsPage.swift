@@ -388,15 +388,17 @@ struct TripSavedBanner: View {
   }
 }
 
-/// The trip editor in its own stack, over a results page.
+/// The trip in its own stack, over a results page. "Edit trip" is about
+/// everything but the day's stops, so it opens on Overview.
 private struct TripEditorSheet: View {
   let tripID: String
   @Environment(\.dismiss) private var dismiss
 
   var body: some View {
     NavigationStack {
-      TripEditorView(tripID: tripID)
+      TripScreen(tripID: tripID, opensOn: .overview)
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+        .appRouteDestinations()
     }
   }
 }

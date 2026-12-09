@@ -151,6 +151,10 @@ enum DesignPreview: String {
   /// The 3D mascot frozen at its rest pose on black, and on white: what
   /// scripts/render-mascot-still.sh photographs to make the first-paint still.
   case mascotStillBlack, mascotStillWhite
+  /// The live day: three days in Barcelona on the map. `-liveDayVariant <name>` picks a state (LiveDayPreview.Variant).
+  case liveDay
+  /// A finished itinerary whose trip has loaded: the live day, with the answer as its Overview.
+  case resultsLiveDay
 
   static var requested: DesignPreview? {
     #if DEBUG
@@ -165,6 +169,8 @@ enum DesignPreview: String {
   @ViewBuilder var body: some View {
     switch self {
     case .inSeason: InSeasonPreview()
+    case .liveDay: LiveDayPreview()
+    case .resultsLiveDay: LiveDayPreview.results
     case .mascotStillBlack: MascotStillCapture(background: .black)
     case .mascotStillWhite: MascotStillCapture(background: .white)
     case .askLociTabs: MainTabView()

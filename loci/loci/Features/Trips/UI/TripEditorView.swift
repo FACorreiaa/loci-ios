@@ -59,6 +59,8 @@ struct TripEditorView: View {
   /// Design previews pass a trip and a checklist and never touch the network.
   private let isOffline: Bool
   private let expandsPreferences: Bool
+  /// Every trip the server returns here, for the Day beside this page.
+  private let onTrip: (Loci_Trip_TripDraft) -> Void
 
   init(
     tripID: String,
@@ -66,8 +68,10 @@ struct TripEditorView: View {
     checklist: TripChecklistStore? = nil,
     isOffline: Bool = false,
     expandsPreferences: Bool = false,
-    swapStopID: String? = nil
+    swapStopID: String? = nil,
+    onTrip: @escaping (Loci_Trip_TripDraft) -> Void = { _ in }
   ) {
+    self.onTrip = onTrip
     _swapStopID = State(initialValue: swapStopID)
     self.tripID = tripID
     self.isOffline = isOffline
@@ -408,23 +412,6 @@ struct TripEditorView: View {
     // A member's GetTripChecklist is NotFound; only the owner has lists.
     if isOwner { await checklist.load() }
     _ = await plan
-  }
-
-  /// GetTrip through the cache; also what the conflict alert's Reload runs.
-  private func reload() async {
-    let old = trip
-    var request = Loci_Trip_GetTripRequest()
-    request.tripID = tripID
-    let sent = request
-    loaded = await cacheThrough(Loci_Trip_TripDraft.self, kind: .trip, id: tripID, onCached: { trip = $0.value }) {
-      try await rpc("Could not load the trip.", sent) { await TripAPI.client.getTrip(request: $0, headers: [:]) }
-    }
-    if let value = loaded?.value {
-      trip = value
-      await actions.syncLists(from: old, to: value)
-    } else if case .missing(let reason) = loaded {
-      error = reason.userMessage
-    }
   }
 
   /// Edits need the server; a copy the server has not confirmed is read-only.
@@ -812,12 +799,39 @@ extension TripEditorView {
 }
 
 extension TripEditorView {
+  /// GetTrip through the cache; also what the conflict alert's Reload runs.
+  private func reload() async {
+    let old = trip
+    var request = Loci_Trip_GetTripRequest()
+    request.tripID = tripID
+    let sent = request
+    let answer = await cacheThrough(
+      Loci_Trip_TripDraft.self,
+      kind: .trip,
+      id: tripID,
+      onCached: { trip = TripCopy.newer($0.value, than: trip) }
+    ) {
+      try await rpc("Could not load the trip.", sent) { await TripAPI.client.getTrip(request: $0, headers: [:]) }
+    }
+    loaded = TripCopy.newest(answer, shown: trip)
+    if let value = loaded?.value {
+      trip = value
+      // The answer came after an edit made meanwhile, and went into the copy.
+      if let late = answer.value, late.version < value.version { try? await LocalCache.shared.put(value, kind: .trip, id: tripID) }
+      onTrip(value)
+      await actions.syncLists(from: old, to: value)
+    } else if case .missing(let reason) = loaded {
+      error = reason.userMessage
+    }
+  }
+
   /// Take the server's trip as the new truth; the copy follows it, before the
   /// lists are told (which waits on fetching "all").
   private func adopt(_ next: Loci_Trip_TripDraft, touchesLists: Bool = false) async {
     let old = trip
     trip = next
     loaded = .fresh(next)
+    onTrip(next)
     if !isOffline { try? await LocalCache.shared.put(next, kind: .trip, id: tripID) }
     await actions.syncLists(from: old, to: next, touchesLists: touchesLists)
   }

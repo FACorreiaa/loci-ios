@@ -31,7 +31,7 @@ struct TripInviteView: View {
     .scrollBounceBehavior(.basedOnSize)
     .background(Color.lociPaper.ignoresSafeArea())
     .navigationTitle("Trip invite").navigationBarTitleDisplayMode(.inline)
-    .navigationDestination(item: $joinedTripID) { TripEditorView(tripID: $0) }
+    .navigationDestination(item: $joinedTripID) { TripScreen(tripID: $0) }
     .errorAlert($error)
     .task {
       Analytics.capture(.tripInviteOpened, ["signed_in": true])

@@ -131,7 +131,8 @@ import UserNotifications
       // whose journal asks again.
       let action = response.actionIdentifier
       if action == UNNotificationDefaultActionIdentifier, let tripId = userInfo["tripId"] as? String {
-        AppRouter.shared.open(.trip(id: tripId))
+        // The journal is in Overview.
+        AppRouter.shared.open(.trip(id: tripId, showsOverview: true))
       }
       Task { @MainActor in
         await VisitPrompt.handle(actionIdentifier: action, visitID: visitID)

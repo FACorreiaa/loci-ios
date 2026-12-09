@@ -86,7 +86,7 @@ struct CompareView: View {
       if let result { results(result) }
     }
     .settingsStyle("Compare")
-    .navigationDestination(item: $savedTrip) { TripEditorView(tripID: $0.id) }
+    .navigationDestination(item: $savedTrip) { TripScreen(tripID: $0.id) }
     .errorAlert($error)
   }
 
