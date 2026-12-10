@@ -54,12 +54,18 @@ nonisolated enum LiveDayFormat {
   /// stops. Today being a travel day, or empty, opens Overview: so does a
   /// trip with no stops at all.
   static func opening(for trip: Loci_Trip_TripDraft, now: Date = Date(), calendar: Calendar = .current) -> Opening {
-    let today = trip.days.first { day in
+    if let today = today(in: trip, now: now, calendar: calendar) {
+      return today.travelDay || today.stops.isEmpty ? .overview : .day(id: today.id)
+    }
+    guard let first = trip.days.first(where: { !$0.travelDay && !$0.stops.isEmpty }) else { return .overview }
+    return .day(id: first.id)
+  }
+
+  /// The trip's day dated today, if it has one: the trip is live.
+  static func today(in trip: Loci_Trip_TripDraft, now: Date = Date(), calendar: Calendar = .current) -> Loci_Trip_TripDay? {
+    trip.days.first { day in
       guard let midnight = DayTimeline.localMidnight(of: day, calendar: calendar) else { return false }
       return calendar.isDate(midnight, inSameDayAs: now)
     }
-    if let today { return today.travelDay || today.stops.isEmpty ? .overview : .day(id: today.id) }
-    guard let first = trip.days.first(where: { !$0.travelDay && !$0.stops.isEmpty }) else { return .overview }
-    return .day(id: first.id)
   }
 }

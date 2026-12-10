@@ -107,14 +107,19 @@ import Observation
       shown = id
     }
     if let shown { makeStore(trip, dayID: shown) }
-    if tab == nil { tab = opening == .overview || store == nil || opensOnAnEdit(trip, isDayNamed: named != nil) ? .overview : .day }
+    if tab == nil {
+      tab = opening == .overview || store == nil || opensOnAnEdit(trip, opening: opening, isDayNamed: named != nil) ? .overview : .day
+    }
   }
 
   /// An AI edit's stops are ringed on Overview, which scrolls to the first:
-  /// open there, unless a link named a day.
-  private func opensOnAnEdit(_ trip: Trip, isDayNamed: Bool) -> Bool {
+  /// open there, unless a link named a day, or the trip is live and opens on
+  /// today's Day, which draws the rings too.
+  private func opensOnAnEdit(_ trip: Trip, opening: LiveDayFormat.Opening, isDayNamed: Bool) -> Bool {
     let ringed = highlights.first(trip.id)
-    return !isDayNamed && ringed != nil
+    guard !isDayNamed, ringed != nil else { return false }
+    guard case .day(let id) = opening else { return true }
+    return LiveDayFormat.today(in: trip)?.id != id
   }
 
   /// The trip as Overview has it now: an edit made there, its Undo, a version
