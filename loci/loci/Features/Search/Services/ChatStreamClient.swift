@@ -80,9 +80,9 @@ nonisolated enum TripStreamError: Error, Equatable, Sendable {
   init?(_ error: ConnectError) {
     switch error.code {
     case .aborted:
-      self = .inFlight(error.message ?? "Still working on your last message. Try again in a moment.")
+      self = .inFlight(TripEditCopy.server(error.message, else: TripEditCopy.aborted))
     case .resourceExhausted where QuotaReason.of(error) == QuotaReason.editDaily:
-      self = .editLimit(error.message ?? "You've used today's AI edits. You can still edit the trip by hand, or try again tomorrow.")
+      self = .editLimit(TripEditCopy.server(error.message, else: TripEditCopy.editLimitFallback))
     default:
       return nil
     }

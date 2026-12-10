@@ -189,6 +189,12 @@ nonisolated enum TripEditCopy {
   static let tryAgain = "Try again"
   static let seeProPlans = "See Pro plans"
 
+  /// The server's words, else ours: an empty message is no message (a limit or busy notice must never be blank).
+  static func server(_ message: String?, else fallback: String) -> String {
+    guard let message, !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return fallback }
+    return message
+  }
+
   /// A failed card has no title of its own.
   static func title(_ edit: TripEditModel) -> String? {
     switch edit.state {

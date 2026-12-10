@@ -61,6 +61,17 @@ struct TripEditWireTests {
     #expect(TripStreamError(ConnectError(code: .failedPrecondition, message: "m", exception: nil)) == nil)
   }
 
+  @Test func anEmptyServerMessageFallsBackToOurCopy() {  // final review M10
+    let replanHeader = ["x-loci-quota-reason": [QuotaReason.replanDaily]]
+    #expect(TripStreamError(ConnectError(code: .aborted, message: "", exception: nil)) == .inFlight(TripEditCopy.aborted))
+    let edit = ConnectError(code: .resourceExhausted, message: " ", exception: nil, details: [], metadata: Self.editHeader)
+    #expect(TripStreamError(edit) == .editLimit(TripEditCopy.editLimitFallback))
+    #expect(APIError(connect: edit, fallback: "f") == .custom(TripEditCopy.editLimitFallback))
+    let replan = ConnectError(code: .resourceExhausted, message: "", exception: nil, details: [], metadata: replanHeader)
+    #expect(APIError(connect: replan, fallback: "f") == .custom(TripEditCopy.replanLimitFallback))
+    #expect(TripActionError(replan, fallback: "f").userMessage == TripEditCopy.replanLimitFallback)
+  }
+
   @Test func theEditCapIsReadFromTheTrailers() {
     let wire = ConnectError(code: .resourceExhausted, message: "m", exception: nil, details: [], metadata: [:])
     #expect(

@@ -58,9 +58,8 @@ nonisolated extension APIError {
     case .resourceExhausted:
       switch QuotaReason.of(error) {
       case "free_daily_limit": self = .custom("You've used today's 10 free searches. They reset at midnight UTC.")
-      case QuotaReason.editDaily:
-        self = .custom(error.message ?? "You've used today's AI edits. You can still edit the trip by hand, or try again tomorrow.")
-      case QuotaReason.replanDaily: self = .custom(error.message ?? "You've used today's AI re-plans. Try again tomorrow.")
+      case QuotaReason.editDaily: self = .custom(TripEditCopy.server(error.message, else: TripEditCopy.editLimitFallback))
+      case QuotaReason.replanDaily: self = .custom(TripEditCopy.server(error.message, else: TripEditCopy.replanLimitFallback))
       case "fair_use": self = .custom("You've hit today's fair-use limit. Access resets at midnight UTC.")
       default: self = .custom(message)
       }

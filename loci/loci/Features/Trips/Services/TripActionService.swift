@@ -21,7 +21,7 @@ nonisolated struct TripActionError: Error, Equatable, Sendable {
   init(_ error: ConnectError?, fallback: String) {
     if let error, error.code == .resourceExhausted, QuotaReason.of(error) == QuotaReason.replanDaily {
       kind = .limit
-      message = error.message ?? TripEditCopy.replanLimitFallback
+      message = TripEditCopy.server(error.message, else: TripEditCopy.replanLimitFallback)
       return
     }
     let text = error?.message ?? ""
