@@ -144,14 +144,11 @@ import Testing
   // MARK: - The composer's wait for a start
 
   @Test func searchInsteadFromAPanelStillNavigates() {  // Review Focus 5
-    var waiting = SearchComposer.awaitsStart(false, after: .sent)
-    #expect(waiting)
-    waiting = SearchComposer.awaitsStart(waiting, after: .stoppedStreaming)  // the handled turn ended
-    #expect(!waiting)  // a later, unrelated startedLink pushes nothing
-    waiting = SearchComposer.awaitsStart(waiting, after: .searchInstead)
-    #expect(waiting)  // the search's start pushes its page
-    #expect(!SearchComposer.awaitsStart(waiting, after: .started))  // once
-    #expect(!SearchComposer.awaitsStart(true, after: .failedToStart))
+    #expect(SearchComposer.awaitsStart(after: .sent))
+    #expect(!SearchComposer.awaitsStart(after: .stoppedStreaming))  // the handled turn ended: a later, unrelated start pushes nothing
+    #expect(SearchComposer.awaitsStart(after: .continued))  // Search instead: the search's start pushes its page
+    #expect(!SearchComposer.awaitsStart(after: .started))  // once
+    #expect(!SearchComposer.awaitsStart(after: .failedToStart))
   }
 
   @Test func tryAgainFromAPanelWaitsForItsStart() async throws {  // Review Focus 5, through Try again
@@ -159,12 +156,11 @@ import Testing
     try await h.controller.start(query: "add a cafe", useDefaultProfile: false, surface: .discover)
     await h.controller.waitUntilIdle()
     try #require(h.controller.tripTurn?.notice == .dropped(TripEditCopy.dropped))
-    let waiting = SearchComposer.awaitsStart(true, after: .stoppedStreaming)  // the dropped turn ended
     var wasActive = h.controller.state.isActive
     h.controller.retry()
     // The re-send may be answered as a search: the composer waits for its start again.
     #expect(TripTurnCards.sent(wasActive: wasActive, isActive: h.controller.state.isActive))
-    #expect(SearchComposer.awaitsStart(waiting, after: .searchInstead))
+    #expect(SearchComposer.awaitsStart(after: .continued))
     wasActive = h.controller.state.isActive
     h.controller.retry()  // busy: nothing sent, nothing to wait for
     #expect(!TripTurnCards.sent(wasActive: wasActive, isActive: h.controller.state.isActive))

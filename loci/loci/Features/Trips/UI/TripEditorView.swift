@@ -267,7 +267,6 @@ struct TripEditorView: View {
     .onChange(of: trip?.version, initial: true) { _, version in
       if let version { highlights.clearIfEdited(tripID: tripID, shownVersion: version) }
     }
-    .onDisappear { scrolledToEdit = nil }
   }
 
   // MARK: - Sections

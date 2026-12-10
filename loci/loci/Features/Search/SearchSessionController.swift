@@ -292,7 +292,6 @@ import UIKit
     envelope.finished = true
     let isViewing = isForeground && viewingSessionId != nil && viewingSessionId == state.sessionId
     let plan = Self.finishPlan(
-      handled: false,
       completed: state.status == .completed,
       hasResult: state.hasResult,
       isViewing: isViewing,
@@ -556,12 +555,11 @@ extension SearchSessionController {
   /// What that page showed, if this controller held it; nil for a page restored from disk.
   var heldPage: SearchState? { prior }
 
-  /// The four things `finish()` may do. A handled trip turn does none: its card
-  /// is the answer, and the page it was typed on is left as it was.
+  /// The four things `finish()` may do. A handled trip turn never gets here: `settleTurn` ends it,
+  /// its card is the answer, and the page it was typed on is left as it was.
   /// Once this phone is registered for APNs the server announces the run
   /// itself, killed app included; a local notification would be a second banner.
   nonisolated static func finishPlan(
-    handled: Bool,
     completed: Bool,
     hasResult: Bool,
     isViewing: Bool,
@@ -569,8 +567,7 @@ extension SearchSessionController {
     isRegistered: Bool,
     hasLink: Bool
   ) -> FinishPlan {
-    guard !handled else { return FinishPlan(savesResult: false, countsItinerary: false, promptsReview: false, notifies: false) }
-    return FinishPlan(
+    FinishPlan(
       savesResult: completed || hasResult,
       countsItinerary: completed,
       promptsReview: completed && isViewing,

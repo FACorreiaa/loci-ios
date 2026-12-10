@@ -67,15 +67,11 @@ import Testing
     #expect(h.controller.currentSurface == .discover)
   }
 
-  @Test func theFinishPlanSkipsEverythingForAHandledTurn() {
+  /// A handled turn never reaches `finish()` (`settleTurn` ends it), so the plan is a search's.
+  @Test func theFinishPlanOfAFinishedSearch() {
     #expect(
       SearchSessionController.finishPlan(
-        handled: true, completed: true, hasResult: true, isViewing: true, notified: false, isRegistered: false, hasLink: true
-      ) == .init(savesResult: false, countsItinerary: false, promptsReview: false, notifies: false)
-    )
-    #expect(
-      SearchSessionController.finishPlan(
-        handled: false, completed: true, hasResult: true, isViewing: false, notified: false, isRegistered: false, hasLink: true
+        completed: true, hasResult: true, isViewing: false, notified: false, isRegistered: false, hasLink: true
       ) == .init(savesResult: true, countsItinerary: true, promptsReview: false, notifies: true)
     )
   }

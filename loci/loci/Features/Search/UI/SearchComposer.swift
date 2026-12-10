@@ -57,13 +57,15 @@ struct SearchComposer: View {
   }
 
   /// The next value of `awaitingStart`, given the last thing that happened to the composer.
-  nonisolated enum StartWait: Equatable, Sendable { case sent, searchInstead, started, stoppedStreaming, failedToStart }
+  /// `continued`: a tap on the cards sent a request (Search instead, Try again, a pick).
+  nonisolated enum StartWait: Equatable, Sendable { case sent, continued, started, stoppedStreaming, failedToStart }
 
-  /// Waiting from a send or a Search instead until the search's page is pushed. A turn that ends
+  /// Waiting from a send or a continued turn until the search's page is pushed. A turn that ends
   /// without a start (a handled edit) stops the wait, so a later, unrelated start pushes nothing.
-  nonisolated static func awaitsStart(_ current: Bool, after change: StartWait) -> Bool {
+  /// The last thing that happened decides alone.
+  nonisolated static func awaitsStart(after change: StartWait) -> Bool {
     switch change {
-    case .sent, .searchInstead: true
+    case .sent, .continued: true
     case .started, .stoppedStreaming, .failedToStart: false
     }
   }
@@ -82,12 +84,12 @@ struct SearchComposer: View {
     }
     .onChange(of: controller.startedLink) { _, link in
       guard awaitingStart, let link else { return }
-      awaitingStart = Self.awaitsStart(awaitingStart, after: .started)
+      awaitingStart = Self.awaitsStart(after: .started)
       onStarted(link)
     }
     // A handled trip turn ends without a start: a later, unrelated one must not push a page.
     .onChange(of: controller.state.isActive) { _, active in
-      if !active { awaitingStart = Self.awaitsStart(awaitingStart, after: .stoppedStreaming) }
+      if !active { awaitingStart = Self.awaitsStart(after: .stoppedStreaming) }
     }
     .confirmationDialog("A search is still running. Replace it?", isPresented: $confirmReplace, titleVisibility: .visible) {
       Button("Start the new search", role: .destructive) { start() }
@@ -169,7 +171,7 @@ struct SearchComposer: View {
 
   private var cards: some View {
     // Search instead, Try again or a pick: the request may start a search, whose page this composer pushes.
-    TripTurnCards(surface: surface, onSearchStarted: { awaitingStart = Self.awaitsStart(awaitingStart, after: .searchInstead) })
+    TripTurnCards(surface: surface, onSearchStarted: { awaitingStart = Self.awaitsStart(after: .continued) })
   }
 
   @ViewBuilder private var micButton: some View {
@@ -225,7 +227,7 @@ struct SearchComposer: View {
   private func start(stops: [StopInput] = [], suggestOrder: Bool = false) {
     let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
     let query = stops.count >= 2 && typed.isEmpty ? "trip" : text
-    awaitingStart = Self.awaitsStart(awaitingStart, after: .sent)
+    awaitingStart = Self.awaitsStart(after: .sent)
     Task {
       do {
         try await controller.start(
@@ -240,13 +242,13 @@ struct SearchComposer: View {
           surface: surface
         )
         // Again once started: an older search that ended while the profile loaded must not have cleared the wait.
-        awaitingStart = Self.awaitsStart(awaitingStart, after: .sent)
+        awaitingStart = Self.awaitsStart(after: .sent)
         text = ""
       } catch SearchSessionController.StartError.noDefaultProfile {
-        awaitingStart = Self.awaitsStart(awaitingStart, after: .failedToStart)
+        awaitingStart = Self.awaitsStart(after: .failedToStart)
         needsProfile = true
       } catch {
-        awaitingStart = Self.awaitsStart(awaitingStart, after: .failedToStart)
+        awaitingStart = Self.awaitsStart(after: .failedToStart)
         self.error = error.userMessage
       }
     }
