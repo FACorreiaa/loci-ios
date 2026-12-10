@@ -481,6 +481,45 @@ import Testing
     #expect(!SearchResultsView.keepsAnswer(turn: nil, holdsPage: false, sessionId: "s1"))
   }
 
+  @Test func aResultsPageScrollsToItsTurnWhenItFirstShows() {  // final review I1
+    let page = TripTurnSurface.results(sessionId: "s1")
+    // Nothing of this page's turn shows: nothing to scroll to.
+    #expect(SearchResultsView.turnScroll(nil, holdsPage: false, sessionId: "s1") == nil)
+    let running = TripTurn(requestId: "r1", text: "add a cafe", surface: page)
+    #expect(SearchResultsView.turnScroll(running, holdsPage: false, sessionId: "s1") == nil)
+    // The in-flight bubble, then the answer: each a new key, so each scrolls once.
+    let inFlight = SearchResultsView.turnScroll(running, holdsPage: true, sessionId: "s1")
+    #expect(inFlight == .init(requestId: "r1", isAnswer: false, notice: nil))
+    let answered = SearchResultsView.turnScroll(Self.appliedTurn(page), holdsPage: false, sessionId: "s1")
+    #expect(answered == .init(requestId: "r1", isAnswer: true, notice: nil))
+    // A pick, a notice (Try again, the edit limit), or "That's already been handled." is an answer too.
+    var picked = running
+    var candidate = Loci_Chat_TripCandidate()
+    candidate.tripID = "t1"
+    picked.fold(TripEvents.tripPick([candidate], id: "e1"))
+    #expect(SearchResultsView.turnScroll(picked, holdsPage: true, sessionId: "s1")?.isAnswer == true)
+    var dropped = running
+    dropped.notice = .dropped(TripEditCopy.dropped)
+    let droppedKey = SearchResultsView.turnScroll(dropped, holdsPage: false, sessionId: "s1")
+    #expect(droppedKey == .init(requestId: "r1", isAnswer: true, notice: dropped.notice))
+    var handled = running
+    handled.fold(Events.complete("", id: "e1"))
+    #expect(SearchResultsView.turnScroll(handled, holdsPage: false, sessionId: "s1")?.isAnswer == true)
+    // A notice under a card that already showed is new: it scrolls again.
+    var limited = Self.appliedTurn(page)
+    limited.notice = .editLimit("limit text")
+    #expect(SearchResultsView.turnScroll(limited, holdsPage: false, sessionId: "s1") != answered)
+    // The same answer redrawn (a replay) keeps its key: no second scroll.
+    var replayed = Self.appliedTurn(page)
+    replayed.fold(TripEvents.tripEdit(TripEvents.payload(prior: 3, applied: 4), id: "e9"))
+    #expect(SearchResultsView.turnScroll(replayed, holdsPage: false, sessionId: "s1") == answered)
+    // Another page's turn, and a follow-up answered as a search, scroll nothing here.
+    #expect(SearchResultsView.turnScroll(Self.appliedTurn(.results(sessionId: "s2")), holdsPage: true, sessionId: "s1") == nil)
+    var searched = running
+    searched.fold(TripEvents.progress("searching", id: "e1"))
+    #expect(SearchResultsView.turnScroll(searched, holdsPage: false, sessionId: "s1") == nil)
+  }
+
   @Test func theSurfaceIsReportedByItsKindOnly() {
     #expect(TripTurnCards.analyticsSurface(.discover) == "discover")
     #expect(TripTurnCards.analyticsSurface(.assistant) == "assistant")

@@ -114,6 +114,28 @@ struct SearchResultsView: View {
     return nil
   }
 
+  /// The scroll id of this page's trip turn, in the transcript.
+  static let turnAnchor = "results-trip-turn"
+
+  /// What the page scrolls to its trip turn on: the turn's in-flight bubble, then its answer.
+  nonisolated struct TurnScroll: Equatable, Sendable {
+    let requestId: String
+    let isAnswer: Bool
+    let notice: TripTurn.Notice?
+  }
+
+  /// The follow-up box sits under a long itinerary, and the turn lands at the top of the transcript.
+  /// A new key when this page's turn first shows its in-flight bubble, then its answer (edit, pick,
+  /// notice, "That's already been handled."), then a new notice: each scrolls to the turn once.
+  nonisolated static func turnScroll(_ turn: TripTurn?, holdsPage: Bool, sessionId: String) -> TurnScroll? {
+    let page = TripTurnSurface.results(sessionId: sessionId)
+    if let shown = TripTurnCards.turn(turn, for: page) {
+      return TurnScroll(requestId: shown.requestId, isAnswer: true, notice: shown.notice)
+    }
+    guard let running = TripTurnCards.inFlight(turn, for: page, holdsPage: holdsPage) else { return nil }
+    return TurnScroll(requestId: running.requestId, isAnswer: false, notice: nil)
+  }
+
   private var showsDay: Bool { day.screen(state) == .day }
 
   var body: some View {
@@ -216,6 +238,11 @@ struct SearchResultsView: View {
       guard let id else { return }
       withAnimation(LociTheme.resultArrive) { scroll.scrollTo(id: id, anchor: .top) }
       revealMessageId = nil
+    }
+    // A follow-up's trip turn lands above the answer, far from the box it was typed in.
+    .onChange(of: Self.turnScroll(controller.tripTurn, holdsPage: controller.holdsPage, sessionId: sessionId)) { _, key in
+      guard key != nil else { return }
+      withAnimation(LociTheme.resultArrive) { scroll.scrollTo(id: Self.turnAnchor, anchor: .top) }
     }
     // A card or a confirmation lands under a long answer: bring it into view.
     .onChange(of: thread.card != nil) { _, hasCard in if hasCard { scrollToEnd() } }
@@ -455,7 +482,7 @@ struct SearchTranscript: View {
       // A trip turn typed on this page, live or restored from disk: its typed words as a bubble of
       // their own, then its cards, above the answer they changed.
       if let sessionId = state.sessionId {
-        TripTurnCards(surface: .results(sessionId: sessionId), pageQuery: state.query)
+        TripTurnCards(surface: .results(sessionId: sessionId), pageQuery: state.query).id(SearchResultsView.turnAnchor)
       }
       if let caption {
         Text(caption).lociCoordStyle().padding(.horizontal, 4).padding(.top, 4)
