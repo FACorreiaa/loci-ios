@@ -833,6 +833,12 @@ extension SearchSessionController {
       tripTurn = turn
     }
     if Self.recovery(for: envelope) == .resend {
+      // Never automatically past the deadline: after the server's 48-hour edit log a re-send is routed
+      // afresh, applied again and charged. Cards on screen are the answer; with none, Try again, same id.
+      if now().timeIntervalSince(envelope.startedAt) > Self.generationDeadline {
+        endTurn(notice: tripTurn?.hasCards == true ? nil : .dropped(TripEditCopy.dropped))
+        return true
+      }
       // Never the stored token: it is a trip event's, and a resume can charge a search (Review Focus 1).
       showStreaming(envelope)
       open(Self.request(from: envelope, resuming: false))

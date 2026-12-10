@@ -384,6 +384,50 @@ import Testing
     #expect(h.applied.count == 2 && h.sessionReads == 0)
   }
 
+  @Test func aReturnMoreThanTenMinutesLaterOffersTryAgainAndSendsNothing() async throws {  // final review I2, Task 7 M2
+    let envelope = Self.suspended(session: "s1", lastEventId: "e1", surface: .results(sessionId: "s1"), tripOnly: true)
+    let h = ControllerHarness([[Self.edit(id: "e2"), Self.complete(id: "e3")]], envelope: envelope)
+    h.advance(11 * 60)
+    h.controller.sceneDidBecomeActive()
+    await h.controller.waitUntilIdle()
+    // Past 48 hours the server would route the words afresh: applied again, and charged.
+    #expect(h.stream.requests.isEmpty && h.sessionReads == 0)
+    #expect(h.controller.tripTurn?.notice == .dropped(TripEditCopy.dropped) && h.controller.state.failureMessage == nil)
+    #expect(h.store.loadEnvelope() == nil && h.applied.isEmpty)
+    h.controller.retry()
+    await h.controller.waitUntilIdle()
+    try #require(h.stream.requests.count == 1)
+    #expect(h.stream.requests[0].requestID == "r1" && h.stream.requests[0].resumeToken.isEmpty)
+    #expect(h.controller.tripTurn?.edit != nil)
+  }
+
+  @Test func aReturnWithinTenMinutesStillResends() async throws {  // regression pin: the other side of I2's limit
+    let envelope = Self.suspended(session: "s1", lastEventId: "e1", surface: .results(sessionId: "s1"), tripOnly: true)
+    let h = ControllerHarness([[Self.edit(id: "e2"), Self.complete(id: "e3")]], envelope: envelope)
+    h.advance(9 * 60)
+    h.controller.sceneDidBecomeActive()
+    await h.controller.waitUntilIdle()
+    try #require(h.stream.requests.count == 1)
+    #expect(h.stream.requests[0].requestID == "r1" && h.stream.requests[0].resumeToken.isEmpty)
+    #expect(h.controller.tripTurn?.edit != nil && h.controller.tripTurn?.notice == nil)
+  }
+
+  @Test func aLateReturnUnderACardSettlesOnTheCard() async throws {  // I2, the app kept in memory
+    let h = ControllerHarness([[Self.edit(id: "e1"), .hang], [Self.edit(id: "e9"), Self.complete(id: "e10")]])
+    try await h.controller.start(query: "add a cafe", useDefaultProfile: false, surface: .discover)
+    await Self.yield { h.controller.tripTurn?.edit != nil }
+    try #require(h.store.loadEnvelope()?.tripOnly == true)
+    h.controller.sceneDidEnterBackground()
+    h.controller.backgroundTimeExpired()
+    h.advance(11 * 60)
+    h.controller.sceneDidBecomeActive()
+    await h.controller.waitUntilIdle()
+    // The card on screen is the answer, as when the re-sends run out: no "dropped before Loci answered".
+    #expect(h.stream.requests.count == 1 && h.applied.count == 1)
+    #expect(h.controller.tripTurn?.edit?.state == .applied && h.controller.tripTurn?.notice == nil)
+    #expect(!h.controller.state.isActive && h.store.loadEnvelope() == nil)
+  }
+
   @Test func aRelaunchBeforeAnyEventOffersTryAgain() async throws {  // carry b.5, before today's no-session guard
     let envelope = Self.suspended(session: nil, lastEventId: nil, surface: .discover, tripOnly: nil)
     let h = ControllerHarness([[Self.edit(id: "e1"), Self.complete(id: "e2")]], envelope: envelope)
