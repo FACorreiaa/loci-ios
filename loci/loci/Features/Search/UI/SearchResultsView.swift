@@ -99,6 +99,14 @@ struct SearchResultsView: View {
     return live.sessionId == sessionId || isRerunPending ? live : restored
   }
 
+  /// A page with a trip card stays on the answer, as does one held while its trip turn runs.
+  /// Any follow-up typed here makes a turn, so a turn alone is not enough: one answered as a
+  /// search ("plan me 3 days") opens its new itinerary on its Day.
+  nonisolated static func keepsAnswer(turn: TripTurn?, holdsPage: Bool, sessionId: String) -> Bool {
+    let page = TripTurnSurface.results(sessionId: sessionId)
+    return TripTurnCards.turn(turn, for: page) != nil || holdsPage && turn?.surface == page
+  }
+
   /// The status the flash reads. A follow-up the cards answered puts the page back as it was,
   /// which reads as a finished search: nothing was found, so nothing is celebrated.
   nonisolated static func flashStatus(_ status: SearchState.Status?, turn: TripTurn?, sessionId: String) -> SearchState.Status? {
@@ -128,9 +136,9 @@ struct SearchResultsView: View {
       }
       .task(id: ResultsDay.key(state)) {
         await day.load(state) {
-          // A trip turn typed here keeps the page on the answer, with its card.
+          // A trip card typed here, or the page held while its turn runs, keeps the page on the answer.
           isComposing || thread.card != nil || revealMessageId != nil || cameForMessage
-            || controller.tripTurn?.surface == .results(sessionId: sessionId)
+            || Self.keepsAnswer(turn: controller.tripTurn, holdsPage: controller.holdsPage, sessionId: sessionId)
         }
       }
       // A handled turn leaves `ResultsDay.key` as it was, so the day's trip is read again here.

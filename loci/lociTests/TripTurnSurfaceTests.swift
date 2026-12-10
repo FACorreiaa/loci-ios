@@ -463,6 +463,24 @@ import Testing
     #expect(SearchResultsView.flashStatus(.streaming, turn: handled, sessionId: "s1") == .streaming)
   }
 
+  @Test func onlyAPageWithATripCardOrAHeldPageStaysOnTheAnswer() {  // Task 13 review, Minor 1
+    let page = TripTurnSurface.results(sessionId: "s1")
+    // A follow-up answered as a search ("plan me 3 days"): its new itinerary opens on its Day.
+    var searched = TripTurn(requestId: "r2", text: "plan me 3 days", surface: page)
+    searched.fold(TripEvents.progress("searching", id: "e1"))
+    searched.fold(Events.complete("s1", id: "e2"))
+    #expect(!SearchResultsView.keepsAnswer(turn: searched, holdsPage: false, sessionId: "s1"))
+    // A page showing a card stays on the answer, with the card.
+    #expect(SearchResultsView.keepsAnswer(turn: Self.appliedTurn(page), holdsPage: false, sessionId: "s1"))
+    // A held page, while its turn runs before any card, stays too.
+    let running = TripTurn(requestId: "r3", text: "add a cafe", surface: page)
+    #expect(SearchResultsView.keepsAnswer(turn: running, holdsPage: true, sessionId: "s1"))
+    #expect(!SearchResultsView.keepsAnswer(turn: running, holdsPage: true, sessionId: "s2"))  // another page is held
+    // Another page's card, or no turn, leaves the Day rule as it was.
+    #expect(!SearchResultsView.keepsAnswer(turn: Self.appliedTurn(.results(sessionId: "s2")), holdsPage: false, sessionId: "s1"))
+    #expect(!SearchResultsView.keepsAnswer(turn: nil, holdsPage: false, sessionId: "s1"))
+  }
+
   @Test func theSurfaceIsReportedByItsKindOnly() {
     #expect(TripTurnCards.analyticsSurface(.discover) == "discover")
     #expect(TripTurnCards.analyticsSurface(.assistant) == "assistant")
