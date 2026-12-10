@@ -37,6 +37,23 @@ struct TripTurnCards: View {
     return turn
   }
 
+  /// A results page's own turn while it runs before its first card: the page shows the typed
+  /// words and a working state, since `isVisible` is still false.
+  nonisolated static func inFlight(_ turn: TripTurn?, for surface: TripTurnSurface, holdsPage: Bool) -> TripTurn? {
+    guard holdsPage, let turn, case .results = surface, turn.surface == surface, !turn.isVisible else { return nil }
+    return turn
+  }
+
+  /// The surface as analytics names it: its kind, never the session or the trip.
+  nonisolated static func analyticsSurface(_ surface: TripTurnSurface) -> String {
+    switch surface {
+    case .discover: "discover"
+    case .assistant: "assistant"
+    case .results: "results"
+    case .planner: "planner"
+    }
+  }
+
   /// The traveller's words to show as a user bubble above the cards; nil when the page already shows them.
   /// Only a results page: after a handled follow-up its transcript is back on the original query.
   nonisolated static func typedText(_ turn: TripTurn, pageQuery: String?) -> String? {
@@ -67,6 +84,14 @@ struct TripTurnCards: View {
       VStack(alignment: .leading, spacing: 12) { rows(turn) }
         .accessibilityElement(children: .contain)
         .animation(reduceMotion ? nil : .snappy, value: turn)
+    } else if let turn = Self.inFlight(controller.tripTurn, for: surface, holdsPage: controller.holdsPage) {
+      VStack(alignment: .leading, spacing: 12) {
+        if let text = Self.typedText(turn, pageQuery: pageQuery) {
+          MuseBubble(role: .user) { Text(verbatim: text) }
+        }
+        // The header says "is thinking"; this only marks where the answer will land.
+        MuseBubble(role: .agent) { ProgressView().controlSize(.small) }.accessibilityHidden(true)
+      }
     }
   }
 
@@ -134,19 +159,27 @@ struct TripTurnCards: View {
     return { searchInstead() }
   }
 
-  private func pick(_ tripID: String) { continuing { controller.pick(tripID: tripID) } }
+  private func pick(_ tripID: String) {
+    let sent = continuing { controller.pick(tripID: tripID) }
+    if sent { Analytics.capture(.tripPickChosen, ["surface": Self.analyticsSurface(surface)]) }
+  }
 
   private func retry() { continuing { controller.retry() } }
 
-  private func continuing(_ send: () -> Void) {
+  /// True when the tap sent a request.
+  @discardableResult private func continuing(_ send: () -> Void) -> Bool {
     let wasActive = controller.state.isActive
     send()
-    if Self.sent(wasActive: wasActive, isActive: controller.state.isActive) { onSearchStarted() }
+    guard Self.sent(wasActive: wasActive, isActive: controller.state.isActive) else { return false }
+    onSearchStarted()
+    return true
   }
 
   /// A tap that sent nothing (already searched, or a request running) leaves the composer as it was.
   private func searchInstead() {
-    if controller.searchInstead() { onSearchStarted() }
+    guard controller.searchInstead() else { return }
+    Analytics.capture(.tripEditSearchInstead, ["surface": Self.analyticsSurface(surface)])
+    onSearchStarted()
   }
 
   private func openTrip(_ id: String) {

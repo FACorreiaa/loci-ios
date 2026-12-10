@@ -6,6 +6,8 @@ import Observation
 nonisolated enum StopHighlight: Equatable, Sendable { case added, changed }
 
 /// The stops an applied AI edit added or changed, per trip, for ten minutes.
+/// An entry is removed when its time runs out, so every row that reads it
+/// redraws then, not only when something else happens to redraw the page.
 @MainActor @Observable final class TripEditHighlights {
   static let shared = TripEditHighlights()
   static let lifetime: Duration = .seconds(600)
@@ -18,15 +20,40 @@ nonisolated enum StopHighlight: Equatable, Sendable { case added, changed }
   }
 
   private var entries: [String: Entry] = [:]
+  /// Each entry's removal when its ten minutes are up; replaced with the entry.
+  @ObservationIgnored private var expiries: [String: Task<Void, Never>] = [:]
   @ObservationIgnored private let now: () -> Date
+  @ObservationIgnored private let sleep: @Sendable (Duration) async -> Void
 
-  init(now: @escaping () -> Date = Date.init) { self.now = now }
+  init(now: @escaping () -> Date = Date.init, sleep: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }) {
+    self.now = now
+    self.sleep = sleep
+  }
 
   func set(tripID: String, added: [String], changed: [String], version: Int64) {
     entries[tripID] = Entry(added: added, changed: changed, version: version, since: now())
+    expiries[tripID]?.cancel()
+    let sleep = sleep
+    expiries[tripID] = Task { [weak self] in
+      await sleep(Self.lifetime)
+      // A newer edit replaced this entry, and its own removal is scheduled.
+      guard !Task.isCancelled else { return }
+      self?.clear(tripID: tripID)
+    }
   }
 
-  func clear(tripID: String) { entries[tripID] = nil }
+  func clear(tripID: String) {
+    entries[tripID] = nil
+    expiries.removeValue(forKey: tripID)?.cancel()
+  }
+
+  /// The rings belong to the trip as the AI left it: the first edit after it
+  /// (a newer version on screen) ends them. An older copy, shown while the
+  /// edited trip loads, leaves them waiting.
+  func clearIfEdited(tripID: String, shownVersion: Int64) {
+    guard let version = version(tripID), shownVersion > version else { return }
+    clear(tripID: tripID)
+  }
 
   /// Nil once expired. A stop in both lists is `.added`.
   func kind(tripID: String, stopID: String) -> StopHighlight? {
@@ -50,6 +77,11 @@ nonisolated enum StopHighlight: Equatable, Sendable { case added, changed }
   }
 }
 
+/// What an edit's analytics say about it: how many stops, never which or any words.
+extension TripEditModel {
+  var analyticsCounts: [String: Any] { ["added": added.count, "changed": changed.count, "unresolved": unresolved.count] }
+}
+
 /// Undo of an applied AI edit, per edit key. The card and the toast both call
 /// `undo`, and the state lives here, so they cannot disagree.
 @MainActor @Observable final class TripEditUndo {
@@ -66,6 +98,7 @@ nonisolated enum StopHighlight: Equatable, Sendable { case added, changed }
   @ObservationIgnored private let changes: TripListChanges
   @ObservationIgnored private let highlights: TripEditHighlights
   @ObservationIgnored private let tripChanged: @MainActor () -> Void
+  @ObservationIgnored private let capture: @MainActor (AnalyticsEvent, [String: Any]) -> Void
 
   init(
     client: TripTrackingClient = .live,
@@ -73,7 +106,8 @@ nonisolated enum StopHighlight: Equatable, Sendable { case added, changed }
     toasts: ActionToastCenter = .shared,
     changes: TripListChanges = .shared,
     highlights: TripEditHighlights = .shared,
-    tripChanged: @escaping @MainActor () -> Void = { AskLociController.shared.tripChanged() }
+    tripChanged: @escaping @MainActor () -> Void = { AskLociController.shared.tripChanged() },
+    capture: @escaping @MainActor (AnalyticsEvent, [String: Any]) -> Void = { Analytics.capture($0, $1) }
   ) {
     self.client = client
     self.cache = cache
@@ -81,6 +115,7 @@ nonisolated enum StopHighlight: Equatable, Sendable { case added, changed }
     self.changes = changes
     self.highlights = highlights
     self.tripChanged = tripChanged
+    self.capture = capture
   }
 
   func status(_ key: String) -> Status { statuses[key] ?? .idle }
@@ -104,6 +139,7 @@ nonisolated enum StopHighlight: Equatable, Sendable { case added, changed }
       return
     }
     statuses[edit.key] = .undone
+    capture(.tripEditUndone, edit.analyticsCounts)
     try? await cache.put(restored, kind: .trip, id: edit.tripID)
     await TripListCache.refreshAll(using: client, cache: cache)
     changes.bump()
@@ -124,6 +160,7 @@ nonisolated enum StopHighlight: Equatable, Sendable { case added, changed }
   private let changes: TripListChanges
   private let highlights: TripEditHighlights
   private let tripChanged: @MainActor () -> Void
+  private let capture: @MainActor (AnalyticsEvent, [String: Any]) -> Void
   /// Edit keys already announced: a replay of the same request shows nothing again.
   private var announced: Set<String> = []
 
@@ -134,7 +171,8 @@ nonisolated enum StopHighlight: Equatable, Sendable { case added, changed }
     toasts: ActionToastCenter = .shared,
     changes: TripListChanges = .shared,
     highlights: TripEditHighlights = .shared,
-    tripChanged: @escaping @MainActor () -> Void = { AskLociController.shared.tripChanged() }
+    tripChanged: @escaping @MainActor () -> Void = { AskLociController.shared.tripChanged() },
+    capture: @escaping @MainActor (AnalyticsEvent, [String: Any]) -> Void = { Analytics.capture($0, $1) }
   ) {
     self.undo = undo
     self.client = client
@@ -143,6 +181,7 @@ nonisolated enum StopHighlight: Equatable, Sendable { case added, changed }
     self.changes = changes
     self.highlights = highlights
     self.tripChanged = tripChanged
+    self.capture = capture
   }
 
   func applied(_ edit: TripEditModel) async {
@@ -154,6 +193,7 @@ nonisolated enum StopHighlight: Equatable, Sendable { case added, changed }
     }
     // Checked and inserted with no await between, so two overlapping calls announce once.
     guard undo.status(edit.key) == .idle, announced.insert(edit.key).inserted else { return }
+    capture(.tripEditApplied, edit.analyticsCounts)
     // As `TripEditorActions.syncLists`: "all" first, then the signal.
     await TripListCache.refreshAll(using: client, cache: cache)
     changes.bump()

@@ -1,6 +1,7 @@
 import Connect
 import Foundation
 import LociConnectProto
+import Observation
 import Testing
 
 @testable import loci
@@ -54,6 +55,11 @@ import Testing
 
   @MainActor private final class Counter { var count = 0 }
 
+  /// What the injected `capture` was given, in order.
+  @MainActor private final class Captured {
+    var events: [(event: AnalyticsEvent, properties: [String: Any])] = []
+  }
+
   /// Every seam closed: a fake client, a temp-directory cache, a toast that never expires during the test.
   @MainActor private struct Harness {
     let server = Server()
@@ -62,6 +68,7 @@ import Testing
     let changes = TripListChanges()
     let highlights = TripEditHighlights()
     let tripChangedCalls = Counter()
+    let captured = Captured()
     let client: TripTrackingClient
     let undo: TripEditUndo
 
@@ -69,19 +76,22 @@ import Testing
       toasts = ActionToastCenter(sleep: { _ in try await Task.sleep(for: .seconds(60)) }, isVoiceOverRunning: { false }, announce: { _ in })
       client = Self.client(server, changes: changes)
       let calls = tripChangedCalls
+      let captured = captured
       undo = TripEditUndo(
         client: client,
         cache: cache,
         toasts: toasts,
         changes: changes,
         highlights: highlights,
-        tripChanged: { calls.count += 1 }
+        tripChanged: { calls.count += 1 },
+        capture: { captured.events.append(($0, $1)) }
       )
     }
 
     /// A new applier over the same undo, as after the surface is built again.
     func applier() -> TripEditApplier {
       let calls = tripChangedCalls
+      let captured = captured
       return TripEditApplier(
         undo: undo,
         client: client,
@@ -89,7 +99,8 @@ import Testing
         toasts: toasts,
         changes: changes,
         highlights: highlights,
-        tripChanged: { calls.count += 1 }
+        tripChanged: { calls.count += 1 },
+        capture: { captured.events.append(($0, $1)) }
       )
     }
 
@@ -316,5 +327,96 @@ import Testing
     let scrollTarget = highlights.first("t1")
     #expect(highlights.version("t1") == nil && scrollTarget == nil)
     #expect(TripEditHighlights.lifetime == .seconds(600))
+  }
+
+  // MARK: - Analytics (Task 13)
+
+  @Test func reportsAnAppliedEditAndItsUndoWithCountsOnly() async {
+    let harness = Harness()
+    let edit = Self.edit(notFound: true)
+    #expect(edit.state == .applied)
+    let applier = harness.applier()
+    await applier.applied(edit)
+    await applier.applied(edit)  // a replay is not a second edit
+    #expect(harness.captured.events.map(\.event) == [.tripEditApplied])
+    await harness.undo.undo(edit)
+    #expect(harness.captured.events.map(\.event) == [.tripEditApplied, .tripEditUndone])
+    for (_, properties) in harness.captured.events {
+      // Counts and nothing else: no summary, no place names, no ids.
+      #expect(properties.values.allSatisfy { $0 is Int })
+      #expect(properties as? [String: Int] == ["added": 1, "changed": 1, "unresolved": 1])
+    }
+  }
+
+  @Test func anEditThatChangedNothingReportsNothing() async {
+    let harness = Harness()
+    await harness.applier().applied(Self.edit(prior: 3, applied: 3, summary: "It's already on day 2."))
+    await harness.applier().applied(Self.edit(awaitsOwner: true, withTrip: false))
+    #expect(harness.captured.events.isEmpty)
+  }
+
+  @Test func theEventsHaveTheWebsNames() {
+    #expect(AnalyticsEvent.tripEditApplied.rawValue == "trip_edit_applied")
+    #expect(AnalyticsEvent.tripEditUndone.rawValue == "trip_edit_undone")
+    #expect(AnalyticsEvent.tripEditSearchInstead.rawValue == "trip_edit_search_instead")
+    #expect(AnalyticsEvent.tripPickChosen.rawValue == "trip_pick_chosen")
+  }
+
+  // MARK: - Rings that run out (Task 4 review)
+
+  /// A sleep the test ends: each call waits until `ring()` lets the oldest one go.
+  private actor Alarm {
+    private(set) var asked: [Duration] = []
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    func sleep(_ duration: Duration) async {
+      asked.append(duration)
+      await withCheckedContinuation { waiting.append($0) }
+    }
+
+    var count: Int { waiting.count }
+
+    func ring() {
+      guard !waiting.isEmpty else { return }
+      waiting.removeFirst().resume()
+    }
+  }
+
+  /// Set by an observation's `onChange`, which runs off any actor.
+  private final class Flag: @unchecked Sendable { var isSet = false }
+
+  private static func untilAsleep(_ alarm: Alarm, count: Int) async {
+    for _ in 0..<1000 where await alarm.count < count { await Task.yield() }
+  }
+
+  @Test func theRingsGoWhenTheyRunOutWithNothingElseRedrawing() async {
+    var now = Date(timeIntervalSince1970: 1_000_000)
+    let alarm = Alarm()
+    let highlights = TripEditHighlights(now: { now }, sleep: { await alarm.sleep($0) })
+    highlights.set(tripID: "t1", added: ["s1"], changed: [], version: 4)
+    await Self.untilAsleep(alarm, count: 1)
+    #expect(await alarm.asked == [TripEditHighlights.lifetime])
+    // What a row reads; its view redraws when this observation fires.
+    let redrawn = Flag()
+    withObservationTracking { _ = highlights.kind(tripID: "t1", stopID: "s1") } onChange: { redrawn.isSet = true }
+    now += 600
+    await alarm.ring()
+    for _ in 0..<1000 where !redrawn.isSet { await Task.yield() }
+    #expect(redrawn.isSet)
+    #expect(highlights.kind(tripID: "t1", stopID: "s1") == nil)
+  }
+
+  @Test func aNewerEditKeepsItsRingsWhenTheOlderOnesTimeRunsOut() async {
+    var now = Date(timeIntervalSince1970: 1_000_000)
+    let alarm = Alarm()
+    let highlights = TripEditHighlights(now: { now }, sleep: { await alarm.sleep($0) })
+    highlights.set(tripID: "t1", added: ["s1"], changed: [], version: 4)
+    await Self.untilAsleep(alarm, count: 1)
+    now += 300
+    highlights.set(tripID: "t1", added: ["s2"], changed: [], version: 5)
+    await Self.untilAsleep(alarm, count: 2)
+    await alarm.ring()  // the first edit's ten minutes
+    for _ in 0..<50 { await Task.yield() }
+    #expect(highlights.kind(tripID: "t1", stopID: "s2") == .added && highlights.version("t1") == 5)
   }
 }

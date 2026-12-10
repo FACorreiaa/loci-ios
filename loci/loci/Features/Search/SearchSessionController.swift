@@ -551,6 +551,11 @@ extension SearchSessionController {
   /// The surface of the current or last request.
   var currentSurface: TripTurnSurface? { envelope?.surface }
 
+  /// A trip turn typed on a results page runs and is still a trip turn: the page keeps what it showed.
+  var holdsPage: Bool { state.isActive && Self.keepsPage(envelope) }
+  /// What that page showed, if this controller held it; nil for a page restored from disk.
+  var heldPage: SearchState? { prior }
+
   /// The four things `finish()` may do. A handled trip turn does none: its card
   /// is the answer, and the page it was typed on is left as it was.
   /// Once this phone is registered for APNs the server announces the run

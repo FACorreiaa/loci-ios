@@ -53,6 +53,8 @@ struct TripEditorView: View {
   @State private var isConfirmingDelete = false
   @State private var noting: TripEditorTrackingPresentations.NoteTarget?
   @State private var removingDay: Loci_Trip_TripDay?
+  /// The AI edit (its version) this appearance has scrolled to.
+  @State private var scrolledToEdit: Int64?
   @Environment(\.dismiss) private var dismiss
   private let tripActions: TripActionService = ConnectTripActionService()
 
@@ -100,73 +102,77 @@ struct TripEditorView: View {
   var body: some View {
     Group {
       if let trip {
-        List {
-          Section {
-            TripHero(trip: trip)
-              .listRowInsets(EdgeInsets())
+        ScrollViewReader { proxy in
+          List {
+            Section {
+              TripHero(trip: trip)
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+            }
+            togetherSections(trip)
+            if isOwner {
+              Section {
+                NavigationLink(value: AppRoute.tripJournal(id: tripID)) {
+                  Label {
+                    VStack(alignment: .leading, spacing: 2) {
+                      Text("Journal").font(.lociHeadline())
+                      Text("Your notes and photos, day by day.")
+                        .font(.lociCaption()).foregroundStyle(Color.lociMutedInk)
+                    }
+                  } icon: {
+                    Image(systemName: "book").foregroundStyle(Color.lociCoral)
+                  }
+                }
+              }
+            }
+            if RecapRules.tripHasEnded(trip) {
+              Section {
+                NavigationLink(value: AppRoute.tripRecap(id: tripID)) {
+                  Label {
+                    VStack(alignment: .leading, spacing: 2) {
+                      Text("Your trip recap").font(.lociHeadline())
+                      Text("The places, the kilometres and what Loci learned about your taste.")
+                        .font(.lociCaption()).foregroundStyle(Color.lociMutedInk)
+                    }
+                  } icon: {
+                    Image(systemName: "sparkles").foregroundStyle(Color.lociCoral)
+                  }
+                }
+              }
+            }
+            if let loaded, loaded.staleSince != nil {
+              Section {
+                CacheChip(loaded: loaded)
+                if !canEdit { Text("Connect to edit").lociCoordStyle(10) }
+              }
               .listRowBackground(Color.clear)
-          }
-          togetherSections(trip)
-          if isOwner {
-            Section {
-              NavigationLink(value: AppRoute.tripJournal(id: tripID)) {
-                Label {
-                  VStack(alignment: .leading, spacing: 2) {
-                    Text("Journal").font(.lociHeadline())
-                    Text("Your notes and photos, day by day.")
-                      .font(.lociCaption()).foregroundStyle(Color.lociMutedInk)
-                  }
-                } icon: {
-                  Image(systemName: "book").foregroundStyle(Color.lociCoral)
-                }
-              }
             }
-          }
-          if RecapRules.tripHasEnded(trip) {
-            Section {
-              NavigationLink(value: AppRoute.tripRecap(id: tripID)) {
-                Label {
-                  VStack(alignment: .leading, spacing: 2) {
-                    Text("Your trip recap").font(.lociHeadline())
-                    Text("The places, the kilometres and what Loci learned about your taste.")
-                      .font(.lociCaption()).foregroundStyle(Color.lociMutedInk)
-                  }
-                } icon: {
-                  Image(systemName: "sparkles").foregroundStyle(Color.lociCoral)
-                }
-              }
+            TripPreferencesSection(constraints: trip.constraints, startsExpanded: expandsPreferences) { setPreference($0) }
+              .disabled(!canEdit)
+            TripPlanSection(
+              trip: trip,
+              onSetDates: { start, end in enqueue { await setDates(start, end) } },
+              onSetStay: { stay in enqueue { await setStay(stay) } },
+              onAddFlight: { flight in enqueue { await addFlight(flight) } },
+              onRemoveFlight: { id in enqueue { await removeFlight(id) } }
+            )
+              .disabled(!canEdit)
+            StayTransportSections(trip: trip, model: transport)
+            ForEach(trip.days, id: \.id) { day in daySection(day, trip: trip) }
+            if isEditing, canEditDays(trip) {
+              Section { Button("Add day", systemImage: "plus") { enqueue { handle(await actions.addDay()) } } }
             }
+            if trip.hasStopChecks { CheckSourceNote() }
+            if !trip.legs.isEmpty { legsSection(trip.legs) }
+            TripExportSection(trip: trip, isPro: side.isPro)
+            // Packing and expenses are the owner's own lists.
+            if isOwner { TripChecklistsSection(store: checklist) }
           }
-          if let loaded, loaded.staleSince != nil {
-            Section {
-              CacheChip(loaded: loaded)
-              if !canEdit { Text("Connect to edit").lociCoordStyle(10) }
-            }
-            .listRowBackground(Color.clear)
-          }
-          TripPreferencesSection(constraints: trip.constraints, startsExpanded: expandsPreferences) { setPreference($0) }
-            .disabled(!canEdit)
-          TripPlanSection(
-            trip: trip,
-            onSetDates: { start, end in enqueue { await setDates(start, end) } },
-            onSetStay: { stay in enqueue { await setStay(stay) } },
-            onAddFlight: { flight in enqueue { await addFlight(flight) } },
-            onRemoveFlight: { id in enqueue { await removeFlight(id) } }
-          )
-            .disabled(!canEdit)
-          StayTransportSections(trip: trip, model: transport)
-          ForEach(trip.days, id: \.id) { day in daySection(day, trip: trip) }
-          if isEditing, canEditDays(trip) {
-            Section { Button("Add day", systemImage: "plus") { enqueue { handle(await actions.addDay()) } } }
-          }
-          if trip.hasStopChecks { CheckSourceNote() }
-          if !trip.legs.isEmpty { legsSection(trip.legs) }
-          TripExportSection(trip: trip, isPro: side.isPro)
-          // Packing and expenses are the owner's own lists.
-          if isOwner { TripChecklistsSection(store: checklist) }
+          // Again whenever a stay, or the stop a day begins at, changes.
+          .task(id: StayTransportModel.key(trip)) { if !isOffline { await transport.load(trip) } }
+          // The first stop an AI edit touched, once per appearance and edit.
+          .onChange(of: editScrollKey, initial: true) { scrollToEdit(proxy) }
         }
-        // Again whenever a stay, or the stop a day begins at, changes.
-        .task(id: StayTransportModel.key(trip)) { if !isOffline { await transport.load(trip) } }
       } else {
         ProgressView()
       }
@@ -257,6 +263,11 @@ struct TripEditorView: View {
     .askLociContext(AskLociScreen(screen: "trip_detail", trips: [tripID]))
     // A card confirmed in Ask Loci, over this page.
     .onChange(of: AskLociController.shared.changes) { Task { await reload() } }
+    // The first edit after an AI edit ends its rings.
+    .onChange(of: trip?.version, initial: true) { _, version in
+      if let version { highlights.clearIfEdited(tripID: tripID, shownVersion: version) }
+    }
+    .onDisappear { scrolledToEdit = nil }
   }
 
   // MARK: - Sections
@@ -300,7 +311,13 @@ struct TripEditorView: View {
       if let start = transport.dayStart(for: day) { DayStartRow(start: start, source: "trip") }
       ForEach(day.stops, id: \.id) { stop in
         // Retiming stays the owner's; a co-planner's edits become suggestions.
-        StopRow(stop: stop, color: LociTheme.dayColor(Int(day.dayNumber)), isEditing: isEditing && canEdit, dayDate: day.checkDate) { minutes in
+        StopRow(
+          stop: stop,
+          color: LociTheme.dayColor(Int(day.dayNumber)),
+          isEditing: isEditing && canEdit,
+          dayDate: day.checkDate,
+          highlight: highlights.kind(tripID: tripID, stopID: stop.id)
+        ) { minutes in
           enqueue { await setDuration(stop, minutes: minutes) }
         }
         .moveDisabled(!canChange)
@@ -568,6 +585,26 @@ struct TripEditorView: View {
 }
 
 extension TripEditorView {
+  private var highlights: TripEditHighlights { .shared }
+
+  /// The first stop an AI edit touched and that edit's version, once the trip
+  /// on screen has the stop; nil when there is nothing to scroll to.
+  private var editScrollKey: String? {
+    guard let trip, let version = highlights.version(tripID), let stopID = highlights.first(tripID),
+      trip.days.contains(where: { $0.stops.contains { $0.id == stopID } })
+    else { return nil }
+    return "\(version)|\(stopID)"
+  }
+
+  /// Once per appearance and edit: the edit's first stop comes into view.
+  private func scrollToEdit(_ proxy: ScrollViewProxy) {
+    guard let version = highlights.version(tripID), scrolledToEdit != version, let stopID = highlights.first(tripID), editScrollKey != nil
+    else { return }
+    scrolledToEdit = version
+    // After this frame, so the list has laid out the row.
+    Task { withAnimation(LociTheme.resultArrive) { proxy.scrollTo(stopID, anchor: .center) } }
+  }
+
   /// The new trip-tracking controls: owner-only, confirmed, on a server that has them.
   private func canTrack(_ trip: Loci_Trip_TripDraft) -> Bool {
     !isOffline && TripEditorGate.canTrack(trip: trip, support: TripTrackingStore.shared.support, isConfirmed: isConfirmed)
@@ -682,7 +719,7 @@ extension TripEditorView {
   }
 
   /// The owner applies against the trip they see; a stale copy reloads.
-  private func applyProposal(_ proposal: Loci_Chat_ActionProposal) async -> String? {
+  private func applyProposal(_ proposal: Loci_Chat_ActionProposal) async -> TripProposalsSection.Failure? {
     guard let trip else { return nil }
     do {
       let response = try await tripActions.apply(proposalID: proposal.id, option: nil, baseVersion: trip.version)
@@ -692,7 +729,7 @@ extension TripEditorView {
       return nil
     } catch {
       if error.kind == .stale { await reload() }
-      return error.tripPageMessage
+      return error.tripPageFailure
     }
   }
 

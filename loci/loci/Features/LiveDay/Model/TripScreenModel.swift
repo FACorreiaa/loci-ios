@@ -33,9 +33,18 @@ import Observation
   /// The day a link named, instead of the opening rule's. An empty one, or
   /// one spent travelling, starts on Overview like any other.
   @ObservationIgnored private let dayID: String?
+  @ObservationIgnored private let highlights: TripEditHighlights
 
-  init(tripID: String, opensOn tab: Tab? = nil, swapStopID: String? = nil, dayID: String? = nil, environment: LiveDayEnvironment) {
+  init(
+    tripID: String,
+    opensOn tab: Tab? = nil,
+    swapStopID: String? = nil,
+    dayID: String? = nil,
+    environment: LiveDayEnvironment,
+    highlights: TripEditHighlights = .shared
+  ) {
     self.tripID = tripID
+    self.highlights = highlights
     self.swapStopID = swapStopID
     self.dayID = dayID
     self.environment = environment
@@ -90,14 +99,22 @@ import Observation
     var opening = LiveDayFormat.opening(for: trip)
     // A trip that opens on Overview still has a Day to switch to, if it has days.
     var shown = trip.days.min { $0.dayNumber < $1.dayNumber }?.id
-    if let named = trip.days.first(where: { $0.id == dayID }) {
+    let named = trip.days.first { $0.id == dayID }
+    if let named {
       opening = named.travelDay || named.stops.isEmpty ? .overview : .day(id: named.id)
       shown = named.id
     } else if case .day(let id) = opening {
       shown = id
     }
     if let shown { makeStore(trip, dayID: shown) }
-    if tab == nil { tab = opening == .overview || store == nil ? .overview : .day }
+    if tab == nil { tab = opening == .overview || store == nil || opensOnAnEdit(trip, isDayNamed: named != nil) ? .overview : .day }
+  }
+
+  /// An AI edit's stops are ringed on Overview, which scrolls to the first:
+  /// open there, unless a link named a day.
+  private func opensOnAnEdit(_ trip: Trip, isDayNamed: Bool) -> Bool {
+    let ringed = highlights.first(trip.id)
+    return !isDayNamed && ringed != nil
   }
 
   /// The trip as Overview has it now: an edit made there, its Undo, a version

@@ -4,23 +4,13 @@ import SwiftUI
 /// A search's results. One city is ResultsPage as it always was; several are
 /// a city picker over each city's own ResultsPage, with "All days" showing
 /// every city in turn and the travel between them. A trip turn typed on the
-/// page draws its cards above them.
+/// page draws its cards above this, in `SearchTranscript`.
 struct MultiCityResults: View {
   let state: SearchState
   var onRerun: (String) -> Void = { _ in }
   @State private var selection: Int?
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      // A trip edit typed on this page, live or restored from disk: above the page it changed.
-      if let sessionId = state.sessionId {
-        TripTurnCards(surface: .results(sessionId: sessionId), pageQuery: state.query)
-      }
-      results
-    }
-  }
-
-  @ViewBuilder private var results: some View {
     if state.isMultiCity {
       VStack(alignment: .leading, spacing: 12) {
         StopPicker(stops: state.stops, selection: $selection)

@@ -374,4 +374,99 @@ import Testing
     #expect(h.controller.tripTurn?.notice == .searchLimit(Self.quota.message))
     #expect(h.controller.state.status == .completed && h.controller.state.hotels.count == 1)
   }
+
+  // MARK: - The page a follow-up was typed on, while it runs (Task 13)
+
+  @Test func aResultsTurnInFlightShowsBeforeItsFirstCard() {
+    let page = TripTurnSurface.results(sessionId: "s1")
+    let running = TripTurn(requestId: "r1", text: "add a cafe", surface: page)
+    #expect(TripTurnCards.turn(running, for: page) == nil)  // nothing to show yet
+    #expect(TripTurnCards.inFlight(running, for: page, holdsPage: true) == running)
+    #expect(TripTurnCards.inFlight(running, for: .results(sessionId: "s2"), holdsPage: true) == nil)
+    #expect(TripTurnCards.inFlight(running, for: page, holdsPage: false) == nil)  // a search, or nothing running
+    #expect(TripTurnCards.inFlight(nil, for: page, holdsPage: true) == nil)
+    // Once the first card lands, `turn(_:for:)` draws it instead.
+    let carded = Self.appliedTurn(page)
+    #expect(TripTurnCards.inFlight(carded, for: page, holdsPage: true) == nil)
+    #expect(TripTurnCards.turn(carded, for: page) == carded)
+    // A panel and the planner draw nothing in flight: the composer shows its own Stop.
+    for surface in [TripTurnSurface.discover, .assistant, .planner(tripId: "t1")] {
+      let turn = TripTurn(requestId: "r1", text: "add a cafe", surface: surface)
+      #expect(TripTurnCards.inFlight(turn, for: surface, holdsPage: true) == nil)
+    }
+  }
+
+  @Test func aFollowUpHoldsThePageItWasTypedOn() async throws {  // Review Focus 2
+    let h = ControllerHarness([Self.hotelsSearch, [.hang]])
+    try await h.controller.start(query: "hotels in Porto", useDefaultProfile: false)
+    await h.controller.waitUntilIdle()
+    #expect(!h.controller.holdsPage)
+    try await h.controller.start(query: "add a cafe", sessionId: "s1", useDefaultProfile: false, surface: .results(sessionId: "s1"))
+    #expect(h.controller.holdsPage)
+    #expect(h.controller.heldPage?.hotels.count == 1 && h.controller.heldPage?.query == "hotels in Porto")
+    h.controller.stop()
+    #expect(!h.controller.holdsPage)
+  }
+
+  @Test func aFollowUpOnARestoredPageHoldsNoCopyOfIt() async throws {
+    let h = ControllerHarness([[.hang]])
+    try await h.controller.start(query: "add a cafe", sessionId: "s9", useDefaultProfile: false, surface: .results(sessionId: "s9"))
+    #expect(h.controller.holdsPage && h.controller.heldPage == nil)  // the page falls back to its own copy
+    h.controller.stop()
+  }
+
+  @Test func aFollowUpAnsweredAsASearchHoldsNothing() async throws {
+    let h = ControllerHarness([Self.hotelsSearch, [.event(TripEvents.progress("searching", id: "e3")), .hang]])
+    try await h.controller.start(query: "hotels in Porto", useDefaultProfile: false)
+    await h.controller.waitUntilIdle()
+    try await h.controller.start(query: "hotels in Lisbon", sessionId: "s1", useDefaultProfile: false, surface: .results(sessionId: "s1"))
+    await Self.yield { h.controller.state.progressStage != nil }
+    #expect(!h.controller.holdsPage)  // the page shows the search as it streams, as today
+    h.controller.stop()
+  }
+
+  @Test func aHeldPageShowsWhileItsTurnRunsAndNeverNothing() {
+    var live = SearchState()
+    live.sessionId = "s1"
+    live.status = .streaming
+    var held = SearchState()
+    held.sessionId = "s1"
+    held.query = "hotels in Porto"
+    var restored = SearchState()
+    restored.sessionId = "s1"
+    restored.query = "restored from disk"
+    func shown(holds: Bool, held: SearchState?, restored: SearchState?, sessionId: String = "s1") -> SearchState? {
+      SearchResultsView.shownState(live: live, sessionId: sessionId, holdsPage: holds, heldPage: held, restored: restored, isRerunPending: false)
+    }
+    #expect(shown(holds: true, held: held, restored: restored) == held)
+    #expect(shown(holds: true, held: nil, restored: restored) == restored)
+    // Neither kept: the live state, never nil, whose "Search not found" offers a charged re-run.
+    #expect(shown(holds: true, held: nil, restored: nil) == live)
+    #expect(shown(holds: false, held: held, restored: restored) == live)  // a search streams on its page, as today
+    var other = SearchState()
+    other.sessionId = "s2"
+    #expect(shown(holds: true, held: held, restored: other, sessionId: "s2") == other)  // another page keeps its own
+  }
+
+  @Test func aFollowUpTheCardsAnsweredIsNotCelebrated() {
+    let page = TripTurnSurface.results(sessionId: "s1")
+    let handled = Self.appliedTurn(page)
+    // The page put back reads `.completed`: nothing was found, so no "found N places".
+    #expect(SearchResultsView.flashStatus(.completed, turn: handled, sessionId: "s1") == nil)
+    // A follow-up answered as a search celebrates, as today.
+    var searched = TripTurn(requestId: "r2", text: "hotels in Lisbon", surface: page)
+    searched.fold(TripEvents.progress("searching", id: "e1"))
+    #expect(SearchResultsView.flashStatus(.completed, turn: searched, sessionId: "s1") == .completed)
+    // Another page's turn, or none, changes nothing; nor does any status but `.completed`.
+    #expect(SearchResultsView.flashStatus(.completed, turn: handled, sessionId: "s2") == .completed)
+    #expect(SearchResultsView.flashStatus(.completed, turn: nil, sessionId: "s1") == .completed)
+    #expect(SearchResultsView.flashStatus(.streaming, turn: handled, sessionId: "s1") == .streaming)
+  }
+
+  @Test func theSurfaceIsReportedByItsKindOnly() {
+    #expect(TripTurnCards.analyticsSurface(.discover) == "discover")
+    #expect(TripTurnCards.analyticsSurface(.assistant) == "assistant")
+    #expect(TripTurnCards.analyticsSurface(.results(sessionId: "s1")) == "results")
+    #expect(TripTurnCards.analyticsSurface(.planner(tripId: "t1")) == "planner")
+  }
 }

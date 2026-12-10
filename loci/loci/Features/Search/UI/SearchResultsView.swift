@@ -63,15 +63,47 @@ struct SearchResultsView: View {
   /// The re-run between Start and the server naming its session.
   private var isRerunPending: Bool { awaitingRerun && controller.state.sessionId == nil && controller.state.status != .idle }
 
-  /// The live search when it is this session, otherwise what was restored.
+  /// The live search when it is this session, otherwise what was restored. While a trip turn typed
+  /// here runs as a trip turn, the page it was typed on.
   private var state: SearchState? {
-    controller.state.sessionId == sessionId || isRerunPending ? controller.state : restored
+    Self.shownState(
+      live: controller.state,
+      sessionId: sessionId,
+      holdsPage: controller.holdsPage,
+      heldPage: controller.heldPage,
+      restored: restored,
+      isRerunPending: isRerunPending
+    )
   }
 
-  /// This page is showing the search that is streaming right now.
+  /// This page is showing the search that is streaming right now. Read from the controller, not from
+  /// `state`, which is the held page while a trip turn runs: the Stop bar must stay.
   private var isLive: Bool {
-    guard let state else { return false }
-    return state.isActive && (controller.state.sessionId == sessionId || isRerunPending)
+    controller.state.isActive && (controller.state.sessionId == sessionId || isRerunPending)
+  }
+
+  /// What the header and the flash read: the running request while one is live, else the page.
+  private var activityState: SearchState? { isLive ? controller.state : state }
+
+  /// The page, or the held one while a trip turn runs, then what was restored, then the live state
+  /// if neither was kept: never nil on a live page, whose "Search not found" re-runs (and charges) it.
+  nonisolated static func shownState(
+    live: SearchState,
+    sessionId: String,
+    holdsPage: Bool,
+    heldPage: SearchState?,
+    restored: SearchState?,
+    isRerunPending: Bool
+  ) -> SearchState? {
+    if holdsPage, live.sessionId == sessionId { return heldPage ?? restored ?? live }
+    return live.sessionId == sessionId || isRerunPending ? live : restored
+  }
+
+  /// The status the flash reads. A follow-up the cards answered puts the page back as it was,
+  /// which reads as a finished search: nothing was found, so nothing is celebrated.
+  nonisolated static func flashStatus(_ status: SearchState.Status?, turn: TripTurn?, sessionId: String) -> SearchState.Status? {
+    guard status == .completed, let turn, turn.surface == .results(sessionId: sessionId), turn.onlyTripEvents else { return status }
+    return nil
   }
 
   private var showsDay: Bool { day.screen(state) == .day }
@@ -81,7 +113,11 @@ struct SearchResultsView: View {
       .navigationTitle(link.destination.title)
       .errorAlert($exportError)
       .errorAlert($error)
-      .museFlash($flash, status: state?.status, places: state?.places.count ?? 0)
+      .museFlash(
+        $flash,
+        status: Self.flashStatus(activityState?.status, turn: controller.tripTurn, sessionId: sessionId),
+        places: activityState?.places.count ?? 0
+      )
       .task(id: reviews.isPromptDue) { await askForReviewIfDue() }
       .task(id: sessionId) {
         await restoreIfNeeded()
@@ -91,8 +127,14 @@ struct SearchResultsView: View {
         if let refresh = router.takeThreadRefresh(for: sessionId) { await reveal(refresh) }
       }
       .task(id: ResultsDay.key(state)) {
-        await day.load(state) { isComposing || thread.card != nil || revealMessageId != nil || cameForMessage }
+        await day.load(state) {
+          // A trip turn typed here keeps the page on the answer, with its card.
+          isComposing || thread.card != nil || revealMessageId != nil || cameForMessage
+            || controller.tripTurn?.surface == .results(sessionId: sessionId)
+        }
       }
+      // A handled turn leaves `ResultsDay.key` as it was, so the day's trip is read again here.
+      .onChange(of: AskLociController.shared.changes) { Task { await day.trip?.store?.reload() } }
       // A chat push for this page while it is on screen, or a tap on one that
       // re-selects it: fetch the thread again so the new message appears.
       .onChange(of: router.threadRefresh) { _, refresh in
@@ -174,7 +216,7 @@ struct SearchResultsView: View {
     .safeAreaInset(edge: .top, spacing: 0) {
       VStack(spacing: 0) {
         MuseChatHeader(
-          activity: .resolve(state, flash: flash, isListening: isComposing),
+          activity: .resolve(activityState, flash: flash, isListening: isComposing),
           leadingSystemImage: "chevron.left",
           leadingLabel: "Back",
           onLeading: { dismiss() },
@@ -401,6 +443,11 @@ struct SearchTranscript: View {
     VStack(alignment: .leading, spacing: 12) {
       if !state.query.isEmpty {
         MuseBubble(role: .user) { Text(state.query) }
+      }
+      // A trip turn typed on this page, live or restored from disk: its typed words as a bubble of
+      // their own, then its cards, above the answer they changed.
+      if let sessionId = state.sessionId {
+        TripTurnCards(surface: .results(sessionId: sessionId), pageQuery: state.query)
       }
       if let caption {
         Text(caption).lociCoordStyle().padding(.horizontal, 4).padding(.top, 4)

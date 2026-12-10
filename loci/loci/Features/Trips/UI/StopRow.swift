@@ -19,21 +19,9 @@ struct StopRow: View {
 
   private var savedDuration: Int { stop.hasDurationMinutes ? Int(stop.durationMinutes) : 60 }
 
-  private var ringColor: Color? {
-    switch highlight {
-    case .added: Color.lociSuccess
-    case .changed: Color.lociCoral
-    case nil: nil
-    }
-  }
+  private var ringColor: Color? { highlight?.ringColor }
 
-  private var highlightValue: String {
-    switch highlight {
-    case .added: TripEditCopy.addedByLoci
-    case .changed: TripEditCopy.changedByLoci
-    case nil: ""
-    }
-  }
+  private var highlightValue: String { highlight?.spoken ?? "" }
 
   var body: some View {
     HStack(alignment: .top, spacing: 12) {
@@ -69,6 +57,23 @@ struct StopRow: View {
         guard !Task.isCancelled else { return }
         onDuration(new)
       }
+    }
+  }
+}
+
+/// How a ringed stop looks and is spoken, on Overview and on the Day.
+extension StopHighlight {
+  var ringColor: Color {
+    switch self {
+    case .added: Color.lociSuccess
+    case .changed: Color.lociCoral
+    }
+  }
+
+  var spoken: String {
+    switch self {
+    case .added: TripEditCopy.addedByLoci
+    case .changed: TripEditCopy.changedByLoci
     }
   }
 }
