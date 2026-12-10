@@ -118,6 +118,8 @@ import Observation
       preferences: environment.preferences,
       outbox: environment.outbox,
       ledger: environment.ledger,
+      orders: environment.orders,
+      capability: environment.capability ?? .shared,
       accountID: environment.accountID
     )
     store.queue.onServerTrip = { [weak self] old, new in

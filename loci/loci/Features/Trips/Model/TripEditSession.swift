@@ -15,6 +15,10 @@ nonisolated struct TripEditClient: Sendable {
   var move: @Sendable (_ tripID: String, _ stopID: String, _ toDayID: String, _ toIndex: Int, _ version: Int64) async throws(TripRPCError) -> Trip
   var remove: @Sendable (_ tripID: String, _ stopID: String, _ version: Int64) async throws(TripRPCError) -> Trip
   var add: @Sendable (_ tripID: String, _ dayID: String, _ stop: Stop, _ afterStopID: String?, _ version: Int64) async throws(TripRPCError) -> Trip
+  /// SetStopLocked. A client made without one answers as a server that predates locks.
+  var lock: @Sendable (_ tripID: String, _ stopID: String, _ locked: Bool, _ version: Int64) async throws(TripRPCError) -> Trip = {
+    _, _, _, _ throws(TripRPCError) in throw TripRPCError(code: .unimplemented, message: "")
+  }
 
   static let live = TripEditClient(
     trip: { id throws(TripRPCError) in try await TripAPI.trip(id: id) },
@@ -28,6 +32,9 @@ nonisolated struct TripEditClient: Sendable {
     remove: { trip, stop, version throws(TripRPCError) in try await TripAPI.remove(tripID: trip, stopID: stop, baseVersion: version) },
     add: { trip, day, stop, after, version throws(TripRPCError) in
       try await TripAPI.add(tripID: trip, dayID: day, stop: stop, afterStopID: after, baseVersion: version)
+    },
+    lock: { trip, stop, locked, version throws(TripRPCError) in
+      try await TripAPI.setStopLocked(tripID: trip, stopID: stop, locked: locked, baseVersion: version)
     }
   )
 }
@@ -182,6 +189,15 @@ nonisolated extension TripAPI {
     request.orderedStopIds = stopIDs
     request.baseVersion = baseVersion
     return try await call("Could not reorder.", request) { await client.reorderStops(request: $0, headers: [:]) }
+  }
+
+  static func setStopLocked(tripID: String, stopID: String, locked: Bool, baseVersion: Int64) async throws(TripRPCError) -> Loci_Trip_TripDraft {
+    var request = Loci_Trip_SetStopLockedRequest()
+    request.tripID = tripID
+    request.stopID = stopID
+    request.locked = locked
+    request.baseVersion = baseVersion
+    return try await call("Could not lock the stop.", request) { await client.setStopLocked(request: $0, headers: [:]) }
   }
 
   static func move(tripID: String, stopID: String, toDayID: String, toIndex: Int, baseVersion: Int64) async throws(TripRPCError) -> Loci_Trip_TripDraft {

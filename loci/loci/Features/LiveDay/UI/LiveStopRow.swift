@@ -12,6 +12,8 @@ struct LiveStopActions {
   var days: [(id: String, title: String)] = []
   var moveToDay: ((String) -> Void)?
   var startHere: (() -> Void)?
+  /// Locks the stop in its place (true) or lets it go (false).
+  var lock: ((Bool) -> Void)?
 }
 
 /// One stop of the day: the leg that leads to it, its name, and its tick.
@@ -72,7 +74,7 @@ struct LiveStopRow: View {
           // Second to the name: it grows less, so it keeps to one line.
           .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
       }
-      Text(verbatim: stop.name)
+      name
         .font(.lociHeadline(16))
         .foregroundStyle(isFaded ? Color.lociMutedInk : Color.lociInk)
         .strikethrough(stop.status == .done, color: Color.lociMutedInk)
@@ -87,6 +89,14 @@ struct LiveStopRow: View {
         .font(.lociCaption(12))
       }
     }
+  }
+
+  /// The name, with a lock before it when the stop keeps its place. The lock
+  /// is part of the text, so it wraps with the name.
+  private var name: Text {
+    guard stop.isLocked, stop.status == .open else { return Text(verbatim: stop.name) }
+    let lock = Text(Image(systemName: "lock.fill")).font(.system(size: 12, weight: .semibold)).foregroundStyle(Color.lociMutedInk)
+    return Text("\(lock) \(stop.name)")
   }
 
   @ViewBuilder private var controls: some View {
@@ -131,6 +141,13 @@ struct LiveStopRow: View {
         Button("Skip", systemImage: "forward.end") { mark(.skipped) }
       }
     }
+    if let lock = actions.lock, stop.status == .open {
+      if stop.isLocked {
+        Button("Unlock its place", systemImage: "lock.open") { lock(false) }
+      } else {
+        Button("Lock its place", systemImage: "lock") { lock(true) }
+      }
+    }
     if let startHere = actions.startHere, stop.coordinate != nil {
       Button("Start the route here", systemImage: "flag", action: startHere)
     }
@@ -156,6 +173,9 @@ struct LiveStopRow: View {
         Button("Bring back") { mark(.open) }
       }
     }
+    if let lock = actions.lock, stop.status == .open {
+      Button(stop.isLocked ? LocalizedStringKey("Unlock its place") : "Lock its place") { lock(!stop.isLocked) }
+    }
     if let moveUp = actions.moveUp { Button("Move up", action: moveUp) }
     if let moveDown = actions.moveDown { Button("Move down", action: moveDown) }
     if let startHere = actions.startHere, stop.coordinate != nil { Button("Start the route here", action: startHere) }
@@ -168,7 +188,8 @@ struct LiveStopRow: View {
   // MARK: Words
 
   private var hasMenu: Bool {
-    actions.mark != nil || actions.remove != nil || actions.moveToDay != nil || (actions.startHere != nil && stop.coordinate != nil)
+    actions.mark != nil || actions.remove != nil || actions.moveToDay != nil || actions.lock != nil
+      || (actions.startHere != nil && stop.coordinate != nil)
   }
 
   private var isFaded: Bool { stop.status != .open || isBeingAdded }
@@ -225,7 +246,9 @@ struct LiveStopRow: View {
     switch stop.status {
     case .done: parts.append(String(localized: "done"))
     case .skipped: parts.append(String(localized: "skipped"))
-    case .open: if role == .next { parts.append(String(localized: "next stop")) }
+    case .open:
+      if role == .next { parts.append(String(localized: "next stop")) }
+      if stop.isLocked { parts.append(String(localized: "locked in place")) }
     }
     if let route = leg?.route {
       if let time = LiveDayFormat.spokenDuration(route.seconds, isEstimate: route.isEstimate) { parts.append(time) }

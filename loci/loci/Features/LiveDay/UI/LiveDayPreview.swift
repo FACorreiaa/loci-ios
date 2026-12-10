@@ -33,6 +33,12 @@ struct LiveDayPreview: View {
     case notAsked
     /// A trip that opens on Overview: its first day is a travel day.
     case overview
+    /// La Boqueria locked in its place.
+    case locked
+    /// Best order asked for: the saving shown, nothing changed yet.
+    case bestOrder
+    /// A point held on the map, waiting for its name.
+    case dropPin
 
     static var requested: Variant {
       let arguments = ProcessInfo.processInfo.arguments
@@ -90,7 +96,9 @@ struct LiveDayPreview: View {
     var initial =
       switch variant {
       case .low: LiveDayView.Initial(detent: .low)
-      case .high, .allDone, .readOnly, .offline: LiveDayView.Initial(detent: .high)
+      case .high, .allDone, .readOnly, .offline, .locked: LiveDayView.Initial(detent: .high)
+      case .bestOrder: LiveDayView.Initial(detent: .high, asksBestOrder: true)
+      case .dropPin: LiveDayView.Initial(heldPoint: LiveDayView.HeldPoint(latitude: 41.3870, longitude: 2.1700))
       case .startPicker: LiveDayView.Initial(showsStartPicker: true)
       case .selected: LiveDayView.Initial(selectedID: "bcn-1-0")
       default: LiveDayView.Initial()
@@ -150,6 +158,12 @@ struct LiveDayPreview: View {
       preferences: preferences,
       outbox: StopMarkOutbox(defaults: defaults),
       ledger: StopVisitLedger(defaults: defaults),
+      orders: previewOrders,
+      capability: {
+        let capability = StopOrderCapability()
+        capability.set(isOffline ? .unknown : .new)
+        return capability
+      }(),
       accountID: { "preview" },
       location: location,
       tripCache: nil,
@@ -199,6 +213,8 @@ struct LiveDayPreview: View {
         trip.days[0].stops[index].clearLatitude()
         trip.days[0].stops[index].clearLongitude()
       }
+    case .locked:
+      trip.days[0].stops[2].locked = true
     case .overview:
       trip.days[0].stops = []
       trip.days[0].travelDay = true
@@ -343,6 +359,9 @@ private actor PreviewTripServer {
           stop.id = name
           return TripOrder.adding(stop, dayID: day, afterStopID: after, to: trip)
         }
+      },
+      lock: { _, stop, locked, version throws(TripRPCError) in
+        try await self.save(version) { TripOrder.settingLocked(locked, stopID: stop, in: $0) }
       }
     )
   }
@@ -373,6 +392,52 @@ private actor PreviewTripServer {
     trip = change(trip)
     trip.version += 1
     return trip
+  }
+}
+
+/// SuggestStopOrder on the phone: every order of the stops free to move is
+/// tried, in straight lines, as the server would. Days here are short.
+private let previewOrders = StopOrderClient { request throws(TripRPCError) in
+  guard request.points.count >= 2 else { throw TripRPCError(code: .invalidArgument, message: "two points at least") }
+  try? await Task.sleep(for: .milliseconds(400))
+  return PreviewStopOrder.answer(request)
+}
+
+nonisolated private enum PreviewStopOrder {
+  static func answer(_ request: Loci_Trip_SuggestStopOrderRequest) -> Loci_Trip_SuggestStopOrderResponse {
+    let points = request.points
+    let free = points.indices.filter { points[$0].hasPosition && !points[$0].fixed }
+    var best = points
+    var bestLength = length(points, origin: request)
+    for order in permutations(free.map { points[$0] }) {
+      var candidate = points
+      for (slot, point) in zip(free, order) { candidate[slot] = point }
+      let candidateLength = length(candidate, origin: request)
+      if candidateLength < bestLength - 25 {
+        best = candidate
+        bestLength = candidateLength
+      }
+    }
+    var response = Loci_Trip_SuggestStopOrderResponse()
+    response.orderedIds = best.map(\.id)
+    response.beforeMeters = length(points, origin: request)
+    response.afterMeters = bestLength
+    return response
+  }
+
+  private static func length(_ points: [Loci_Trip_RoutePoint], origin request: Loci_Trip_SuggestStopOrderRequest) -> Double {
+    var path = points.filter(\.hasPosition).map { CLLocationCoordinate2D(latitude: $0.position.latitude, longitude: $0.position.longitude) }
+    if request.hasOrigin { path.insert(CLLocationCoordinate2D(latitude: request.origin.latitude, longitude: request.origin.longitude), at: 0) }
+    return zip(path, path.dropFirst()).reduce(0) { $0 + RouteEstimate.haversine($1.0, $1.1) }
+  }
+
+  private static func permutations<T>(_ items: [T]) -> [[T]] {
+    guard items.count > 1, items.count <= 6 else { return [items] }
+    return items.indices.flatMap { index in
+      var rest = items
+      let first = rest.remove(at: index)
+      return permutations(rest).map { [first] + $0 }
+    }
   }
 }
 
