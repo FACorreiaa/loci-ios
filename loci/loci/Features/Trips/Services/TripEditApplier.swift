@@ -186,7 +186,8 @@ extension TripEditModel {
 
   func applied(_ edit: TripEditModel) async {
     guard edit.state == .applied, let trip = edit.trip else { return }
-    // Ruling 3: a replay carries the trip as it was then; never overwrite a newer copy.
+    // Ruling 3: a replay carries the trip as it is now on the server (edit.go), which a later write here may
+    // still be ahead of; never overwrite a newer copy. After Undo or a hand edit its stops can differ from the card's.
     let cached = await cache.get(Loci_Trip_TripDraft.self, kind: .trip, id: edit.tripID)
     if cached.map({ trip.version >= $0.value.version }) ?? true {
       try? await cache.put(trip, kind: .trip, id: edit.tripID)

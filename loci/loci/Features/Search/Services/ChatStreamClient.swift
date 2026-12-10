@@ -7,7 +7,8 @@ import LociConnectProto
 /// Like web's `streamChatEvents` (loci-client/src/lib/streaming/chatStream.ts):
 /// if the stream fails as Unauthenticated before any event arrives, the token
 /// is refreshed once and the stream reopened. Other failures end the stream
-/// by throwing an `APIError`.
+/// by throwing an `APIError`; a trip-edit-capable stream may also throw a
+/// `TripStreamError` or a `SearchLimitError` (`streamError`).
 nonisolated struct ChatStreamClient: Sendable {
   var client: any Loci_Chat_ChatServiceClientInterface = Loci_Chat_ChatServiceClient(client: ConnectTransport.shared.protocolClient)
   var tokens: AuthTokenProvider = .shared

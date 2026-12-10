@@ -101,7 +101,8 @@ enum AnalyticsEvent: String {
   /// The day's next leg was handed to Apple Maps. Properties: mode. iOS only;
   /// Google's hand-off is `itinerary_google_link_opened` with surface "live_day".
   case liveDayAppleMapsOpened = "live_day_apple_maps_opened"
-  /// An AI edit went into a trip. Properties: added, changed, unresolved (counts only, no text). Same names as web.
+  /// An AI edit went into a trip. Properties: added, changed, unresolved (counts only, no text).
+  /// The four trip-edit names follow the web 4a plan; web has not shipped them yet.
   case tripEditApplied = "trip_edit_applied"
   /// That edit was undone, from its card or its toast. Properties: as `trip_edit_applied`.
   case tripEditUndone = "trip_edit_undone"
