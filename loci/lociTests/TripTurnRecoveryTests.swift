@@ -259,6 +259,29 @@ import Testing
     #expect(h.controller.state.hotels.count == 1 && h.captured.count == 1)  // the page put back; finish() did not run again
   }
 
+  @Test func anItineraryOtherThanThePagesIsNotTheAnswerWithoutANewReply() async throws {  // final review R1
+    // A handled trip turn writes no session message, so only a new reply says "ran as a search".
+    let touched = Self.touchedSession("s1")  // Porto, where the page holds Lisbon
+    var itinerary = Loci_Chat_StreamEvent()
+    itinerary.eventID = "e1"
+    itinerary.itinerary.cityResponse.generalCityData.city = "Lisbon"
+    let lisbon: [FakeChatStream.Step] = [
+      .event(Events.start("s1", domain: .itinerary)), .event(itinerary), .event(Events.complete("s1", id: "e2")),
+    ]
+    let h = ControllerHarness([lisbon, [Self.drop]], session: { _ in touched })
+    try await h.controller.start(query: "3 days in Lisbon", useDefaultProfile: false)
+    await h.controller.waitUntilIdle()
+    try #require(h.controller.state.itinerary?.generalCityData.city == "Lisbon")
+    let resultURL = h.store.directory.appending(path: "result-s1.bin")
+    let saved = try Data(contentsOf: resultURL)
+    try await h.controller.start(query: "add a cafe", sessionId: "s1", useDefaultProfile: false, surface: .results(sessionId: "s1"))
+    await h.controller.waitUntilIdle()
+    #expect(h.sessionReads == 1 && h.stream.requests.count == 2)
+    #expect(h.controller.tripTurn?.notice == .dropped(TripEditCopy.dropped))
+    #expect(try Data(contentsOf: resultURL) == saved)
+    #expect(h.controller.state.itinerary?.generalCityData.city == "Lisbon")  // the page put back
+  }
+
   @Test func searchInsteadDroppedInASessionPollsForItsSearch() async throws {  // review (i): Try again would charge twice
     let reads = ReadCount()
     let h = ControllerHarness(

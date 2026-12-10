@@ -813,9 +813,8 @@ extension SearchSessionController {
   /// session has a result newer than the start. Otherwise Try again. Never re-sent.
   private func endBeforeAnyEvent(_ generation: Int) async {
     if let envelope, let sessionId = envelope.sessionId {
-      let held = prior?.itinerary
       let started = envelope.startedAt
-      if await checkServer(sessionId: sessionId, since: started, isNew: { Self.answersSince(started, $0, held: held) }) { return }
+      if await checkServer(sessionId: sessionId, since: started, isNew: { Self.answersSince(started, $0) }) { return }
       // False also when stopped or replaced during the read: that run is not this one to settle.
       guard isCurrent(generation) else { return }
     }
@@ -854,14 +853,11 @@ extension SearchSessionController {
     return true
   }
 
-  /// A result of this request's own: a reply posted at or after the start (no slack), or an itinerary
-  /// other than the one the page held. `updated_at` is not enough: watch runs, confirmed cards,
-  /// EndSession and other devices move it. With no itinerary held, only the reply counts.
-  nonisolated static func answersSince(_ started: Date, _ session: Loci_Chat_ChatSession, held: Loci_Chat_AiCityResponse?) -> Bool {
-    let replied = session.conversationHistory.contains {
-      $0.role == .assistant && $0.origin != .proactive && $0.timestamp.date >= started
-    }
-    return replied || held.map { $0 != session.currentItinerary } == true
+  /// A result of this request's own: a non-proactive reply posted at or after the start (no slack). A handled
+  /// trip turn writes no session message, so only a reply means it ran as a search. `updated_at` is not
+  /// enough: watch runs, confirmed cards, EndSession and other devices move it.
+  nonisolated static func answersSince(_ started: Date, _ session: Loci_Chat_ChatSession) -> Bool {
+    session.conversationHistory.contains { $0.role == .assistant && $0.origin != .proactive && $0.timestamp.date >= started }
   }
 
   /// Settles the turn showing `notice`, or none.
