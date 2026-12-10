@@ -7,7 +7,7 @@ the second version on (fastlane skips it for the first).
 ## Unreleased
 
 ### Trips
-- "Add X and Y to my latest saved itinerary" in Discover, Ask Loci, a results follow-up or the planner edits the trip instead of searching, with Undo, "Search instead", a trip picker, highlighted stops and the edits listed in Recents
+- AI trip edits: add places by chat, with Undo, Search instead and highlighted stops; edits show in Recents
 
 ## 1.0 (resubmitted 2026-10-20)
 
