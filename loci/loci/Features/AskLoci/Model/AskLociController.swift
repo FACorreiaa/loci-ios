@@ -35,13 +35,17 @@ final class AskLociController {
   @ObservationIgnored private var inflight: Task<Void, Never>?
   @ObservationIgnored private var nextID = 1
   @ObservationIgnored private var coordinate: CLLocationCoordinate2D?
+  /// Writes an applied edit into the app. Outside the reducer, which stays pure.
+  @ObservationIgnored private let applied: @MainActor (TripEditModel) async -> Void
 
   init(
     service: AskLociService = ConnectAskLociService(),
     speaker: AskLociSpeaking = AskLociSpeaker(),
     dictation: DictationController = DictationController(stopsOnSilence: true),
-    context: (@MainActor () -> Loci_Assistant_ClientContext)? = nil
+    context: (@MainActor () -> Loci_Assistant_ClientContext)? = nil,
+    applied: @escaping @MainActor (TripEditModel) async -> Void = { await TripEditApplier.live.applied($0) }
   ) {
+    self.applied = applied
     self.service = service
     self.speaker = speaker
     self.dictation = dictation
@@ -156,6 +160,9 @@ final class AskLociController {
           conversationID = done.conversationID
         }
         update(id) { $0.apply(event) }
+        if case let .tripEdited(payload) = event.event {
+          await applied(TripEditModel(payload, message: "", key: "\(payload.tripID):\(payload.appliedVersion)"))
+        }
       }
       guard !Task.isCancelled else { return }
       speak(chunker.flush())
@@ -197,9 +204,18 @@ final class AskLociController {
       let response = try await service.confirm(proposalID: id, option: option)
       cardStates[id] = .applied
       changes += 1
-      update(turnID) { $0.settleCard(id, note: response.confirmation.isEmpty ? "Done." : response.confirmation) }
+      let fallback = isReplacePlan(card: id, turn: turnID) ? TripEditCopy.planReplaced : "Done."
+      update(turnID) { $0.settleCard(id, note: response.confirmation.isEmpty ? fallback : response.confirmation) }
     } catch {
-      cardStates[id] = .failed(error.userMessage)
+      cardStates[id] = error.kind == .limit ? .limited(error.message) : .failed(error.userMessage)
+    }
+  }
+
+  private func isReplacePlan(card id: String, turn turnID: Int) -> Bool {
+    guard let turn = turns.first(where: { $0.id == turnID }) else { return false }
+    return turn.cards.contains { card in
+      if case let .trip(proposal, _) = card, proposal.id == id, case .replacePlan = proposal.action.kind { return true }
+      return false
     }
   }
 
@@ -221,6 +237,7 @@ final class AskLociController {
     var request = Loci_Assistant_AskAssistantRequest()
     if let conversationID { request.conversationID = conversationID }
     request.text = text
+    request.capabilities = [.tripEdit]
     request.inputMode = voice ? .voice : .typed
     request.context = contextOverride?() ?? liveContext()
     return request

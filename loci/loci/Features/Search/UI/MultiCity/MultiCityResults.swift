@@ -3,7 +3,8 @@ import SwiftUI
 
 /// A search's results. One city is ResultsPage as it always was; several are
 /// a city picker over each city's own ResultsPage, with "All days" showing
-/// every city in turn and the travel between them.
+/// every city in turn and the travel between them. A trip turn typed on the
+/// page draws its cards above this, in `SearchTranscript`.
 struct MultiCityResults: View {
   let state: SearchState
   var onRerun: (String) -> Void = { _ in }

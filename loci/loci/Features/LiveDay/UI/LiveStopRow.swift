@@ -25,6 +25,8 @@ struct LiveStopRow: View {
   var isSelected = false
   /// Still on its way to the server: shown, not yet touchable.
   var isBeingAdded = false
+  /// A ring for a stop an AI edit added or changed (`TripEditHighlights`).
+  var highlight: StopHighlight?
   let actions: LiveStopActions
 
   @Environment(\.dynamicTypeSize) private var typeSize
@@ -54,6 +56,11 @@ struct LiveStopRow: View {
       }
     }
     .padding(.vertical, 4)
+    .overlay {
+      if let highlight {
+        RoundedRectangle(cornerRadius: LociTheme.cornerRadius).strokeBorder(highlight.ringColor, lineWidth: 2).padding(-4)
+      }
+    }
     .contentShape(Rectangle())
     .onTapGesture(perform: actions.select)
     .opacity(isBeingAdded ? 0.55 : 1)
@@ -232,6 +239,7 @@ struct LiveStopRow: View {
       parts.append(LiveDayFormat.distance(route.meters))
     }
     if let note { parts.append(note) }
+    if let highlight { parts.append(highlight.spoken) }
     return parts.joined(separator: ", ")
   }
 }

@@ -6,7 +6,8 @@ import Observation
 /// changes until the traveller taps; the server applies a proposal once,
 /// against the trip version the card was shown with.
 @MainActor @Observable final class TripActionsModel {
-  enum CardState: Equatable { case ready, applying, failed(String), applied, dismissed }
+  /// `limited`: a refused re-plan. The card stays, with the plans link, and can be tried again.
+  enum CardState: Equatable { case ready, applying, failed(String), limited(String), applied, dismissed }
 
   private(set) var states: [String: CardState] = [:]
   /// Set when a card met a stale trip: the sheet reloads the trip's version.
@@ -56,7 +57,7 @@ import Observation
       states[proposal.id] = .applied
       return response.hasTrip ? response.trip : nil
     } catch {
-      states[proposal.id] = .failed(error.userMessage)
+      states[proposal.id] = error.kind == .limit ? .limited(error.message) : .failed(error.userMessage)
       if error.kind == .stale { needsReload = true }
       return nil
     }

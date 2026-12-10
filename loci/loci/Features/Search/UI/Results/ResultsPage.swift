@@ -262,6 +262,8 @@ struct ResultsPage: View {
     .task(id: tripKey) { await loadTrip() }
     .task(id: transportKey) { await loadTransport() }
     .onChange(of: scenePhase) { _, phase in refreshTrip(phase) }
+    // An edit Loci made from the box above: the itinerary under its card shows it.
+    .onChange(of: AskLociController.shared.changes) { refreshTrip(.active) }
     .errorAlert(notice)
     .sheet(item: $eatingNear) { eatSheet($0, derived) }
     .sheet(item: $searchingFor) { searchSheet($0) }

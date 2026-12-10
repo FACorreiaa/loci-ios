@@ -13,6 +13,8 @@ struct SearchComposer: View {
   var latitude: Double?
   var longitude: Double?
   var sessionId: String?
+  /// Where a trip edit typed here is drawn when there is no session. With one, the results page draws it.
+  var tripSurface: TripTurnSurface = .discover
   var useDefaultProfile = true
   /// `.muse` draws the field as the Muse chat composer (musePill fill, radius 24). Behaviour is the same.
   var style: Style = .standard
@@ -42,8 +44,72 @@ struct SearchComposer: View {
   private var isDictating: Bool { dictation.state != .idle }
   private var canSend: Bool { !isDictating && !text.trimmingCharacters(in: .whitespaces).isEmpty }
   private var fieldRadius: CGFloat { style == .muse ? LociTheme.Muse.bubbleRadius : LociTheme.cornerRadius }
+  private var surface: TripTurnSurface { Self.surface(sessionId: sessionId, tripSurface: tripSurface) }
+  /// A results page draws its turn in the transcript; a panel draws it above the field.
+  private var showsTurn: Bool { sessionId == nil && TripTurnCards.turn(controller.tripTurn, for: surface) != nil }
+  /// The panel sits in a bottom inset on the Ask Loci tab: past this a pick list and its proposals scroll,
+  /// so the field stays on screen at the largest text sizes.
+  private static let panelMaxHeight: CGFloat = 360
+
+  /// `.results(sessionId:)` when the composer continues a session, else the host's own surface.
+  nonisolated static func surface(sessionId: String?, tripSurface: TripTurnSurface) -> TripTurnSurface {
+    sessionId.map { .results(sessionId: $0) } ?? tripSurface
+  }
+
+  /// The next value of `awaitingStart`, given the last thing that happened to the composer.
+  /// `continued`: a tap on the cards sent a request (Search instead, Try again, a pick).
+  nonisolated enum StartWait: Equatable, Sendable { case sent, continued, started, stoppedStreaming, failedToStart }
+
+  /// Waiting from a send or a continued turn until the search's page is pushed. A turn that ends
+  /// without a start (a handled edit) stops the wait, so a later, unrelated start pushes nothing.
+  /// The last thing that happened decides alone.
+  nonisolated static func awaitsStart(after change: StartWait) -> Bool {
+    switch change {
+    case .sent, .continued: true
+    case .started, .stoppedStreaming, .failedToStart: false
+    }
+  }
 
   var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      if showsTurn { turnPanel }
+      field
+    }
+    .onChange(of: focusRequest) { isFocused = true }
+    .onChange(of: isFocused) { _, focused in onFocusChange(focused) }
+    .onChange(of: seed?.wrappedValue) { _, value in
+      guard let value, !value.isEmpty else { return }
+      text = value
+      seed?.wrappedValue = ""
+    }
+    .onChange(of: controller.startedLink) { _, link in
+      guard awaitingStart, let link else { return }
+      awaitingStart = Self.awaitsStart(after: .started)
+      onStarted(link)
+    }
+    // A handled trip turn ends without a start: a later, unrelated one must not push a page.
+    .onChange(of: controller.state.isActive) { _, active in
+      if !active { awaitingStart = Self.awaitsStart(after: .stoppedStreaming) }
+    }
+    .confirmationDialog("A search is still running. Replace it?", isPresented: $confirmReplace, titleVisibility: .visible) {
+      Button("Start the new search", role: .destructive) { start() }
+    }
+    .alert("Create a travel profile first", isPresented: $needsProfile) {
+      Button("Not now", role: .cancel) {}
+      Button("Create a profile") { showProfiles = true }
+    } message: {
+      Text("Searches use your default travel profile. Add one in Settings › Travel profiles.")
+    }
+    .sheet(isPresented: $showProfiles) { NavigationStack { TravelProfilesView() } }
+    .onChange(of: isStreaming) { _, streaming in if streaming { dictation.cancel() } }
+    .onDisappear { dictation.cancel() }
+    .sheet(isPresented: $showStopBuilder) {
+      StopBuilderSheet { stops, suggestOrder in start(stops: stops, suggestOrder: suggestOrder) }
+    }
+    .errorAlert($error)
+  }
+
+  private var field: some View {
     HStack(alignment: .bottom, spacing: 8) {
       if style == .standard, !isStreaming, !isDictating {
         Button("Several cities", systemImage: "point.topleft.down.to.point.bottomright.curvepath") { showStopBuilder = true }
@@ -92,34 +158,20 @@ struct SearchComposer: View {
           .opacity(canSend ? 1 : 0.4)
       }
     }
-    .onChange(of: focusRequest) { isFocused = true }
-    .onChange(of: isFocused) { _, focused in onFocusChange(focused) }
-    .onChange(of: seed?.wrappedValue) { _, value in
-      guard let value, !value.isEmpty else { return }
-      text = value
-      seed?.wrappedValue = ""
+  }
+
+  /// The cards at their own height, scrolling only once they outgrow the panel.
+  private var turnPanel: some View {
+    ViewThatFits(in: .vertical) {
+      cards
+      ScrollView { cards }.scrollBounceBehavior(.basedOnSize)
     }
-    .onChange(of: controller.startedLink) { _, link in
-      guard awaitingStart, let link else { return }
-      awaitingStart = false
-      onStarted(link)
-    }
-    .confirmationDialog("A search is still running. Replace it?", isPresented: $confirmReplace, titleVisibility: .visible) {
-      Button("Start the new search", role: .destructive) { start() }
-    }
-    .alert("Create a travel profile first", isPresented: $needsProfile) {
-      Button("Not now", role: .cancel) {}
-      Button("Create a profile") { showProfiles = true }
-    } message: {
-      Text("Searches use your default travel profile. Add one in Settings › Travel profiles.")
-    }
-    .sheet(isPresented: $showProfiles) { NavigationStack { TravelProfilesView() } }
-    .onChange(of: isStreaming) { _, streaming in if streaming { dictation.cancel() } }
-    .onDisappear { dictation.cancel() }
-    .sheet(isPresented: $showStopBuilder) {
-      StopBuilderSheet { stops, suggestOrder in start(stops: stops, suggestOrder: suggestOrder) }
-    }
-    .errorAlert($error)
+    .frame(maxHeight: Self.panelMaxHeight)
+  }
+
+  private var cards: some View {
+    // Search instead, Try again or a pick: the request may start a search, whose page this composer pushes.
+    TripTurnCards(surface: surface, onSearchStarted: { awaitingStart = Self.awaitsStart(after: .continued) })
   }
 
   @ViewBuilder private var micButton: some View {
@@ -175,7 +227,7 @@ struct SearchComposer: View {
   private func start(stops: [StopInput] = [], suggestOrder: Bool = false) {
     let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
     let query = stops.count >= 2 && typed.isEmpty ? "trip" : text
-    awaitingStart = true
+    awaitingStart = Self.awaitsStart(after: .sent)
     Task {
       do {
         try await controller.start(
@@ -186,14 +238,17 @@ struct SearchComposer: View {
           sessionId: stops.count >= 2 ? nil : sessionId,
           useDefaultProfile: useDefaultProfile,
           stops: stops,
-          suggestOrder: suggestOrder
+          suggestOrder: suggestOrder,
+          surface: surface
         )
+        // Again once started: an older search that ended while the profile loaded must not have cleared the wait.
+        awaitingStart = Self.awaitsStart(after: .sent)
         text = ""
       } catch SearchSessionController.StartError.noDefaultProfile {
-        awaitingStart = false
+        awaitingStart = Self.awaitsStart(after: .failedToStart)
         needsProfile = true
       } catch {
-        awaitingStart = false
+        awaitingStart = Self.awaitsStart(after: .failedToStart)
         self.error = error.userMessage
       }
     }

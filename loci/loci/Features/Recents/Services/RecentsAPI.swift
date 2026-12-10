@@ -14,14 +14,21 @@ nonisolated enum RecentsAPI {
   /// filter that narrows by type only is rejected. `sortBy`/`sortOrder` are sent
   /// because older servers reject them empty.
   static func interactionHistory(userId: String, limit: Int) async throws -> ActivityPage {
+    let request = historyRequest(userId: userId, limit: limit)
+    let response = try await rpc("Could not load your activity.", request) { await client.getInteractionHistory(request: $0, headers: [:]) }
+    return ActivityFeed.page(response, limit: limit)
+  }
+
+  /// The feed's request. `includeTripEdits` asks for the "Edited <trip>" rows, which the server leaves out otherwise.
+  static func historyRequest(userId: String, limit: Int) -> Loci_Recents_GetInteractionHistoryRequest {
     var request = Loci_Recents_GetInteractionHistoryRequest()
     request.userID = userId
     request.limit = Int32(limit)
     request.offset = 0
     request.sortBy = "date"
     request.sortOrder = "desc"
-    let response = try await rpc("Could not load your activity.", request) { await client.getInteractionHistory(request: $0, headers: [:]) }
-    return ActivityFeed.page(response, limit: limit)
+    request.includeTripEdits = true
+    return request
   }
 
   /// web: fetchRecentInteractions(50) with `groupByCity: true`, for the Cities view.

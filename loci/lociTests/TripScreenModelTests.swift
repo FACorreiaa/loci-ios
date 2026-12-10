@@ -48,7 +48,8 @@ import Testing
     opensOn tab: TripScreenModel.Tab? = nil,
     dayID: String? = nil,
     suggestions: Int? = nil,
-    synced: Synced? = nil
+    synced: Synced? = nil,
+    highlights: TripEditHighlights? = nil
   ) async -> Rig {
     let suite = UserDefaults(suiteName: "trip-screen-\(UUID().uuidString)") ?? .standard
     let root = FileManager.default.temporaryDirectory.appending(path: "trip-screen-\(UUID().uuidString)")
@@ -72,7 +73,7 @@ import Testing
       suggestions: { _ in suggestions },
       syncLists: { old, new in if old.hasSavedAt != new.hasSavedAt { synced?.flips += 1 } }
     )
-    let model = TripScreenModel(tripID: trip.id, opensOn: tab, dayID: dayID, environment: environment)
+    let model = TripScreenModel(tripID: trip.id, opensOn: tab, dayID: dayID, environment: environment, highlights: highlights ?? Self.noEdit())
     return Rig(model: model, server: server, marks: marks, loader: loader, cache: cache)
   }
 
@@ -323,6 +324,47 @@ import Testing
     await rig.model.load()
     #expect(rig.model.overviewTitle == "Overview")
     #expect(rig.model.overviewSpoken == "Overview")
+  }
+
+  // MARK: An AI edit's stops (Task 13)
+
+  /// No AI edit waiting, and never the app's own `.shared`.
+  private static func noEdit() -> TripEditHighlights { TripEditHighlights(sleep: { try? await Task.sleep(for: $0) }) }
+
+  /// "b", on day 1, just added by an AI edit.
+  private func waitingEdit() -> TripEditHighlights {
+    let highlights = TripEditHighlights(sleep: { try? await Task.sleep(for: $0) })
+    highlights.set(tripID: "t1", added: ["b"], changed: [], version: 1)
+    return highlights
+  }
+
+  @Test func opensOnOverviewWhenAnEditsStopsAreWaiting() async {
+    let edited = await rig(twoDays(), highlights: waitingEdit())
+    await edited.model.load()
+    #expect(edited.model.tab == .overview)  // where the rings and the scroll are
+    #expect(edited.model.store != nil)  // the Day is a tap away
+    let plain = await rig(twoDays())
+    await plain.model.load()
+    #expect(plain.model.tab == .day)
+  }
+
+  @Test func aNamedDayStillWinsOverHighlights() async throws {
+    let named = await rig(twoDays(["a", "b"], ["c"]), dayID: "d2", highlights: waitingEdit())
+    await named.model.load()
+    #expect(named.model.tab == .day)
+    #expect(try #require(named.model.store).dayID == "d2")
+    let asked = await rig(twoDays(), opensOn: .day, highlights: waitingEdit())
+    await asked.model.load()
+    #expect(asked.model.tab == .day)
+  }
+
+  @Test func onTheTripsLiveDayAnEditKeepsTodaysDay() async throws {  // final review M8: the Day draws the rings too
+    var today = Fixtures.day("d2", [Fixtures.stop("c")], number: 2)
+    today.date = Google_Protobuf_Timestamp(date: try #require(DayTimeline.utcMidnight(ofDayContaining: Date())))
+    let live = await rig(Fixtures.trip([Fixtures.day("d1", [Fixtures.stop("a"), Fixtures.stop("b")]), today]), highlights: waitingEdit())
+    await live.model.load()
+    #expect(live.model.tab == .day)
+    #expect(try #require(live.model.store).dayID == "d2")  // today's, not the first day with stops
   }
 
   @Test func aLinkAboutASuggestionOpensOnOverview() async {
