@@ -116,6 +116,8 @@ enum DesignPreview: String {
   case gastronomy
   /// Walking a day stop by stop: four stops in Lisbon's Baixa. Starts a real
   /// walk from the simulator's location (set it with `simctl location`).
+  /// `-walkDayVariant trip` walks it as a trip day the traveller owns: the
+  /// first stop already done, and "Done?" offered on arrival.
   case walkDay
   /// Community boards: two boards, three posts (one with a place attached), as an admin.
   case boards
@@ -279,7 +281,7 @@ enum DesignPreview: String {
     case .tripSetup: TripSetupPreview()
     case .compare: NavigationStack { CompareView(preview: .previewPorto, origin: "Porto", candidates: ["Évora", "Beja"]) }
     case .gastronomy: NavigationStack { GastronomyView(store: GastronomyStore(service: PreviewGastronomyService()), city: "Porto") }
-    case .walkDay: NavigationStack { WalkDayView(day: .previewBaixa) }
+    case .walkDay: NavigationStack { WalkDayView(day: .previewBaixa, ticks: WalkDay.previewTicks) }
     case .boards:
       NavigationStack { BoardsHomeView(store: BoardsFeedStore(service: PreviewBoardsService(), myID: { "u-ana" })).appRouteDestinations() }
     case .boardsPost:
@@ -992,6 +994,16 @@ private struct ClaimFormPreview: View {
 }
 
 extension WalkDay {
+  /// Ticks kept in memory for `-walkDayVariant trip`, with the first stop
+  /// done. No account, so the walk is never brought back on a later launch.
+  static var previewTicks: WalkTicks? {
+    let arguments = ProcessInfo.processInfo.arguments
+    guard let index = arguments.firstIndex(of: "-walkDayVariant"), arguments.indices.contains(index + 1), arguments[index + 1] == "trip"
+    else { return nil }
+    let trip = PreviewWalkTrip(done: [previewBaixa.stops[0].id])
+    return WalkTicks(tripID: "preview", dayID: "baixa", accountID: "", status: { trip.statuses[$0] ?? .open }, mark: { trip.statuses[$0] = $1 })
+  }
+
   /// Praça do Comércio → Rua Augusta arch → Santa Justa lift → Rossio.
   static var previewBaixa: WalkDay {
     func stop(_ name: String, _ lat: Double, _ lon: Double) -> WalkStop {
@@ -1012,4 +1024,11 @@ extension WalkDay {
       withoutLocation: 1
     )
   }
+}
+
+/// The stops of `WalkDay.previewTicks`.
+private final class PreviewWalkTrip {
+  var statuses: [String: LiveStopStatus]
+
+  init(done: [String]) { statuses = Dictionary(uniqueKeysWithValues: done.map { ($0, .done) }) }
 }

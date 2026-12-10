@@ -6,6 +6,9 @@ import SwiftUI
 /// walker, a camera that follows, and a pause at each stop.
 struct WalkDayView: View {
   let day: WalkDay
+  /// The trip's ticks, for a day the traveller owns: the walk starts at the
+  /// next open stop and offers "Done?" on arrival.
+  var ticks: WalkTicks?
   private let walk = StopWalk.shared
   @State private var camera: MapCameraPosition = .userLocation(fallback: .automatic)
   @State private var following = true
@@ -109,7 +112,7 @@ struct WalkDayView: View {
     defer { starting = false }
     do {
       let here = try await CurrentLocation.fetch()
-      await walk.start(day, from: here)
+      await walk.start(day, from: here, ticks: ticks)
     } catch CurrentLocation.Failure.denied {
       error = "Allow location in Settings to walk this day"
     } catch {

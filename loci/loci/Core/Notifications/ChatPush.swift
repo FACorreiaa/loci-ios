@@ -19,6 +19,9 @@ nonisolated enum NotificationCategory {
   /// The local "Were you at X?" from opt-in visit logging (VisitPrompt). Yes
   /// records the visit without opening the app.
   static let lociVisit = "loci_visit"
+  /// The local "You're at X. Done?" from a walk on a trip day (WalkStopPrompt).
+  /// Done ticks the stop without opening the app.
+  static let lociWalkStop = "loci_walk_stop"
 
   /// Everything registered with `setNotificationCategories`. The search-finished
   /// push and the other local notifications carry no category and need none.
@@ -41,7 +44,7 @@ nonisolated enum NotificationCategory {
       intentIdentifiers: [],
       options: []
     )
-    return Set(plain + [rate, visit])
+    return Set(plain + [rate, visit, WalkStopPrompt.category])
   }
 }
 
