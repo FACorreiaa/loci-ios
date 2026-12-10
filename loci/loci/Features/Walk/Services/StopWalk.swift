@@ -47,7 +47,12 @@ import UserNotifications
   /// on the trip and are not offered again on this walk.
   private var leftOpen: Set<Int> = []
   private var rule = ArrivalRule()
+  /// The fix that reached the stop on offer, for its visit once it is Done.
+  private var arrivalFix: CLLocation?
   private let sessions: WalkSessionStore
+
+  /// A fix older than this, kept from an earlier walk, is dropped at a start.
+  static let staleFix: TimeInterval = 120
 
   /// Off in tests: no pedometer, location loop, Live Activity or notifications.
   let live: Bool
@@ -66,7 +71,14 @@ import UserNotifications
     self.sessions = sessions
     if live {
       navigator.onArrive = { [weak self] place, location in
-        ProgressReporter.arrived(SpotVisit(place, tripID: self?.day?.tripID), location: location)
+        guard let self else { return }
+        // On a trip walk arriving is only an offer: the visit is filed once
+        // the traveller says Done (`answer`), never for a "not yet".
+        guard ticks == nil else {
+          arrivalFix = location
+          return
+        }
+        ProgressReporter.arrived(SpotVisit(place, tripID: day?.tripID), location: location)
       }
     }
   }
@@ -83,9 +95,13 @@ import UserNotifications
   /// nor, on a trip walk, a stop walked away from without an answer.
   var upcoming: Int? { Self.nextIndex(after: index, count: stops.count, settled: settled) }
 
-  private var settled: Set<Int> { visited.union(skipped).union(ticks == nil ? [] : leftOpen) }
+  private var settled: Set<Int> {
+    guard let ticks else { return visited.union(skipped) }
+    // A stop the trip no longer has is settled too: there is nothing to walk to.
+    let gone = Set(stops.indices.filter { ticks.status(stops[$0].id) == nil })
+    return visited.union(skipped).union(leftOpen).union(gone)
+  }
 
-  /// A stop the trip no longer has counts as settled: there is nothing to walk to.
   private func indices(with status: LiveStopStatus, in ticks: WalkTicks) -> Set<Int> {
     Set(stops.indices.filter { ticks.status(stops[$0].id) == status })
   }
@@ -105,6 +121,8 @@ import UserNotifications
     await end()
     let current = generation
     guard !day.stops.isEmpty else { return }
+    // A fix kept from an earlier walk says nothing about where this one starts.
+    if let kept = location, now.timeIntervalSince(kept.timestamp) > Self.staleFix { location = nil }
     self.day = day
     self.ticks = ticks
     origin = here
@@ -152,12 +170,30 @@ import UserNotifications
     withdrawArrival(offered)
     if done {
       await ticks?.mark(offered, .done)
+      fileVisit(stops[i])
     } else {
       leftOpen.insert(i)
     }
     guard phase != .idle else { return }
     await arrived()
     refreshActivity(force: true)
+  }
+
+  /// The visit a Done stands for. After the tick, so that a server which filed
+  /// it with the tick (`StopVisitLedger`) is not sent RecordVisit as well; an
+  /// older server still is.
+  private func fileVisit(_ stop: WalkStop) {
+    let fix = arrivalFix ?? location
+    arrivalFix = nil
+    guard live, let ticks else { return }
+    ProgressReporter.arrived(SpotVisit(stop.poi, tripID: ticks.tripID), location: fix)
+  }
+
+  /// A walk already running on this trip, reached again from its day screen:
+  /// it reads the ticks of the screen now showing, not of the one it began on.
+  func adopt(_ ticks: WalkTicks?) {
+    guard phase != .idle, let ticks, self.ticks?.tripID == ticks.tripID else { return }
+    self.ticks = ticks
   }
 
   /// Done from the arrival notification, when this walk is the one that
@@ -230,6 +266,7 @@ import UserNotifications
     reached = []
     passed = []
     leftOpen = []
+    arrivalFix = nil
     rule.reset()
     origin = location?.coordinate
   }

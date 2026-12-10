@@ -269,6 +269,27 @@ private let start = CLLocationCoordinate2D(latitude: 41.1460, longitude: -8.6100
     #expect(walk.upcoming == 2)
   }
 
+  /// A stop removed from the trip meanwhile is not walked to.
+  @Test func aStopTheTripNoLongerHasIsPassedOver() async {
+    let trip = Trip()
+    let walk = walk()
+    await walk.start(day, from: start, ticks: trip.ticks())
+    trip.statuses["B"] = nil
+    await arrive(walk, at: 0)
+    #expect(walk.upcoming == 2)
+  }
+
+  /// Back on a walk from a day screen opened anew: its ticks are the ones read.
+  @Test func aRunningWalkTakesTheTicksOfTheScreenShowingIt() async {
+    let first = Trip()
+    let walk = walk()
+    await walk.start(day, from: start, ticks: first.ticks())
+    let second = Trip()
+    second.statuses["B"] = .done
+    walk.adopt(second.ticks())
+    #expect(walk.visited == [1])
+  }
+
   @Test func doneFromTheNotificationAnswersTheOffer() async {
     let trip = Trip()
     let walk = walk()
@@ -325,7 +346,9 @@ struct WalkSessionStoreTests {
     #expect(store.fresh(accountID: "u2") == nil)
     #expect(store.stored() == nil)
     store.save(session)
+    // No account yet (a locked phone, a launch still loading): nothing is decided.
     #expect(store.fresh(accountID: "") == nil)
+    #expect(store.stored() == session)
   }
 
   @Test func anOldWalkIsOver() {
@@ -393,6 +416,7 @@ struct WalkSessionStoreTests {
     #expect(outbox.all().isEmpty)
   }
 
+  /// Kept for its own account, which may simply not be readable yet; never sent for another.
   @Test func doneSendsNothingForAnotherAccount() async {
     let marks = FakeMarks()
     let outbox = StopMarkOutbox(defaults: defaults())
@@ -405,7 +429,8 @@ struct WalkSessionStoreTests {
       client: marks.client
     )
     #expect(await marks.sent.isEmpty)
-    #expect(outbox.all().isEmpty)
+    #expect(outbox.marks(accountID: "u2", tripID: "t").isEmpty)
+    #expect(outbox.marks(accountID: "u1", tripID: "t").map(\.stopID) == ["A"])
   }
 
   /// Offline: kept, and the day screen sends it when it next opens.
@@ -439,5 +464,20 @@ struct WalkSessionStoreTests {
     await walk.start(day, from: b, ticks: trip.ticks())
     #expect(walk.offer == "B")
     #expect(trip.marks.isEmpty)
+  }
+
+  /// A fix kept from a walk long ended is not where this one starts.
+  @Test func aFixFromAnEarlierWalkDoesNotCount() async {
+    let navigator = WalkNavigator(directions: { from, to in
+      WalkNavigator.Leg(coordinates: [from, to], meters: WalkingRoute.distance(from, to), expectedTravelTime: 120)
+    })
+    let walk = StopWalk(navigator: navigator, live: false, sessions: WalkSessionStore(defaults: defaults()))
+    let trip = Trip()
+    trip.statuses["A"] = .done
+    let b = day.stops[1].coordinate
+    await walk.ingest(fix(b.latitude, b.longitude, at: Date().addingTimeInterval(-600)))
+    await walk.start(day, from: start, ticks: trip.ticks())
+    #expect(walk.offer == nil)
+    #expect(walk.phase == .walking)
   }
 }

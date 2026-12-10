@@ -107,6 +107,7 @@ struct WalkDayView: View {
 
   /// Reattach to this day's walk if it is already running; otherwise start it.
   private func begin() async {
+    if walk.isWalking(key: day.id) { walk.adopt(ticks) }
     guard !walk.isWalking(key: day.id), !starting else { return }
     starting = true
     defer { starting = false }

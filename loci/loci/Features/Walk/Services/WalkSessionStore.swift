@@ -38,9 +38,10 @@ nonisolated struct WalkSessionStore: @unchecked Sendable {
   /// The walk to bring back for this account, if one was cut off lately and
   /// on this same day. Another account's, or an old one, is dropped.
   func fresh(accountID: String, now: Date = Date(), calendar: Calendar = .current) -> WalkSession? {
-    guard let session = stored() else { return nil }
+    // No account yet (still loading, or a locked phone): nothing is decided.
+    guard let session = stored(), !accountID.isEmpty else { return nil }
     let isFresh =
-      !accountID.isEmpty && session.accountID == accountID
+      session.accountID == accountID
       && now.timeIntervalSince(session.touchedAt) < Self.keep
       && calendar.isDate(session.touchedAt, inSameDayAs: now)
     guard isFresh else {
@@ -67,7 +68,7 @@ enum WalkResume {
     sessions: WalkSessionStore = WalkSessionStore(),
     accountID: String = AuthSessionManager.shared.currentUserID ?? ""
   ) {
-    guard !hasLooked else { return }
+    guard !hasLooked, !accountID.isEmpty else { return }
     hasLooked = true
     guard walk.phase == .idle, let session = sessions.fresh(accountID: accountID) else { return }
     AppRouter.shared.open(.trip(id: session.tripID))

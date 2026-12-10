@@ -83,7 +83,8 @@ import UserNotifications
     return StopMark.Fix(location)
   }
 
-  /// Done ticks the stop, for the account that walked it and no other. A tap
+  /// Done ticks the stop, for the account that walked it and no other: kept,
+  /// and sent now when that account is signed in. A tap
   /// opens the trip. Returns once the tick is sent or kept, because an app
   /// woken for this may be suspended straight after.
   static func handle(
@@ -98,8 +99,10 @@ import UserNotifications
     switch actionIdentifier {
     case done:
       if await walk.markDone(stopID: mark.stopID, tripID: mark.tripID) { return }
-      guard mark.accountID == currentAccount else { return }
+      // Kept first: a locked phone may not read the account yet, and the
+      // outbox only ever sends a tick for the account that made it.
       outbox.put(mark)
+      guard mark.accountID == currentAccount else { return }
       _ = await outbox.flush(accountID: mark.accountID, tripID: mark.tripID, using: client)
     case UNNotificationDefaultActionIdentifier:
       AppRouter.shared.open(.trip(id: mark.tripID))
