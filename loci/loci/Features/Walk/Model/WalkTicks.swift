@@ -1,0 +1,36 @@
+import Foundation
+import LociConnectProto
+
+/// What a walk on a trip day needs from the day screen: the server's word on
+/// each stop, and the tick itself. With it, the walk keeps no progress of its
+/// own: it starts at the next open stop and reads every stop's state from the
+/// trip, so a tick made in Overview, on the web or from a notification shows
+/// in the walk as well.
+///
+/// A walk without it (a day of an itinerary search, or a trip the traveller
+/// may only view) keeps its progress in memory, as it always has.
+struct WalkTicks {
+  var tripID: String
+  var dayID: String
+  /// The account walking. A notification's Done is only taken from it.
+  var accountID: String
+  /// A stop's state, or nil for a stop the trip no longer has.
+  var status: (String) -> LiveStopStatus?
+  var mark: (String, LiveStopStatus) async -> Void
+  /// Stops whose position could not be checked while others in their city
+  /// were: arrival there is held to the pin, and offered on screen only.
+  var doubtful: Set<String> = []
+}
+
+extension WalkTicks {
+  /// The day screen's ticks. The walk keeps the store until it ends, so a
+  /// walk outlives the screen it was started from.
+  init(store: LiveDayStore, dayID: String, accountID: String) {
+    tripID = store.trip.id
+    self.dayID = dayID
+    self.accountID = accountID
+    status = { store.status(ofStop: $0) }
+    mark = { await store.mark(stopID: $0, $1, onDay: dayID) }
+    doubtful = DoubtfulPosition.stopIDs(in: store.trip)
+  }
+}

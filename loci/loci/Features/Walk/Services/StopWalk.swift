@@ -10,6 +10,13 @@ import UserNotifications
 /// each ("You're at X"), and the next leg only when the person taps Walk to
 /// next. The directions, rerouting and arrival come from `WalkNavigator`,
 /// the same as Near me. Trip-day mode is separate and may run alongside.
+///
+/// A walk on a trip day the traveller owns (`WalkTicks`) keeps no progress of
+/// its own: the trip's ticks say which stops are left, the walk starts at the
+/// next open one, and reaching a stop only offers "Done?" (`ArrivalRule`).
+/// It is written down while it runs (`WalkSessionStore`), so a walk the app
+/// lost when it was killed comes back. A walk of an itinerary search, which
+/// nothing ticks, counts the stops it reached in memory, as it always has.
 @MainActor @Observable final class StopWalk {
   static let shared = StopWalk()
 
@@ -28,9 +35,24 @@ import UserNotifications
   /// The stop being walked to, or the one just reached.
   private(set) var index = 0
   private(set) var phase = Phase.idle
-  private(set) var visited: Set<Int> = []
-  private(set) var skipped: Set<Int> = []
   private(set) var location: CLLocation?
+  /// The trip's ticks, for a walk on a trip day the traveller owns.
+  private(set) var ticks: WalkTicks?
+  /// The stop reached and not yet answered for: "You're at X. Done?".
+  private(set) var offer: String?
+  /// A walk with no ticks: the stops reached and passed over.
+  private var reached: Set<Int> = []
+  private var passed: Set<Int> = []
+  /// A trip walk: stops walked away from without an answer. They stay open
+  /// on the trip and are not offered again on this walk.
+  private var leftOpen: Set<Int> = []
+  private var rule = ArrivalRule()
+  /// The fix that reached the stop on offer, for its visit once it is Done.
+  private var arrivalFix: CLLocation?
+  private let sessions: WalkSessionStore
+
+  /// A fix older than this, kept from an earlier walk, is dropped at a start.
+  static let staleFix: TimeInterval = 120
 
   /// Off in tests: no pedometer, location loop, Live Activity or notifications.
   let live: Bool
@@ -43,21 +65,49 @@ import UserNotifications
   /// and stops, instead of acting on the walk that replaced it.
   private var generation = 0
 
-  init(navigator: WalkNavigator = WalkNavigator(), live: Bool = true) {
+  init(navigator: WalkNavigator = WalkNavigator(), live: Bool = true, sessions: WalkSessionStore = WalkSessionStore()) {
     self.navigator = navigator
     self.live = live
+    self.sessions = sessions
     if live {
       navigator.onArrive = { [weak self] place, location in
-        ProgressReporter.arrived(SpotVisit(place, tripID: self?.day?.tripID), location: location)
+        guard let self else { return }
+        // On a trip walk arriving is only an offer: the visit is filed once
+        // the traveller says Done (`answer`), never for a "not yet".
+        guard ticks == nil else {
+          arrivalFix = location
+          return
+        }
+        ProgressReporter.arrived(SpotVisit(place, tripID: day?.tripID), location: location)
       }
     }
   }
 
   var stops: [WalkStop] { day?.stops ?? [] }
 
+  /// The stops reached: ticked done on a trip walk.
+  var visited: Set<Int> { ticks.map { indices(with: .done, in: $0) } ?? reached }
+  /// The stops passed over: ticked skipped on a trip walk.
+  var skipped: Set<Int> { ticks.map { indices(with: .skipped, in: $0) } ?? passed }
+
   /// The next stop still to see: after the current one, else the first one
-  /// passed over earlier. Visited and skipped stops are never offered again.
-  var upcoming: Int? { Self.nextIndex(after: index, count: stops.count, settled: visited.union(skipped)) }
+  /// passed over earlier. Visited and skipped stops are never offered again,
+  /// nor, on a trip walk, a stop walked away from without an answer.
+  var upcoming: Int? { Self.nextIndex(after: index, count: stops.count, settled: settled) }
+
+  private var settled: Set<Int> {
+    guard let ticks else { return visited.union(skipped) }
+    // A stop the trip no longer has is settled too: there is nothing to walk to.
+    let gone = Set(stops.indices.filter { ticks.status(stops[$0].id) == nil })
+    return visited.union(skipped).union(leftOpen).union(gone)
+  }
+
+  private func indices(with status: LiveStopStatus, in ticks: WalkTicks) -> Set<Int> {
+    Set(stops.indices.filter { ticks.status(stops[$0].id) == status })
+  }
+
+  /// Whether the stop is the one on offer.
+  func isOffered(_ i: Int) -> Bool { stops.indices.contains(i) && offer == stops[i].id }
 
   var progressText: String { "\(index + 1) of \(stops.count)" }
 
@@ -67,49 +117,135 @@ import UserNotifications
 
   func isWalking(key: String) -> Bool { phase != .idle && day?.id == key }
 
-  func start(_ day: WalkDay, from here: CLLocationCoordinate2D) async {
+  func start(_ day: WalkDay, from here: CLLocationCoordinate2D, ticks: WalkTicks? = nil, now: Date = Date()) async {
     await end()
     let current = generation
     guard !day.stops.isEmpty else { return }
+    // A fix kept from an earlier walk says nothing about where this one starts.
+    if let kept = location, now.timeIntervalSince(kept.timestamp) > Self.staleFix { location = nil }
     self.day = day
+    self.ticks = ticks
     origin = here
+    navigator.arrival = ticks == nil ? nil : { [weak self] in self?.isAtStop($0) ?? false }
+    if let ticks {
+      sessions.save(WalkSession(accountID: ticks.accountID, tripID: ticks.tripID, dayID: ticks.dayID, startedAt: now, touchedAt: now))
+    }
+    // A trip walk starts at the first stop still open: the rest were ticked.
+    guard let first = Self.nextIndex(after: -1, count: day.stops.count, settled: settled) else {
+      await finish()
+      return
+    }
     if live { await startLive(title: day.title) }
     guard current == generation else { return }
-    await walk(to: 0)
+    await walk(to: first)
   }
 
   /// A location fix: trims the route, and on arrival pauses at the stop.
   func ingest(_ location: CLLocation) async {
     self.location = location
     origin = location.coordinate
+    if ticks != nil { sessions.touch(now: location.timestamp) }
     guard phase == .walking else { return }
     let current = generation
     navigator.ingest(location)
     guard navigator.arrivedAt != nil else { return }
     navigator.dismissArrival()
-    visited.insert(index)
+    if ticks == nil {
+      reached.insert(index)
+    } else {
+      // Only offered: nothing is ticked until the traveller says so.
+      offer = stops[index].id
+    }
     await notifyArrival()
     guard current == generation else { return }
     await arrived()
     refreshActivity(force: true)
   }
 
+  /// The answer to "You're at X. Done?". Not yet leaves the stop open on the
+  /// trip; this walk moves on without it.
+  func answer(done: Bool) async {
+    guard let offered = offer, let i = stops.firstIndex(where: { $0.id == offered }) else { return }
+    offer = nil
+    withdrawArrival(offered)
+    if done {
+      await ticks?.mark(offered, .done)
+      fileVisit(stops[i])
+    } else {
+      leftOpen.insert(i)
+    }
+    guard phase != .idle else { return }
+    await arrived()
+    refreshActivity(force: true)
+  }
+
+  /// The visit a Done stands for. After the tick, so that a server which filed
+  /// it with the tick (`StopVisitLedger`) is not sent RecordVisit as well; an
+  /// older server still is.
+  private func fileVisit(_ stop: WalkStop) {
+    let fix = arrivalFix ?? location
+    arrivalFix = nil
+    guard live, let ticks else { return }
+    ProgressReporter.arrived(SpotVisit(stop.poi, tripID: ticks.tripID), location: fix)
+  }
+
+  /// A walk already running on this trip, reached again from its day screen:
+  /// it reads the ticks of the screen now showing, not of the one it began on.
+  func adopt(_ ticks: WalkTicks?) {
+    guard phase != .idle, let ticks, self.ticks?.tripID == ticks.tripID else { return }
+    self.ticks = ticks
+  }
+
+  /// Done from the arrival notification, when this walk is the one that
+  /// raised it. False when it is not: the caller ticks the stop itself.
+  func markDone(stopID: String, tripID: String) async -> Bool {
+    guard phase != .idle, let ticks, ticks.tripID == tripID, stops.contains(where: { $0.id == stopID }) else { return false }
+    if offer == stopID {
+      await answer(done: true)
+    } else {
+      await ticks.mark(stopID, .done)
+      if phase == .arrived { await arrived() }
+    }
+    return true
+  }
+
   func walkToNext() async {
     guard phase == .arrived, let next = upcoming else { return }
+    // Walking on without an answer is a "not yet".
+    if let offered = offer, let i = stops.firstIndex(where: { $0.id == offered }) {
+      offer = nil
+      withdrawArrival(offered)
+      leftOpen.insert(i)
+    }
     await walk(to: next)
   }
 
   /// Leave the next stop out and preview the one after it.
   func skip() async {
     guard phase == .arrived, let next = upcoming else { return }
-    skipped.insert(next)
+    if let ticks {
+      await ticks.mark(stops[next].id, .skipped)
+    } else {
+      passed.insert(next)
+    }
     await arrived()
     refreshActivity(force: true)
   }
 
   func jump(to target: Int) async {
     guard stops.indices.contains(target), phase != .idle, phase != .done else { return }
-    skipped.remove(target)
+    if let offered = offer, offered != stops[target].id, let i = stops.firstIndex(where: { $0.id == offered }) {
+      offer = nil
+      withdrawArrival(offered)
+      leftOpen.insert(i)
+    }
+    leftOpen.remove(target)
+    if let ticks {
+      // Walking to a stop is wanting to see it after all.
+      if ticks.status(stops[target].id) == .skipped { await ticks.mark(stops[target].id, .open) }
+    } else {
+      passed.remove(target)
+    }
     await walk(to: target)
   }
 
@@ -119,11 +255,19 @@ import UserNotifications
     generation += 1
     if live { await stopLive() }
     navigator.end()
+    navigator.arrival = nil
+    if let offer { withdrawArrival(offer) }
+    if ticks != nil { sessions.clear() }
     day = nil
+    ticks = nil
+    offer = nil
     index = 0
     phase = .idle
-    visited = []
-    skipped = []
+    reached = []
+    passed = []
+    leftOpen = []
+    arrivalFix = nil
+    rule.reset()
     origin = location?.coordinate
   }
 
@@ -193,6 +337,11 @@ import UserNotifications
     await NearbyWalk.shared.stop()
     // Never leave a loop or a Lock Screen card behind from an earlier start.
     await stopLive()
+    // Nor one a killed app left on the Lock Screen: a walk brought back
+    // starts its own. Near me has just been stopped, so none is running.
+    for orphan in Activity<NearbyWalkAttributes>.activities {
+      await orphan.end(nil, dismissalPolicy: .immediate)
+    }
     tracker.start()
     if ActivityAuthorizationInfo().areActivitiesEnabled {
       let attributes = NearbyWalkAttributes(startedAt: Date(), radiusKm: 0, title: title)
@@ -224,16 +373,37 @@ import UserNotifications
     }
   }
 
-  /// Arrival with the app in the background: say so on the Lock Screen.
+  /// Arrival with the app in the background: say so on the Lock Screen. On a
+  /// trip walk it asks "Done?", with a Done button that ticks the stop without
+  /// opening the app. A doubtful stop is only offered on screen: a position
+  /// nobody could check is no reason to buzz a pocket.
   private func notifyArrival() async {
     guard live, UIApplication.shared.applicationState != .active, stops.indices.contains(index) else { return }
+    let stop = stops[index]
+    if let ticks, ticks.doubtful.contains(stop.id) { return }
     let content = UNMutableNotificationContent()
-    content.title = "You're at \(stops[index].name) (\(progressText))"
-    content.body = upcoming.map { "Next: \(stops[$0].name). Open Loci to walk on." } ?? "That was the last stop."
+    if let ticks {
+      content.title = "You're at \(stop.name). Done?"
+      content.body = upcoming.map { "Next: \(stops[$0].name)." } ?? "It's the day's last stop."
+      content.categoryIdentifier = NotificationCategory.lociWalkStop
+      content.userInfo = WalkStopPrompt.userInfo(ticks: ticks, stopID: stop.id, fix: location.flatMap(StopMark.Fix.init))
+    } else {
+      content.title = "You're at \(stop.name) (\(progressText))"
+      content.body = upcoming.map { "Next: \(stops[$0].name). Open Loci to walk on." } ?? "That was the last stop."
+    }
     content.sound = .default
     content.threadIdentifier = "walk-day"
-    let request = UNNotificationRequest(identifier: "walk-day-\(index)", content: content, trigger: nil)
+    let request = UNNotificationRequest(identifier: Self.notificationID(stop.id), content: content, trigger: nil)
     try? await UNUserNotificationCenter.current().add(request)
+  }
+
+  /// One arrival notification per stop.
+  nonisolated static func notificationID(_ stopID: String) -> String { "walk-day-\(stopID)" }
+
+  /// Answered in the app: the question on the Lock Screen is gone too.
+  private func withdrawArrival(_ stopID: String) {
+    guard live else { return }
+    UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [Self.notificationID(stopID)])
   }
 
   // MARK: - Private
@@ -242,6 +412,7 @@ import UserNotifications
     let current = generation
     index = target
     phase = .walking
+    rule.reset()
     let stop = stops[target]
     if navigator.destination?.stableID != stop.poi.stableID || navigator.leg == nil, let origin {
       await navigator.preview(to: stop.poi, from: origin)
@@ -250,21 +421,51 @@ import UserNotifications
     navigator.start()
     refreshActivity(force: true)
     // A fix that came in before following began (or none will come, because
-    // the person is standing still at the stop) must still count.
-    if let location { await ingest(location) }
+    // the person is standing still at the stop) must still count. Standing
+    // still, iOS sends no second fix, so on a trip walk that one is held for
+    // two: it is where the person already was, not a jump of the GPS.
+    if let location {
+      if ticks != nil { _ = isAtStop(location) }
+      await ingest(location)
+    }
   }
 
-  /// At `index`: preview the next stop, or finish the day.
+  /// At `index`: preview the next stop, or finish the day. A stop still on
+  /// offer keeps the walk at it, even when it is the last.
   private func arrived() async {
     guard let next = upcoming else {
-      navigator.end()
-      phase = .done
-      // The day is over: stop GPS and the pedometer now, not when Done is
-      // tapped. The counts stay for the summary.
-      if live { await stopLive() }
+      if offer != nil {
+        navigator.end()
+        phase = .arrived
+        return
+      }
+      await finish()
       return
     }
     phase = .arrived
-    if let origin { await navigator.preview(to: stops[next].poi, from: origin) }
+    if navigator.destination?.stableID != stops[next].poi.stableID || navigator.leg == nil, let origin {
+      await navigator.preview(to: stops[next].poi, from: origin)
+    }
+  }
+
+  /// The day is over: stop GPS and the pedometer now, not when Done is
+  /// tapped. The counts stay for the summary.
+  private func finish() async {
+    navigator.end()
+    phase = .done
+    if ticks != nil { sessions.clear() }
+    if live { await stopLive() }
+  }
+
+  /// The arrival rule for a trip walk, given each fix while walking.
+  private func isAtStop(_ location: CLLocation) -> Bool {
+    guard stops.indices.contains(index) else { return false }
+    let stop = stops[index]
+    return rule.ingest(
+      location,
+      pin: stop.coordinate,
+      routeEnd: navigator.leg?.coordinates.last,
+      isDoubtful: ticks?.doubtful.contains(stop.id) ?? false
+    )
   }
 }

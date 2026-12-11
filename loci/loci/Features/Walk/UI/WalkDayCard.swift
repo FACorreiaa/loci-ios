@@ -77,7 +77,30 @@ struct WalkDayCard: View {
     .joined(separator: " · ")
   }
 
-  private var arrived: some View {
+  @ViewBuilder private var arrived: some View {
+    if walk.isOffered(walk.index) { offer } else { arrivedAndNext }
+  }
+
+  /// A trip walk reached its stop: only the traveller ticks it.
+  private var offer: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      Label("You're at \(stopName). Done?", systemImage: "flag.checkered")
+        .font(.lociHeadline(16)).foregroundStyle(Color.lociForest)
+      HStack {
+        Button("Done", systemImage: "checkmark") {
+          if walk.stops.indices.contains(walk.index) { RatePrompter.shared.markDue(poiID: walk.stops[walk.index].poi.id) }
+          Task { await walk.answer(done: true) }
+        }
+        .buttonStyle(.borderedProminent).tint(.lociForest)
+        .accessibilityIdentifier("walk-offer-done")
+        Button("Not yet") { Task { await walk.answer(done: false) } }
+          .buttonStyle(.bordered)
+          .accessibilityIdentifier("walk-offer-not-yet")
+      }
+    }
+  }
+
+  private var arrivedAndNext: some View {
     VStack(alignment: .leading, spacing: 10) {
       Label("You're at \(stopName) (\(walk.progressText))", systemImage: "flag.checkered")
         .font(.lociHeadline(16)).foregroundStyle(Color.lociForest)

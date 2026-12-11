@@ -85,7 +85,8 @@ struct LiveDayView: View {
     .background(Color.lociPaper.ignoresSafeArea())
     .navigationTitle(store.trip.title.isEmpty ? (store.model?.cityName ?? "") : store.trip.title)
     .navigationBarTitleDisplayMode(.inline)
-    .navigationDestination(item: $walkingDay) { WalkDayView(day: $0) }
+    .navigationDestination(item: $walkingDay) { WalkDayView(day: $0, ticks: ticks(for: $0)) }
+    .task { resumeWalk() }
     .sheet(item: $sheet) { sheetContent($0) }
     .askLociContext(AskLociScreen(screen: "trip_day", city: store.model?.cityName, trips: [store.trip.id]))
     .modifier(lifecycle)
@@ -200,6 +201,25 @@ struct LiveDayView: View {
       LiveDayAnalytics.openedGoogle(store.mode)
     }
     return actions
+  }
+
+  // MARK: Walking
+
+  /// The trip's ticks for a walk on one of its days, when the traveller may
+  /// tick: the walk then starts at the next open stop and only offers "Done?".
+  private func ticks(for day: WalkDay) -> WalkTicks? {
+    let account = AuthSessionManager.shared.currentUserID ?? ""
+    guard store.canEdit, !account.isEmpty, day.tripID == store.trip.id, let dayID = day.tripDayID else { return nil }
+    return WalkTicks(store: store, dayID: dayID, accountID: account)
+  }
+
+  /// A walk on this trip the app lost when it was killed starts again, on its day.
+  private func resumeWalk() {
+    guard walkingDay == nil, store.canEdit, let dayID = WalkResume.day(toResumeIn: store.trip.id),
+      let day = store.trip.days.first(where: { $0.id == dayID })
+    else { return }
+    if store.dayID != dayID { store.select(dayID: dayID) }
+    walkingDay = WalkDay.from(trip: store.trip, day: day)
   }
 
   // MARK: Doing

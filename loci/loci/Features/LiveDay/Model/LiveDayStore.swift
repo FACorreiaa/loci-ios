@@ -418,6 +418,24 @@ import SwiftProtobuf
     await flushTicks()
   }
 
+  // MARK: Walk
+
+  /// A stop's state on any day of the trip, as the day screen would show it:
+  /// an unsent tick, then one the server took, then what the trip says.
+  func status(ofStop stopID: String) -> LiveStopStatus? {
+    if let mark = unsent[stopID] { return mark.status }
+    if let status = confirmed[stopID] { return status }
+    return queue.trip.days.lazy.flatMap(\.stops).first { $0.id == stopID }.map { LiveStopStatus($0.status) }
+  }
+
+  /// A tick from a walk. The walk may be on a day other than the one shown
+  /// (the traveller looked ahead), so that day is shown first: a tick is
+  /// always made on the day on screen.
+  func mark(stopID: String, _ status: LiveStopStatus, onDay walkDayID: String) async {
+    if walkDayID != dayID, queue.trip.days.contains(where: { $0.id == walkDayID }) { select(dayID: walkDayID) }
+    await mark(stopID: stopID, status)
+  }
+
   // MARK: Ticks
 
   /// Marks a stop open, done or skipped. The screen changes at once. Offline,
