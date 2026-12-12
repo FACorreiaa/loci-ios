@@ -305,6 +305,7 @@ struct LiveStopList: View {
           .accessibilityIdentifier("live-add-stop")
           .liveRow()
         }
+        LiveBestOrder(store: store)
         if store.mode != .transit { LiveHandoffRow(store: store, actions: actions, isTransit: false) }
         if let walk = actions.walk, !store.destinations.isEmpty {
           Button(action: walk) {
@@ -384,6 +385,12 @@ struct LiveStopList: View {
       }
     }
     guard store.canReorder else { return row }
+    if store.canLock {
+      row.lock = { locked in
+        store.setLocked(stop.id, locked)
+        LiveDayAnalytics.edited(locked ? "lock" : "unlock")
+      }
+    }
     row.remove = {
       store.remove(stopID: stop.id)
       LiveDayAnalytics.edited("remove")

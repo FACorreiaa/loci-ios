@@ -15,6 +15,10 @@ nonisolated struct LiveDayEnvironment: Sendable {
   var preferences = OriginStore()
   var outbox = StopMarkOutbox()
   var ledger = StopVisitLedger()
+  /// SuggestStopOrder, for Best order.
+  var orders = StopOrderClient.live
+  /// Whether the server has locks and Best order. Nil is the app's own.
+  var capability: StopOrderCapability?
   /// The account signed in: whose ticks these are.
   var accountID: @MainActor @Sendable () -> String = { AuthSessionManager.shared.currentUserID ?? "" }
   var location = LiveDayLocationClient.live

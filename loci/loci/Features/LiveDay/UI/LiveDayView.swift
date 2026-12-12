@@ -19,6 +19,17 @@ struct LiveDayView: View {
     /// No street names or places on the map. Each is something a UI test
     /// has to read past, and there are hundreds.
     var bareMap = false
+    /// A point held on the map, waiting for its name.
+    var heldPoint: HeldPoint?
+    /// Best order asked for as soon as the day is up. Design previews only.
+    var asksBestOrder = false
+  }
+
+  /// A point held on the map, to add to the day once it has a name.
+  struct HeldPoint: Identifiable, Equatable {
+    let id = UUID()
+    let latitude: Double
+    let longitude: Double
   }
 
   let store: LiveDayStore
@@ -35,6 +46,9 @@ struct LiveDayView: View {
   /// The part of the map the bar, the day switcher and the sheet leave free.
   @State private var mapWindow: LiveMapWindow?
   @State private var walkingDay: WalkDay?
+  @State private var heldPoint: HeldPoint?
+  @State private var heldName = ""
+  private let asksBestOrder: Bool
   private let bareMap: Bool
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.openURL) private var openURL
@@ -53,16 +67,26 @@ struct LiveDayView: View {
     _detent = State(initialValue: initial.detent)
     _selectedID = State(initialValue: initial.selectedID)
     _sheet = State(initialValue: initial.showsStartPicker ? .startPicker : nil)
+    _heldPoint = State(initialValue: initial.heldPoint)
+    asksBestOrder = initial.asksBestOrder
   }
 
   var body: some View {
     GeometryReader { proxy in
       ZStack(alignment: .bottom) {
-        LiveDayMap(store: store, selectedID: $selectedID, camera: $camera, isPickingStart: isPickingStart, isBare: bareMap) { coordinate in
-          choose(.mapPoint(latitude: coordinate.latitude, longitude: coordinate.longitude))
-          isPickingStart = false
-          detent = .mid
-        }
+        LiveDayMap(
+          store: store,
+          selectedID: $selectedID,
+          camera: $camera,
+          isPickingStart: isPickingStart,
+          isBare: bareMap,
+          onPick: { coordinate in
+            choose(.mapPoint(latitude: coordinate.latitude, longitude: coordinate.longitude))
+            isPickingStart = false
+            detent = .mid
+          },
+          onHold: store.canReorder ? { hold($0) } : nil
+        )
         .ignoresSafeArea()
         LiveStopSheet(
           store: store,
@@ -87,6 +111,24 @@ struct LiveDayView: View {
     .navigationBarTitleDisplayMode(.inline)
     .navigationDestination(item: $walkingDay) { WalkDayView(day: $0) }
     .sheet(item: $sheet) { sheetContent($0) }
+    .alert("Add this point to the day?", isPresented: isNamingPoint, presenting: heldPoint) { point in
+      TextField("Name", text: $heldName)
+        .accessibilityIdentifier("live-point-name")
+      Button("Add") {
+        store.addPoint(name: heldName, latitude: point.latitude, longitude: point.longitude)
+        LiveDayAnalytics.edited("add_point", method: "long_press")
+      }
+      .accessibilityIdentifier("live-point-add")
+      Button("Cancel", role: .cancel) {}
+    } message: { _ in
+      Text("It goes at the end of the day, on this spot. Give it a name you'll recognise.")
+    }
+    .task {
+      guard asksBestOrder else { return }
+      // Once the route has a start to measure from.
+      try? await Task.sleep(for: .seconds(1))
+      await store.suggestOrder()
+    }
     .askLociContext(AskLociScreen(screen: "trip_day", city: store.model?.cityName, trips: [store.trip.id]))
     .modifier(lifecycle)
     .modifier(LiveDayFeedback(store: store, selectedID: selectedID, detent: detent))
@@ -136,6 +178,18 @@ struct LiveDayView: View {
       }
       .padding(.horizontal, LociTheme.defaultPadding).padding(.top, 8)
     }
+  }
+
+  // MARK: A held point
+
+  private func hold(_ coordinate: CLLocationCoordinate2D) {
+    guard store.canReorder, heldPoint == nil else { return }
+    heldName = ""
+    heldPoint = HeldPoint(latitude: coordinate.latitude, longitude: coordinate.longitude)
+  }
+
+  private var isNamingPoint: Binding<Bool> {
+    Binding(get: { heldPoint != nil }, set: { if !$0 { heldPoint = nil } })
   }
 
   // MARK: Sheets

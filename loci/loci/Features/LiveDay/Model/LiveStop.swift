@@ -228,6 +228,22 @@ nonisolated enum TripOrder {
     return next
   }
 
+  /// Whether a stop keeps its place when an order is suggested. Nil when no
+  /// day has the stop.
+  static func isLocked(_ stopID: String, in trip: Loci_Trip_TripDraft) -> Bool? {
+    trip.days.lazy.flatMap(\.stops).first { $0.id == stopID }?.locked
+  }
+
+  /// The trip with one stop locked or unlocked. Unchanged when no day has it.
+  static func settingLocked(_ locked: Bool, stopID: String, in trip: Loci_Trip_TripDraft) -> Loci_Trip_TripDraft {
+    guard let day = trip.days.firstIndex(where: { $0.stops.contains { $0.id == stopID } }),
+      let index = trip.days[day].stops.firstIndex(where: { $0.id == stopID })
+    else { return trip }
+    var next = trip
+    next.days[day].stops[index].locked = locked
+    return next
+  }
+
   /// `ids` with one stop taken to `toIndex`, counted once it is lifted out.
   static func dropping(_ stopID: String, at toIndex: Int, in ids: [String]) -> [String] {
     guard let from = ids.firstIndex(of: stopID) else { return ids }
