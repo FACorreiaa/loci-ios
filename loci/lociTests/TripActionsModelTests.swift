@@ -59,6 +59,23 @@ struct TripActionsModelTests {
     #expect(model.needsReload)
   }
 
+  @Test func aRePlanLimitKeepsTheCard() async {
+    let stub = StubTripActions()
+    await stub.setApply(.failure(TripActionError(kind: .limit, message: "You've used today's AI re-plans. Try again tomorrow.")))
+    let model = TripActionsModel(service: stub)
+    model.collect([proposal("p1")], forTrip: "t1")
+    let trip = await model.apply(proposal("p1"), option: nil, baseVersion: 3)
+    #expect(trip == nil)
+    #expect(model.state("p1") == .limited("You've used today's AI re-plans. Try again tomorrow."))
+    #expect(model.cards.map(\.id) == ["p1"])
+    #expect(!model.needsReload)
+  }
+
+  @Test func aLimitedHotelProposalReadsAsFailedOnTheReport() {
+    let state = HotelReportCard.addState(picked: nil, proposal: .limited("No more today."), tapped: 0, names: ["A"], confirmation: nil)
+    #expect(state == .failed("No more today."))
+  }
+
   @Test func noVersionYetAppliesNothing() async {
     let stub = StubTripActions()
     let model = TripActionsModel(service: stub)

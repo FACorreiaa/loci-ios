@@ -1,9 +1,10 @@
 import LociConnectProto
 import SwiftUI
 
-/// "Ask the planner": a chat about this trip whose turns propose changes as
-/// cards (the agent never changes the trip without a tap). A turn that is a
-/// normal answer instead offers to open it.
+/// "Ask the planner": a chat about this trip. A turn can change the trip
+/// without a tap (an AI edit, shown as the edited-trip card with Undo, and
+/// handed to the trip page at once) or propose changes as cards that wait for
+/// one. A turn that is a normal answer instead offers to open it.
 struct TripPlannerSheet: View {
   let trip: Loci_Trip_TripDraft
   /// The trip's version now, for the card's base_version; nil while loading.
@@ -40,7 +41,26 @@ struct TripPlannerSheet: View {
 
   /// The controller is shared with every other search: what it holds is this
   /// sheet's only while its search is about this trip.
-  private var isOurs: Bool { controller.currentTripId == trip.id }
+  private var isOurs: Bool { Self.isOurs(surface: controller.currentSurface, runningTripId: controller.currentTripId, tripId: trip.id) }
+
+  /// A request typed somewhere is that surface's: here only when it was typed in this sheet, whose
+  /// Search instead clears the trip id. A pick of this trip made on Discover is not the planner's.
+  /// A request with no surface keeps the old rule: the running trip is this one.
+  nonisolated static func isOurs(surface: TripTurnSurface?, runningTripId: String?, tripId: String) -> Bool {
+    guard let surface else { return runningTripId == tripId }
+    return surface == .planner(tripId: tripId)
+  }
+
+  /// Open trip from a card in this sheet: closing it is enough for its own trip, which sits under
+  /// the sheet; the router would push that trip again. Only another trip is opened.
+  nonisolated static func opensAnotherTrip(_ id: String, from tripId: String) -> Bool { id != tripId }
+
+  /// The trip an applied AI edit of this trip left, for the page under the sheet. A replay carries the
+  /// trip as it is now, so after an Undo it hands back the restored trip, which is harmless.
+  nonisolated static func adopts(_ edit: TripEditModel?, tripId: String) -> Loci_Trip_TripDraft? {
+    guard let edit, edit.state == .applied, edit.tripID == tripId else { return nil }
+    return edit.trip
+  }
 
   private var failure: String? {
     guard isOurs, case .failed(let text) = controller.state.status, text != SearchState.stoppedMessage else { return nil }
@@ -60,6 +80,15 @@ struct TripPlannerSheet: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 12) {
           Text(intro).font(.lociCaption(13)).foregroundStyle(Color.lociMutedInk)
+          // Its proposals are this sheet's own cards below, collected across turns.
+          TripTurnCards(
+            surface: .planner(tripId: trip.id),
+            showsProposals: false,
+            onOpenTrip: { id in
+              dismiss()
+              if Self.opensAnotherTrip(id, from: trip.id) { AppRouter.shared.open(.trip(id: id)) }
+            }
+          )
           if let report { hotelReport(report) }
           ForEach(cards, id: \.id) { proposal in
             TripActionCardView(
@@ -88,10 +117,15 @@ struct TripPlannerSheet: View {
       .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
       .onAppear(perform: collect)
       .onChange(of: controller.state.proposals) { _, _ in collect() }
+      .onChange(of: controller.tripTurn?.edit) { _, edit in
+        if let next = Self.adopts(edit, tripId: trip.id) { onTripChanged(next) }
+      }
       .confirmationDialog("A search is still running. Replace it?", isPresented: $confirmReplace, titleVisibility: .visible) {
         Button("Ask the planner instead", role: .destructive) { Task { await send() } }
       }
     }
+    // The Undo toast: the tab bar's is hidden behind the sheet.
+    .actionToastHost()
   }
 
   /// A hotel comparison this trip's planner turn brought back.
@@ -152,6 +186,10 @@ struct TripPlannerSheet: View {
   private func collect() {
     guard isOurs else { return }
     actions.collect(controller.state.proposals, forTrip: trip.id)
+    // A handled turn puts the search state back; its cards stay on the turn.
+    if let turn = TripTurnCards.turn(controller.tripTurn, for: .planner(tripId: trip.id)) {
+      actions.collect(turn.proposals, forTrip: trip.id)
+    }
   }
 
   private func send() async {
@@ -159,7 +197,7 @@ struct TripPlannerSheet: View {
     message = ""
     startError = nil
     do {
-      try await controller.start(query: text, cityName: trip.cityName, tripId: trip.id)
+      try await controller.start(query: text, cityName: trip.cityName, tripId: trip.id, surface: .planner(tripId: trip.id))
     } catch {
       startError = error.localizedDescription
     }

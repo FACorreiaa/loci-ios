@@ -24,6 +24,20 @@ nonisolated extension ResponseMessage {
   }
 }
 
+/// The server's quota reasons, from the `x-loci-quota-reason` header
+/// (loci-client/src/lib/quota-error.ts).
+nonisolated enum QuotaReason {
+  static let editDaily = "edit_daily_limit"
+  /// The search quotas: today's free searches, and fair use.
+  static let search: Set<String> = ["free_daily_limit", "fair_use"]
+  static let replanDaily = "replan_daily_limit"
+
+  /// The header's value, lowercased.
+  static func of(_ error: ConnectError?) -> String? {
+    error?.metadata.first { $0.key.lowercased() == "x-loci-quota-reason" }?.value.first?.lowercased()
+  }
+}
+
 nonisolated extension APIError {
   /// Map a Connect error to the app's error type. `ResourceExhausted` carries the
   /// server's quota reason header, the same one the web client reads
@@ -42,9 +56,10 @@ nonisolated extension APIError {
     case .unavailable, .deadlineExceeded: self = .network(message)
     case .canceled: self = .cancelled
     case .resourceExhausted:
-      let reason = error.metadata.first { $0.key.lowercased() == "x-loci-quota-reason" }?.value.first
-      switch reason {
+      switch QuotaReason.of(error) {
       case "free_daily_limit": self = .custom("You've used today's 10 free searches. They reset at midnight UTC.")
+      case QuotaReason.editDaily: self = .custom(TripEditCopy.server(error.message, else: TripEditCopy.editLimitFallback))
+      case QuotaReason.replanDaily: self = .custom(TripEditCopy.server(error.message, else: TripEditCopy.replanLimitFallback))
       case "fair_use": self = .custom("You've hit today's fair-use limit. Access resets at midnight UTC.")
       default: self = .custom(message)
       }

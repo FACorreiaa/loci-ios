@@ -4,6 +4,11 @@ User-facing changes per App Store version. The store's "What's New" text lives i
 `loci/fastlane/metadata/en-US/release_notes.txt`; App Store Connect shows it from
 the second version on (fastlane skips it for the first).
 
+## Unreleased
+
+### Trips
+- AI trip edits: add places by chat, with Undo, Search instead and highlighted stops; edits show in Recents
+
 ## 1.0 (resubmitted 2026-10-20)
 
 The 1.0 first submitted on 2026-10-01 (`9e22368`) was pulled from review and

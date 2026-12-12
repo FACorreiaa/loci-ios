@@ -17,12 +17,12 @@ struct TripProposalsSection: View {
   let currentUserID: String?
   /// The trip is loaded and confirmed by the server, so Apply has a version.
   let canApply: Bool
-  let onApply: (Loci_Chat_ActionProposal) async -> String?
+  let onApply: (Loci_Chat_ActionProposal) async -> Failure?
   let onDismiss: (Loci_Chat_ActionProposal) async -> String?
   let onReact: (Loci_Chat_ActionProposal, Int32) async -> Void
 
   @State private var busyID: String?
-  @State private var errors: [String: String] = [:]
+  @State private var errors: [String: Failure] = [:]
 
   var body: some View {
     Section("Suggestions · \(proposals.count)") {
@@ -42,7 +42,12 @@ struct TripProposalsSection: View {
         }
       }
       if let error = errors[p.id] {
-        Text(error).font(.lociCaption(13)).foregroundStyle(Color.lociDestructive)
+        Text(error.message).font(.lociCaption(13)).foregroundStyle(Color.lociDestructive)
+        if error.offersPlans {
+          // Borderless, as the row's buttons: a tap elsewhere on the row opens nothing.
+          Link(TripEditCopy.seeProPlans, destination: ProGate.pricingURL).font(.lociCaption(13).weight(.semibold))
+            .buttonStyle(.borderless)
+        }
       }
       HStack(spacing: 8) {
         if showsReactions {
@@ -56,7 +61,7 @@ struct TripProposalsSection: View {
             .disabled(busy || !canApply)
         }
         if isOwner || mine {
-          Button(Self.dismissLabel(p, isOwner: isOwner, mine: mine)) { run(p) { await onDismiss(p) } }
+          Button(Self.dismissLabel(p, isOwner: isOwner, mine: mine)) { run(p) { await onDismiss(p).map { Failure(message: $0) } } }
             .controlSize(.small).disabled(busy)
         }
       }
@@ -78,7 +83,7 @@ struct TripProposalsSection: View {
     .accessibilityAddTraits(on ? .isSelected : [])
   }
 
-  private func run(_ p: Loci_Chat_ActionProposal, _ action: @escaping @MainActor () async -> String?) {
+  private func run(_ p: Loci_Chat_ActionProposal, _ action: @escaping @MainActor () async -> Failure?) {
     busyID = p.id
     errors[p.id] = nil
     Task {
@@ -109,14 +114,26 @@ struct TripProposalsSection: View {
   }
 }
 
+extension TripProposalsSection {
+  /// What a failed action shows under its suggestion. A re-plan limit adds
+  /// "See Pro plans", Pro users included (owner rule: on every limit notice).
+  nonisolated struct Failure: Equatable, Sendable {
+    let message: String
+    var offersPlans = false
+  }
+}
+
 extension TripActionError {
+  /// The kind decides the plans link, never the words.
+  var tripPageFailure: TripProposalsSection.Failure { .init(message: tripPageMessage, offersPlans: kind == .limit) }
+
   /// What a failed apply means on the trip page, rather than in the chat.
   var tripPageMessage: String {
     switch kind {
     case .stale: "The trip just changed. It's reloaded: look again, then apply."
     case .gone: "This suggestion was already applied, turned down or has expired."
     case .invalid: "That stop or day is no longer on the trip. Turn this one down."
-    case .other: userMessage
+    case .limit, .other: userMessage
     }
   }
 }

@@ -99,3 +99,16 @@ Nothing here has run signed in against the live API: the feed's real rows,
 each row's destination (especially favourites keyed by name, and nearby
 sessions restoring through `GetChatSession`), and "Run it again" on a session
 that no longer restores.
+
+## Trip edits in the feed
+
+`GetInteractionHistory` is sent with `include_trip_edits = true`. A server that predates trip edits ignores the field (the JSON dependency in `06-search.md`).
+
+| Part | Behaviour |
+|---|---|
+| Row | `ActivityKind.tripEdit` (`metadata.kind = "trip_edit"`). The label is the server's description; `tripId` comes from the interaction |
+| Chip | "Trip edits" in `ActivityTypeOption.all` |
+| Badge | Pencil, "Trip edit" |
+| Tap | `ActivityDestination.trip(id:)` calls `AppRouter.shared.open(.trip(id:))`, which switches to the Calendar tab and opens the trip. A row with no trip id opens nothing |
+
+The row is a plain-style `Button`, not a `NavigationLink`, so it has no disclosure chevron (accepted). `ActivityDestinationView` draws nothing for `.trip`. A row with no kind is still a prompt.

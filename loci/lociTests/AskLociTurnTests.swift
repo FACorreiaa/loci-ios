@@ -177,4 +177,20 @@ struct AskLociTurnTests {
     #expect(plannerPrompt(query: "3 days", city: nil) == "3 days")
     #expect(plannerPrompt(query: "3 days", city: "") == "3 days")
   }
+
+  @Test("an applied edit is one card keyed by trip and version")
+  func anAppliedEditIsOneCardKeyedByTripAndVersion() {
+    var turn = AskLociTurn(id: 1, you: "add Time Out Market to my Lisbon trip")
+    var event = Loci_Assistant_AssistantEvent()
+    event.event = .tripEdited(TripEvents.payload(prior: 3, applied: 4))
+    turn.apply(event)
+    turn.apply(event)
+    #expect(turn.cards.count == 1)
+    guard case .tripEdit(let edit) = turn.cards[0] else {
+      Issue.record("not a trip edit card")
+      return
+    }
+    #expect(edit.key == "t1:4" && edit.state == .applied)
+    #expect(turn.cards[0].id == "trip-edit-t1:4")
+  }
 }
