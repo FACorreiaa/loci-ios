@@ -76,9 +76,10 @@ struct LiveOrderSuggestionCard: View {
     String(localized: "About \(LiveDayFormat.distance(suggestion.savedMeters)) shorter")
   }
 
-  /// The stops still to see, in the suggested order: "Casa Milà → Sagrada Família → La Boqueria".
+  /// The stops the route visits, in the suggested order: "Casa Milà →
+  /// Sagrada Família → La Boqueria". Stops it passes by are left out.
   nonisolated static func route(_ suggestion: OrderSuggestion, stops: [LiveStop]) -> String {
-    let open = Dictionary(stops.filter { $0.status == .open }.map { ($0.id, $0.name) }) { first, _ in first }
+    let open = Dictionary(stops.filter(\.isOnRoute).map { ($0.id, $0.name) }) { first, _ in first }
     return suggestion.order.compactMap { open[$0] }.joined(separator: " → ")
   }
 }

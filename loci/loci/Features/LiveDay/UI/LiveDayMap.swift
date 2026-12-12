@@ -109,28 +109,19 @@ struct LiveDayMap: View {
         },
         including: isPickingStart ? .all : .subviews
       )
-      .simultaneousGesture(hold(proxy), including: onHold == nil || isPickingStart ? .subviews : .all)
+      .gesture(
+        MapHoldGesture(isEnabled: onHold != nil && !isPickingStart) { point in
+          if let coordinate = proxy.convert(point, from: .local) { onHold?(coordinate) }
+        }
+      )
     }
     .accessibilityIdentifier("live-map")
-  }
-
-  /// A frame around the whole day: every stop, the start and the hotel.
-  /// Held still for half a second, then let go: the point under the finger.
-  /// A hold that turns into a pan adds nothing.
-  private func hold(_ proxy: MapProxy) -> some Gesture {
-    LongPressGesture(minimumDuration: 0.5)
-      .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .local))
-      .onEnded { value in
-        guard case .second(true, let drag?) = value, hypot(drag.translation.width, drag.translation.height) < Self.holdSlop,
-          let coordinate = proxy.convert(drag.location, from: .local)
-        else { return }
-        onHold?(coordinate)
-      }
   }
 
   /// How far a held finger may wander and still mean that point.
   static let holdSlop: CGFloat = 12
 
+  /// A frame around the whole day: every stop, the start and the hotel.
   static func frame(for store: LiveDayStore, in window: LiveMapWindow) -> MKMapRect? {
     var points = store.stops.compactMap(\.coordinate)
     if let origin = store.origin { points.append(origin.coordinate) }

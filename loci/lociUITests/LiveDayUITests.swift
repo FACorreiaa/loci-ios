@@ -207,6 +207,66 @@ final class LiveDayUITests: XCTestCase {
     expect(element("live-summary", in: app), label: "2 STOPS LEFT", "The count did not follow the skip and the removal")
   }
 
+  // MARK: Lock, Best order, a held point
+
+  /// Scrolls the stop list until `element` can be tapped.
+  @MainActor private func reach(_ element: XCUIElement, in app: XCUIApplication) {
+    for _ in 0..<5 where !element.exists || !element.isHittable { self.element("live-stop-list", in: app).swipeUp() }
+  }
+
+  @MainActor func testALockedStopSaysSoAndCanBeLetGo() throws {
+    let app = try launch()
+    element("live-menu-\(boqueria)", in: app).tap()
+    let lock = app.buttons["Lock its place"]
+    XCTAssertTrue(lock.waitForExistence(timeout: 10), "The menu has no lock")
+    lock.tap()
+    expect(row(boqueria, in: app), label: "locked in place", "The row does not say it is locked")
+
+    element("live-menu-\(boqueria)", in: app).tap()
+    app.buttons["Unlock its place"].tap()
+    XCTAssertTrue(eventually { !row(boqueria, in: app).label.contains("locked") }, "Unlocking left the row locked")
+  }
+
+  @MainActor func testBestOrderShowsTheSavingAndUsingItReorders() throws {
+    let app = try launch()
+    expect(element("live-summary", in: app), label: "km", "The route never arrived")
+    // Pins carry the same letters as rows and stay put while the list scrolls.
+    expect(pin(boqueria, in: app), value: "C", "La Boqueria should open third")
+    let bestOrder = element("live-best-order", in: app)
+    reach(bestOrder, in: app)
+    bestOrder.tap()
+
+    let use = element("live-best-order-use", in: app)
+    XCTAssertTrue(use.waitForExistence(timeout: 10), "No suggestion came back")
+    XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'About'")).firstMatch.exists, "The saving is not shown")
+    // Nothing moves before it is chosen.
+    expect(pin(boqueria, in: app), value: "C", "The order changed before it was chosen")
+    reach(use, in: app)
+    use.tap()
+
+    expect(pin(boqueria, in: app), value: "A", "The suggested order was not taken")
+    XCTAssertTrue(use.waitForNonExistence(timeout: 5), "The suggestion stayed after it was taken")
+  }
+
+  @MainActor func testHoldingTheMapAddsANamedPoint() throws {
+    let app = try launch()
+    // Open map, clear of the top bar, the pins and the sheet.
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.3)).press(forDuration: 1.0)
+
+    // The system draws the alert, and its field does not keep the identifier.
+    let ask = app.alerts["Add this point to the day?"]
+    XCTAssertTrue(ask.waitForExistence(timeout: 10), "Holding the map did not ask for a name")
+    let name = ask.textFields.firstMatch
+    name.tap()
+    name.typeText("Rooftop bar")
+    ask.buttons["Add"].firstMatch.tap()
+
+    let isTheNewRow = NSPredicate(format: "identifier BEGINSWITH 'live-stop-' AND label CONTAINS 'Rooftop bar'")
+    let added = app.descendants(matching: .any).matching(isTheNewRow).firstMatch
+    reach(added, in: app)
+    XCTAssertTrue(added.waitForExistence(timeout: 10), "The point did not join the day")
+  }
+
   // MARK: Map and list
 
   @MainActor func testAPinSelectsItsRowAndARowItsPin() throws {

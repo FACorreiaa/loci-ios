@@ -73,6 +73,8 @@ struct LiveStopRow: View {
           .foregroundStyle(role == .next ? Color.lociPrimary : Color.lociMutedInk)
           // Second to the name: it grows less, so it keeps to one line.
           .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+          // The symbols would be read out ("More 1 h 06"); the note says why a leg is dashed.
+          .accessibilityLabel(Text(verbatim: line))
       }
       name
         .font(.lociHeadline(16))
