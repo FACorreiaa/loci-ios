@@ -8,9 +8,9 @@ import SwiftProtobuf
 /// arrive from outside the trip, so it carries the recommendation trace and
 /// the rationale, and it copes with places that were never stored.
 ///
-/// TripStop has no coordinates: the server fills `poi` (and so the map pin)
-/// from `poi_id` when that names a stored place. A name-only stop keeps its
-/// name and notes and simply has no pin.
+/// The server fills `poi` (and so the map pin) from `poi_id` when that names a
+/// stored place. `TripEdits.stop(from:)` adds the place's own pin and address,
+/// which a place that was never stored needs to be on the map at all.
 nonisolated enum TripStopBuilder {
   /// trip.proto: name 1…300, notes ≤ 4000, poi_id ≤ 100.
   static let nameLimit = 300

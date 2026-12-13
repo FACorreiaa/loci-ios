@@ -15,7 +15,7 @@ Everything lives in `Features/Trips/AddToTrip/`. Nothing under
 | Step | RPC | Fields sent |
 |---|---|---|
 | Sheet opens | `TripService.ListTrips` | `pagination {page 1, pageSize 50}` (TripsView's page) |
-| Add to Day N | `GetTrip`, then `AddStop` | `tripId`; then `tripId`, `dayId` (resolved in the fresh trip), `baseVersion` = the fresh `version`, `stop` (below) |
+| Add to Day N | `GetTrip`, then `AddStop` | `tripId`; then `tripId`, `dayId` (resolved in the fresh trip), `baseVersion` = the fresh `version`, `stop` (below), `afterStopId` = where the place costs the walk least |
 | Stale version | `GetTrip`, `AddStop` once more | same, re-read |
 | No trips › Create a {city} trip | `SaveTrip` | `baseVersion 0`, `trip {userId: current user or "self", cityName, cityId when the place has a real one, title "{city} trip" / "My trip", pace moderate, days: [Day 1 with the place]}` |
 
@@ -25,13 +25,26 @@ the place has a stored POI UUID, `orderIndex` = the day's stop count, `name`
 `description_poi`, else `description`, else "Added from Loci" (≤ 4000),
 `recommendationTrace` when the place carries one.
 
-- **TripStop has no coordinates.** The server fills `stop.poi` (and so the
-  editor's pin) from `poi_id` when it names a stored place. A name-only stop
-  (a saved place with no POI id, an unstored search result) goes in by name
-  and notes and has no pin. That is why the button shows for every place,
-  unlike Add to list.
-- The handler ignores the stop `id` and `orderIndex` we send (it appends and
-  lets the database assign the id). We send them anyway, as web does.
+- **The stop carries the place's own pin and address** (`TripEdits.stop(from:)`)
+  when it has them. The server fills `stop.poi` from `poi_id` only when that
+  names a stored place, so a place that was never stored needs its own pin to
+  be on the map. A place with neither goes in by name and notes, with no pin.
+- The handler ignores the stop `id` and `orderIndex` we send (it numbers the
+  day and lets the database assign the id). We send them anyway, as web does.
+
+## Where it goes on the day
+
+`CheapestInsert` (web: `lib/liveday/cheapest-insert.ts`) finds the stop the
+place should follow: the one with the smallest detour, in straight lines at
+walking speed. Only stops still to do that have a position count, and a place
+never goes first, which would take a second call. The sheet shows the cost
+beside each day ("3 stops · adds ~6 min walk", or "far from this place" past
+two hours). Those labels come from the listed copy; the spot itself is worked
+out on the trip read right before the add, on the retry too. With nothing to
+measure from, the place goes to the end of the day.
+
+On a trip across cities the sheet opens on the day the place costs least,
+else on the first day.
 
 ## Web's two stale bugs, and what iOS does instead
 

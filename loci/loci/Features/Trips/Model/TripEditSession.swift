@@ -58,8 +58,12 @@ nonisolated enum TripEdits {
   /// A stop for a place added on the page. A stored place goes in by id; any
   /// other keeps its own pin and address, since the server has nothing to
   /// fill them from.
-  static func stop(from place: Loci_Poi_POIDetailedInfo) -> Loci_Trip_TripStop {
-    var stop = TripStopBuilder.stop(from: place, orderIndex: 0)
+  static func stop(
+    from place: Loci_Poi_POIDetailedInfo,
+    orderIndex: Int = 0,
+    id: String = UUID().uuidString.lowercased()
+  ) -> Loci_Trip_TripStop {
+    var stop = TripStopBuilder.stop(from: place, orderIndex: orderIndex, id: id)
     if GoogleMapsRoute.hasCoordinate(place) {
       stop.latitude = place.latitude
       stop.longitude = place.longitude
