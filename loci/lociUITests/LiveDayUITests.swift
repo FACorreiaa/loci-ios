@@ -140,9 +140,12 @@ final class LiveDayUITests: XCTestCase {
     dragGrabber(by: -260, in: app)
     expect(grabber, value: "full", "Dragging up did not open the sheet fully")
     XCTAssertLessThan(grabber.frame.minY, half - 100, "The sheet says full and did not grow")
+    let places = element("live-places", in: app)
+    XCTAssertTrue(places.waitForNonExistence(timeout: 5), "Food & sights covers the full sheet")
 
     dragGrabber(by: 260, in: app)
     expect(grabber, value: "half", "Dragging down did not bring the sheet back to half")
+    XCTAssertTrue(places.waitForExistence(timeout: 5), "Food & sights did not come back with the map")
 
     dragGrabber(by: 300, in: app)
     expect(grabber, value: "small", "Dragging down again did not make the sheet small")

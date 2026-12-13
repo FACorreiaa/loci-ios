@@ -114,7 +114,6 @@ struct LivePlacesToggle: View {
       .contentShape(Capsule())
     }
     .buttonStyle(.plain)
-    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     .accessibilityAddTraits(isOn ? .isSelected : [])
     .accessibilityHint("Shows the other places your search found near this day")
     .accessibilityIdentifier("live-places")

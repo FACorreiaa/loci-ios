@@ -50,6 +50,8 @@ struct LiveDayView: View {
   @State private var walkingDay: WalkDay?
   @State private var heldPoint: HeldPoint?
   @State private var heldName = ""
+  /// The height "Food & sights" takes at this text size.
+  @ScaledMetric(relativeTo: .caption) private var placesToggleHeight: CGFloat = 36
   private let asksBestOrder: Bool
   private let showsPlaces: Bool
   private let bareMap: Bool
@@ -102,7 +104,7 @@ struct LiveDayView: View {
           actions: sheetActions
         )
       }
-      .overlay(alignment: .top) { topBar }
+      .overlay(alignment: .top) { topBar(room: proxy.size.height - panelHeight) }
       .onChange(of: window(in: proxy), initial: true) { _, new in
         let isFirst = mapWindow == nil
         mapWindow = new
@@ -153,7 +155,9 @@ struct LiveDayView: View {
 
   // MARK: Top of the map
 
-  @ViewBuilder private var topBar: some View {
+  /// `room` is the height the sheet leaves above it.
+  @ViewBuilder
+  private func topBar(room: CGFloat) -> some View {
     if isPickingStart {
       HStack(spacing: 12) {
         Label("Tap the map where the route starts", systemImage: "mappin.and.ellipse")
@@ -166,10 +170,10 @@ struct LiveDayView: View {
       .overlay { Capsule().strokeBorder(Color.lociBorder) }
       .padding(.horizontal, LociTheme.defaultPadding).padding(.top, 8)
     } else {
-      HStack(alignment: .top, spacing: 8) {
-        LiveDaySwitcher(days: store.trip.days, tripCity: store.trip.cityName, selectedID: store.dayID) { store.select(dayID: $0) }
-        Spacer(minLength: 0)
-        VStack(alignment: .trailing, spacing: 8) {
+      VStack(alignment: .trailing, spacing: 8) {
+        HStack(alignment: .top, spacing: 8) {
+          LiveDaySwitcher(days: store.trip.days, tripCity: store.trip.cityName, selectedID: store.dayID) { store.select(dayID: $0) }
+          Spacer(minLength: 0)
           Button {
             frame()
           } label: {
@@ -181,9 +185,11 @@ struct LiveDayView: View {
           }
           .accessibilityLabel("Show the whole route")
           .accessibilityIdentifier("live-fit-route")
-          if store.offersPlaces {
-            LivePlacesToggle(isOn: store.places.isOn, isLoading: store.places.isLoading) { togglePlaces() }
-          }
+        }
+        // On a line of its own: it grows with the text and leaves the days their room.
+        // A sheet that comes up to it takes its place, so it never covers the modes.
+        if store.offersPlaces, room >= 64 + placesToggleHeight {
+          LivePlacesToggle(isOn: store.places.isOn, isLoading: store.places.isLoading) { togglePlaces() }
         }
       }
       .padding(.horizontal, LociTheme.defaultPadding).padding(.top, 8)
