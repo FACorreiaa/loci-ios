@@ -82,6 +82,8 @@ import SwiftProtobuf
   var heldSuggestion: OrderSuggestion?
   /// A suggested order is being asked for.
   var isSuggesting = false
+  /// The search's other places, on the map or not (LiveDayStore+Places).
+  let places: LiveDayPlaces
 
   @ObservationIgnored private let client: TripEditClient
   @ObservationIgnored private let marks: StopMarkClient
@@ -132,6 +134,7 @@ import SwiftProtobuf
     ledger: StopVisitLedger = StopVisitLedger(),
     orders: StopOrderClient = .live,
     capability: StopOrderCapability = .shared,
+    places: DayPlacesLoader = .live,
     accountID: @escaping () -> String = { AuthSessionManager.shared.currentUserID ?? "" },
     delay: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
     pause: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
@@ -148,6 +151,7 @@ import SwiftProtobuf
     self.ledger = ledger
     self.orders = orders
     self.capability = capability
+    self.places = LiveDayPlaces(loader: places)
     self.accountID = accountID
     self.pause = pause
     self.now = now

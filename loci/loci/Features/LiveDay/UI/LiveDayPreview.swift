@@ -39,6 +39,10 @@ struct LiveDayPreview: View {
     case bestOrder
     /// A point held on the map, waiting for its name.
     case dropPin
+    /// "Food & sights" on: the search's other places around the day.
+    case places
+    /// One of them picked: a restaurant, and the hotel.
+    case placePicked, hotelPicked
 
     static var requested: Variant {
       let arguments = ProcessInfo.processInfo.arguments
@@ -100,6 +104,9 @@ struct LiveDayPreview: View {
       case .bestOrder: LiveDayView.Initial(detent: .high, asksBestOrder: true)
       case .dropPin: LiveDayView.Initial(heldPoint: LiveDayView.HeldPoint(latitude: 41.3870, longitude: 2.1700))
       case .startPicker: LiveDayView.Initial(showsStartPicker: true)
+      case .places: LiveDayView.Initial(showsPlaces: true)
+      case .placePicked: LiveDayView.Initial(selectedID: "place:bcn-place-cerveseria", showsPlaces: true)
+      case .hotelPicked: LiveDayView.Initial(selectedID: "place:bcn-place-casa-bonay", showsPlaces: true)
       case .selected: LiveDayView.Initial(selectedID: "bcn-1-0")
       default: LiveDayView.Initial()
       }
@@ -164,6 +171,7 @@ struct LiveDayPreview: View {
         capability.set(isOffline ? .unknown : .new)
         return capability
       }(),
+      places: previewPlaces,
       accountID: { "preview" },
       location: location,
       tripCache: nil,
@@ -305,6 +313,7 @@ extension Loci_Trip_TripDraft {
     trip.id = "00000000-0000-4000-8000-0000000000bc"
     trip.title = "Three days in Barcelona"
     trip.cityName = "Barcelona"
+    trip.sourceSessionID = "preview"
     trip.version = 4
     trip.viewerRole = .owner
     trip.days = days.enumerated().map { index, entry in
@@ -439,6 +448,32 @@ nonisolated private enum PreviewStopOrder {
       return permutations(rest).map { [first] + $0 }
     }
   }
+}
+
+/// What the trip's search found besides its plan, in the Eixample mostly, and
+/// one place in Sitges, too far from any day to be drawn.
+private let previewPlaces = DayPlacesLoader { _ in
+  func place(_ id: String, _ name: String, _ latitude: Double, _ longitude: Double) -> Loci_Poi_POIDetailedInfo {
+    var place = Loci_Poi_POIDetailedInfo()
+    place.id = "bcn-place-\(id)"
+    place.name = name
+    place.latitude = latitude
+    place.longitude = longitude
+    return place
+  }
+  try? await Task.sleep(for: .milliseconds(300))
+  var answer = Loci_Chat_AiCityResponse()
+  answer.restaurants = [
+    place("cerveseria", "Cerveseria Catalana", 41.3917, 2.1609),
+    place("cal-pep", "Cal Pep", 41.3838, 2.1835),
+    place("sitges", "El Pou", 41.2353, 1.8115),
+  ]
+  answer.itineraryResponse.bars = [place("paradiso", "Paradiso", 41.3838, 2.1823)]
+  answer.hotels = [place("casa-bonay", "Casa Bonay", 41.3925, 2.1752)]
+  answer.activities = [place("batllo", "Casa Batlló", 41.3917, 2.1649), place("sant-pau", "Recinte Modernista de Sant Pau", 41.4116, 2.1743)]
+  // The plan's own stop comes back with the search; the day already has it.
+  answer.pointsOfInterest = [place("sagrada", "Sagrada Família", 41.4036, 2.1744), place("catedral", "Catedral de Barcelona", 41.3840, 2.1762)]
+  return answer
 }
 
 /// A server nobody can reach.

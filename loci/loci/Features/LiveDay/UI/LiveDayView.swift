@@ -23,6 +23,8 @@ struct LiveDayView: View {
     var heldPoint: HeldPoint?
     /// Best order asked for as soon as the day is up. Design previews only.
     var asksBestOrder = false
+    /// The search's other places already on the map. Design previews only.
+    var showsPlaces = false
   }
 
   /// A point held on the map, to add to the day once it has a name.
@@ -49,6 +51,7 @@ struct LiveDayView: View {
   @State private var heldPoint: HeldPoint?
   @State private var heldName = ""
   private let asksBestOrder: Bool
+  private let showsPlaces: Bool
   private let bareMap: Bool
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.openURL) private var openURL
@@ -69,6 +72,7 @@ struct LiveDayView: View {
     _sheet = State(initialValue: initial.showsStartPicker ? .startPicker : nil)
     _heldPoint = State(initialValue: initial.heldPoint)
     asksBestOrder = initial.asksBestOrder
+    showsPlaces = initial.showsPlaces
   }
 
   var body: some View {
@@ -124,6 +128,7 @@ struct LiveDayView: View {
       Text("It goes at the end of the day, on this spot. Give it a name you'll recognise.")
     }
     .task {
+      if showsPlaces, !store.places.isOn { await store.togglePlaces() }
       guard asksBestOrder else { return }
       // Once the route has a start to measure from.
       try? await Task.sleep(for: .seconds(1))
@@ -164,20 +169,50 @@ struct LiveDayView: View {
       HStack(alignment: .top, spacing: 8) {
         LiveDaySwitcher(days: store.trip.days, tripCity: store.trip.cityName, selectedID: store.dayID) { store.select(dayID: $0) }
         Spacer(minLength: 0)
-        Button {
-          frame()
-        } label: {
-          Image(systemName: "point.topleft.down.to.point.bottomright.curvepath")
-            .font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.lociInk)
-            .frame(width: 40, height: 40)
-            .background(Color.lociPaper, in: Circle())
-            .overlay { Circle().strokeBorder(Color.lociBorder) }
+        VStack(alignment: .trailing, spacing: 8) {
+          Button {
+            frame()
+          } label: {
+            Image(systemName: "point.topleft.down.to.point.bottomright.curvepath")
+              .font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.lociInk)
+              .frame(width: 40, height: 40)
+              .background(Color.lociPaper, in: Circle())
+              .overlay { Circle().strokeBorder(Color.lociBorder) }
+          }
+          .accessibilityLabel("Show the whole route")
+          .accessibilityIdentifier("live-fit-route")
+          if store.offersPlaces {
+            LivePlacesToggle(isOn: store.places.isOn, isLoading: store.places.isLoading) { togglePlaces() }
+          }
         }
-        .accessibilityLabel("Show the whole route")
-        .accessibilityIdentifier("live-fit-route")
       }
       .padding(.horizontal, LociTheme.defaultPadding).padding(.top, 8)
     }
+  }
+
+  // MARK: The search's other places
+
+  private func togglePlaces() {
+    if store.place(pin: selectedID) != nil { selectedID = nil }
+    Task {
+      LiveDayAnalytics.placesToggled(!store.places.isOn)
+      await store.togglePlaces()
+      // What went wrong is said in the list, which the small sheet hides.
+      if store.notice != nil, detent == .low { detent = .mid }
+    }
+  }
+
+  private func add(_ place: DayPlace) {
+    guard let said = store.add(place) else { return }
+    selectedID = nil
+    LiveDayAnalytics.added(knownPlace: SavedPlace.isStoredID(place.place.id), method: "map_place")
+    AccessibilityNotification.Announcement(said).post()
+  }
+
+  private func start(at place: DayPlace) {
+    selectedID = nil
+    LiveDayAnalytics.startChanged(store.startAt(place))
+    AccessibilityNotification.Announcement(String(localized: "The day now starts at \(place.name).")).post()
   }
 
   // MARK: A held point
@@ -240,6 +275,8 @@ struct LiveDayView: View {
     actions.addStop = { sheet = .addStop }
     actions.openOverview = onOverview
     actions.selectDay = { store.select(dayID: $0) }
+    actions.addPlace = { add($0) }
+    actions.startAtPlace = { start(at: $0) }
     if let day = store.trip.days.first(where: { $0.id == store.dayID }) {
       actions.walk = { walkingDay = WalkDay.from(trip: store.trip, day: day) }
     }
