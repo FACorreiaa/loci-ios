@@ -7,6 +7,8 @@ struct StopRow: View {
   let isEditing: Bool
   /// The day's date, so a stamp can name the weekday a place is shut on.
   var dayDate: Date?
+  /// A ring for a stop an AI edit added or changed (`TripEditHighlights`).
+  var highlight: StopHighlight?
   let onDuration: (Int) -> Void
 
   @ScaledMetric(relativeTo: .caption) private var numberWidth = 20
@@ -17,11 +19,16 @@ struct StopRow: View {
 
   private var savedDuration: Int { stop.hasDurationMinutes ? Int(stop.durationMinutes) : 60 }
 
+  private var ringColor: Color? { highlight?.ringColor }
+
+  private var highlightValue: String { highlight?.spoken ?? "" }
+
   var body: some View {
     HStack(alignment: .top, spacing: 12) {
       Text("\(stop.orderIndex + 1)").lociCoordStyle(11).frame(minWidth: numberWidth)
       VStack(alignment: .leading, spacing: 3) {
         Text(stop.name).font(.lociHeadline(16)).foregroundStyle(Color.lociInk)
+          .accessibilityValue(highlightValue)
         if stop.hasCheck, let line = StopCheckLine(stop.check, dayDate: dayDate) { CheckStamp(line: line) }
         if !stop.notes.isEmpty { Text(stop.notes).font(.lociCaption()).foregroundStyle(Color.lociMutedInk).lineLimit(2) }
         // The traveller's own note; every role sees it.
@@ -33,7 +40,11 @@ struct StopRow: View {
         }
       }
     }
-    .listRowBackground(Color.lociCard)
+    .listRowBackground(
+      Color.lociCard.overlay {
+        if let ringColor { Rectangle().strokeBorder(ringColor, lineWidth: 2) }
+      }
+    )
     .onAppear { duration = savedDuration }
     .onChange(of: savedDuration) { _, new in duration = new }
     // Debounced like the day window's TimeRow: a run of taps sends one edit,
@@ -46,6 +57,23 @@ struct StopRow: View {
         guard !Task.isCancelled else { return }
         onDuration(new)
       }
+    }
+  }
+}
+
+/// How a ringed stop looks and is spoken, on Overview and on the Day.
+extension StopHighlight {
+  var ringColor: Color {
+    switch self {
+    case .added: Color.lociSuccess
+    case .changed: Color.lociCoral
+    }
+  }
+
+  var spoken: String {
+    switch self {
+    case .added: TripEditCopy.addedByLoci
+    case .changed: TripEditCopy.changedByLoci
     }
   }
 }

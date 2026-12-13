@@ -64,4 +64,13 @@ struct TripProposalsTests {
     #expect(TripActionError(kind: .stale, message: "").tripPageMessage.contains("just changed"))
     #expect(TripActionError(kind: .invalid, message: "").tripPageMessage.contains("no longer on the trip"))
   }
+
+  @Test func aReplanLimitOnTheTripPageOffersThePlans() {  // owner rule: the link is on every limit notice
+    let limit = TripActionError(kind: .limit, message: "You've used today's AI re-plans.")
+    #expect(limit.tripPageFailure == TripProposalsSection.Failure(message: "You've used today's AI re-plans.", offersPlans: true))
+    // Told by the kind, never the words.
+    #expect(!TripActionError(kind: .other, message: "You've used today's AI re-plans.").tripPageFailure.offersPlans)
+    #expect(!TripActionError(kind: .stale, message: "").tripPageFailure.offersPlans)
+    #expect(TripActionError(kind: .stale, message: "").tripPageFailure.message.contains("just changed"))
+  }
 }

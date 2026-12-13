@@ -61,7 +61,7 @@ struct HotelReportCard: View {
       if let confirmation, !confirmation.isEmpty { return .added(confirmation) }
       let hotel = tapped.flatMap { names.indices.contains($0) ? names[$0] : nil }
       return .added(hotel.map { HotelReport.addedMessage(hotel: $0, trip: "") } ?? String(localized: "Added to your trip."))
-    case .failed(let text): return .failed(text)
+    case .failed(let text), .limited(let text): return .failed(text)
     case .ready, .dismissed, nil: return .ready
     }
   }

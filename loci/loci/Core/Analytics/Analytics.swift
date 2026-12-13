@@ -98,9 +98,20 @@ enum AnalyticsEvent: String {
   case liveDayModeChanged = "live_day_mode_changed"
   /// The live day's start was picked. Properties: kind (my_location | hotel | stop | place | map_point | default).
   case liveDayStartChanged = "live_day_start_changed"
+  /// "Food & sights" was turned on or off on the day's map. Properties: on.
+  case liveDayPlacesToggled = "live_day_places_toggled"
   /// The day's next leg was handed to Apple Maps. Properties: mode. iOS only;
   /// Google's hand-off is `itinerary_google_link_opened` with surface "live_day".
   case liveDayAppleMapsOpened = "live_day_apple_maps_opened"
+  /// An AI edit went into a trip. Properties: added, changed, unresolved (counts only, no text).
+  /// The four trip-edit names follow the web 4a plan; web has not shipped them yet.
+  case tripEditApplied = "trip_edit_applied"
+  /// That edit was undone, from its card or its toast. Properties: as `trip_edit_applied`.
+  case tripEditUndone = "trip_edit_undone"
+  /// "Search instead" sent the words as a search. Properties: surface (discover | assistant | results | planner).
+  case tripEditSearchInstead = "trip_edit_search_instead"
+  /// A trip was picked for an edit that named none. Properties: surface.
+  case tripPickChosen = "trip_pick_chosen"
 }
 
 @MainActor enum Analytics {

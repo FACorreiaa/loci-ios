@@ -255,8 +255,8 @@ nonisolated extension SearchState {
       return .completed
     case .route, .gastronomy, .actionProposal, .accessibleRoute, .hotelComparison, .tripEdit, .tripPick:
       // Route, gastronomy, trip actions, walking legs and hotel reports are
-      // handled above. Trip edits and picks only reach an app that says it
-      // can show them, and this one doesn't yet.
+      // handled above. Trip edits and picks are the trip turn's
+      // (`SearchSessionController.tripTurn`), not the search state's.
       break
     }
     return nil

@@ -66,6 +66,8 @@ nonisolated struct ConnectAddToTripService: AddToTripService {
 nonisolated struct AddedStop: Equatable, Sendable {
   let trip: Loci_Trip_TripDraft
   let dayNumber: Int32
+  /// The stop it follows; empty when it went to the end.
+  var afterName = ""
 }
 
 nonisolated enum AddToTripFlow {
@@ -94,6 +96,7 @@ nonisolated enum AddToTripFlow {
     let fresh = try await service.trip(id: tripID)
     guard let request = AddToTripPayload.addStop(to: fresh, dayNumber: dayNumber, poi: poi) else { throw AddToTripError.dayMissing }
     let updated = try await service.addStop(request)
-    return AddedStop(trip: updated, dayNumber: dayNumber)
+    let after = request.hasAfterStopID ? fresh.days.lazy.flatMap(\.stops).first { $0.id == request.afterStopID } : nil
+    return AddedStop(trip: updated, dayNumber: dayNumber, afterName: after?.name ?? "")
   }
 }

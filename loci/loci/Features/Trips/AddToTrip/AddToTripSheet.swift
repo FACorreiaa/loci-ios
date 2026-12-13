@@ -130,7 +130,7 @@ struct AddToTripSheet: View {
             HStack {
               VStack(alignment: .leading, spacing: 2) {
                 Text(AddToTripPayload.dayLabel(day, tripCity: trip.cityName)).font(.lociBody(15)).foregroundStyle(Color.lociInk)
-                Text(AddToTripPayload.stopCount(day)).lociCoordStyle(9)
+                Text(AddToTripPayload.dayDetail(day, for: store.poi)).lociCoordStyle(9)
               }
               Spacer(minLength: 8)
               if store.selectedDayNumber == day.dayNumber {
@@ -150,7 +150,7 @@ struct AddToTripSheet: View {
   private func addedSection(_ added: AddedStop) -> some View {
     Section {
       VStack(alignment: .leading, spacing: 12) {
-        Label(AddToTripPayload.addedMessage(dayNumber: added.dayNumber), systemImage: "checkmark.circle.fill")
+        Label(AddToTripPayload.addedMessage(dayNumber: added.dayNumber, after: added.afterName), systemImage: "checkmark.circle.fill")
           .font(.lociHeadline(17))
           .foregroundStyle(Color.lociForest)
         Text("\(store.placeName) is in \(AddToTripPayload.tripTitle(added.trip)).")

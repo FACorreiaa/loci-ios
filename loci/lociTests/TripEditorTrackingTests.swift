@@ -521,4 +521,24 @@ import Testing
     #expect(!renamed.keepsDraft)
     #expect(!TripEditorActions.Outcome.unchanged.keepsDraft)
   }
+
+  // MARK: - An AI edit's rings (Task 13)
+
+  @Test func theRingsGoWhenTheTripIsEditedAgain() {
+    let highlights = TripEditHighlights(sleep: { try? await Task.sleep(for: $0) })
+    highlights.set(tripID: "t1", added: ["s1"], changed: ["s2"], version: 4)
+    // An older copy on screen while the edited trip loads: the rings wait for it.
+    highlights.clearIfEdited(tripID: "t1", shownVersion: 3)
+    #expect(highlights.kind(tripID: "t1", stopID: "s1") == .added)
+    // The AI's own version is the trip the rings belong to.
+    highlights.clearIfEdited(tripID: "t1", shownVersion: 4)
+    #expect(highlights.kind(tripID: "t1", stopID: "s2") == .changed)
+    // Another trip moving on leaves these alone.
+    highlights.clearIfEdited(tripID: "t2", shownVersion: 9)
+    #expect(highlights.version("t1") == 4)
+    // The first edit after the AI's.
+    highlights.clearIfEdited(tripID: "t1", shownVersion: 5)
+    let scrollTarget = highlights.first("t1")
+    #expect(highlights.kind(tripID: "t1", stopID: "s1") == nil && highlights.version("t1") == nil && scrollTarget == nil)
+  }
 }

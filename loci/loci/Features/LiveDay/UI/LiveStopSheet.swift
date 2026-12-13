@@ -166,12 +166,31 @@ struct LiveStopSheet: View {
       .padding(.horizontal, LociTheme.defaultPadding)
       .padding(.bottom, 8)
     } peek: {
-      LiveNextStop(store: store, selectedID: $selectedID)
-        .padding(.horizontal, LociTheme.defaultPadding)
-        .padding(.bottom, 10)
+      Group {
+        if let place = store.place(pin: selectedID) {
+          placeCard(place)
+        } else {
+          LiveNextStop(store: store, selectedID: $selectedID)
+        }
+      }
+      .padding(.horizontal, LociTheme.defaultPadding)
+      .padding(.bottom, 10)
     } content: {
+      if let place = store.place(pin: selectedID) {
+        placeCard(place).padding(.horizontal, LociTheme.defaultPadding).padding(.bottom, 8)
+      }
       LiveStopList(store: store, location: location, selectedID: $selectedID, actions: actions)
     }
+  }
+
+  private func placeCard(_ place: DayPlace) -> some View {
+    LivePlaceCard(
+      place: place,
+      insertion: store.insertion(of: place),
+      onAdd: store.canReorder ? { actions.addPlace(place) } : nil,
+      onStart: place.kind == .hotel ? { actions.startAtPlace(place) } : nil,
+      onClose: { selectedID = nil }
+    )
   }
 
   /// "3 stops left · 4.2 km", or what there is to say instead.
@@ -243,6 +262,8 @@ struct LiveStopSheetActions {
   var openAppleMaps: (() -> Void)?
   var openGoogleMaps: (() -> Void)?
   var selectDay: (String) -> Void = { _ in }
+  var addPlace: (DayPlace) -> Void = { _ in }
+  var startAtPlace: (DayPlace) -> Void = { _ in }
 }
 
 /// The list in the sheet: where the route starts, then a row per stop of the
@@ -305,6 +326,7 @@ struct LiveStopList: View {
           .accessibilityIdentifier("live-add-stop")
           .liveRow()
         }
+        LiveBestOrder(store: store)
         if store.mode != .transit { LiveHandoffRow(store: store, actions: actions, isTransit: false) }
         if let walk = actions.walk, !store.destinations.isEmpty {
           Button(action: walk) {
@@ -325,6 +347,10 @@ struct LiveStopList: View {
       .environment(\.defaultMinListRowHeight, 0)
       // The system's own handle: a row is picked up at once, without a long press.
       .environment(\.editMode, .constant(store.canReorder ? .active : .inactive))
+      // The first edit after an AI edit ends its rings, here as on Overview.
+      .onChange(of: store.trip.version, initial: true) { _, version in
+        TripEditHighlights.shared.clearIfEdited(tripID: store.trip.id, shownVersion: version)
+      }
       .onChange(of: selectedID) { _, id in
         guard let id else { return }
         // A ticked stop picked on the map: unfold so its row is there to show.
@@ -342,6 +368,7 @@ struct LiveStopList: View {
       leg: leg,
       isSelected: stop.id == selectedID,
       isBeingAdded: ReorderQueue.isBeingAdded(stop.id),
+      highlight: TripEditHighlights.shared.kind(tripID: store.trip.id, stopID: stop.id),
       actions: actions
     )
     .liveRow(isSelected: stop.id == selectedID)
@@ -379,6 +406,12 @@ struct LiveStopList: View {
       }
     }
     guard store.canReorder else { return row }
+    if store.canLock {
+      row.lock = { locked in
+        store.setLocked(stop.id, locked)
+        LiveDayAnalytics.edited(locked ? "lock" : "unlock")
+      }
+    }
     row.remove = {
       store.remove(stopID: stop.id)
       LiveDayAnalytics.edited("remove")

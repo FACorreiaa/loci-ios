@@ -258,7 +258,10 @@ private struct ActivityRowLink: View {
   let now: Date
 
   var body: some View {
-    if let destination = ActivityDestination(entry) {
+    if case let .trip(id) = ActivityDestination(entry) {
+      Button { AppRouter.shared.open(.trip(id: id)) } label: { ActivityRow(entry: entry, now: now) }
+        .buttonStyle(.plain)
+    } else if let destination = ActivityDestination(entry) {
       NavigationLink(value: destination) { ActivityRow(entry: entry, now: now) }
     } else {
       ActivityRow(entry: entry, now: now)
@@ -454,6 +457,7 @@ struct ActivityDestinationView: View {
     case .nearby: NearbyView()
     case let .savedItinerary(id, sessionId): SavedItineraryLoader(id: id, sessionId: sessionId)
     case .favourite(let item): SavedPlaceDetailView(item: item)
+    case .trip: EmptyView()  // Opened through AppRouter by the row; never pushed.
     }
   }
 }

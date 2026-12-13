@@ -102,4 +102,16 @@ struct ActivityDestinationTests {
     #expect(SavedItineraryMatch.find(in: all, id: "gone", sessionId: "") == nil)
     #expect(SavedItineraryMatch.find(in: [], id: "saved-1", sessionId: "sess-1") == nil)
   }
+
+  @Test func aTripEditOpensItsTrip() {
+    var edit = entry(kind: .tripEdit, detail: "trip", refId: "")
+    edit.tripId = "t1"
+    #expect(ActivityDestination(edit) == .trip(id: "t1"))
+  }
+
+  @Test func aTripEditWithNoTripOpensNothing() {
+    let edit = entry(kind: .tripEdit, detail: "trip", refId: "")
+    #expect(edit.tripId.isEmpty)
+    #expect(ActivityDestination(edit) == nil)
+  }
 }

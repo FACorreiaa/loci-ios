@@ -15,7 +15,8 @@ struct AskLociControllerTests {
         var context = Loci_Assistant_ClientContext()
         context.screen = "test"
         return context
-      }
+      },
+      applied: { _ in }
     )
     return (controller, speaker)
   }
@@ -152,6 +153,55 @@ struct AskLociControllerTests {
     #expect(controller.changes == 0)
   }
 
+  @Test("the request says this build draws trip edits")
+  func theRequestSaysThisBuildDrawsTripEdits() async {
+    let service = FakeAskLociService([.done(reason: .complete)])
+    let (controller, _) = make(service)
+    controller.ask("Hi", voice: false)
+    await controller.waitForAnswer()
+    #expect(service.requests.first?.capabilities == [.tripEdit])
+  }
+
+  @Test("an applied edit is handed to the applier once")
+  func anAppliedEditIsHandedToTheApplierOnce() async {
+    let service = FakeAskLociService([.tripEdited(prior: 3, applied: 4), .done(reason: .complete)])
+    var handed: [TripEditModel] = []
+    let controller = AskLociController(
+      service: service,
+      speaker: FakeSpeaker(),
+      context: { Loci_Assistant_ClientContext() },
+      applied: { handed.append($0) }
+    )
+    controller.ask("add it", voice: false)
+    await controller.waitForAnswer()
+    #expect(handed.map(\.key) == ["t1:4"])
+    #expect(controller.turns[0].cards.map(\.id) == ["trip-edit-t1:4"])
+  }
+
+  @Test("a confirmed re-plan says the plan was replaced")
+  func aConfirmedReplacePlanSaysSo() async {
+    let service = FakeAskLociService([.replacePlanProposal(id: "r1"), .done(reason: .complete)])
+    service.confirmation = ""
+    let (controller, _) = make(service)
+    controller.ask("redo it", voice: false)
+    await controller.waitForAnswer()
+    await controller.confirm(card: "r1", turn: controller.turns[0].id)
+    #expect(controller.turns[0].cards == [.note(id: "r1", text: "Plan replaced.")])
+  }
+
+  @Test("a refused re-plan keeps the card with the limit copy")
+  func aRefusedRePlanKeepsTheCardWithTheLimitCopy() async {
+    let message = "You've used today's AI re-plans. Try again tomorrow."
+    let service = FakeAskLociService([.replacePlanProposal(id: "r1"), .done(reason: .complete)])
+    service.confirmError = TripActionError(kind: .limit, message: message)
+    let (controller, _) = make(service)
+    controller.ask("redo it", voice: false)
+    await controller.waitForAnswer()
+    await controller.confirm(card: "r1", turn: controller.turns[0].id)
+    #expect(controller.state(ofCard: "r1") == .limited(message))
+    #expect(controller.turns[0].cards.map(\.id) == ["r1"])
+  }
+
   @Test("Not now removes the card and tells the server, even if the server is unreachable")
   func dismiss() async {
     let service = FakeAskLociService([.place(id: "p1"), .done(reason: .complete)])
@@ -217,6 +267,7 @@ private final class FakeAskLociService: AskLociService, @unchecked Sendable {
   private var _dismissed: [String] = []
   private var _confirmError: TripActionError?
   private var _dismissError: TripActionError?
+  var confirmation = "Saved it."
 
   init(_ events: [Loci_Assistant_AssistantEvent], fail: AskLociFailure? = nil, hang: Bool = false) {
     self.events = events
@@ -268,7 +319,7 @@ private final class FakeAskLociService: AskLociService, @unchecked Sendable {
     locked { _confirmed.append(proposalID) }
     if let confirmError { throw confirmError }
     var response = Loci_Assistant_ConfirmActionResponse()
-    response.confirmation = "Saved it."
+    response.confirmation = confirmation
     return response
   }
 
@@ -302,6 +353,23 @@ extension Loci_Assistant_AssistantEvent {
     proposal.kind = .place(place)
     var event = Self()
     event.event = .proposal(proposal)
+    return event
+  }
+
+  static func tripEdited(prior: Int64, applied: Int64) -> Self {
+    var event = Self()
+    event.event = .tripEdited(TripEvents.payload(prior: prior, applied: applied))
+    return event
+  }
+
+  static func replacePlanProposal(id: String) -> Self {
+    var proposal = Loci_Chat_ActionProposal()
+    proposal.id = id
+    proposal.action.replacePlan = Loci_Chat_ReplacePlanAction()
+    var wrapper = Loci_Assistant_Proposal()
+    wrapper.kind = .trip(proposal)
+    var event = Self()
+    event.event = .proposal(wrapper)
     return event
   }
 

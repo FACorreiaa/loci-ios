@@ -141,6 +141,11 @@ actor FakeTripServer {
           named.id = stop.name.lowercased()
           return TripOrder.adding(named, dayID: day, afterStopID: after, to: trip)
         }
+      },
+      lock: { _, stop, locked, version throws(TripRPCError) in
+        try await self.save("lock:\(stop):\(locked):v\(version)", version: version) { trip in
+          TripOrder.settingLocked(locked, stopID: stop, in: trip)
+        }
       }
     )
   }

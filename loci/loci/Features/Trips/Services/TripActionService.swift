@@ -4,7 +4,8 @@ import LociConnectProto
 
 /// Why a proposed trip change could not be applied, in the card's words.
 nonisolated struct TripActionError: Error, Equatable, Sendable {
-  enum Kind: Equatable, Sendable { case stale, gone, invalid, other }
+  /// `limit`: today's AI re-plans are used up; the card stays, with the plans link.
+  enum Kind: Equatable, Sendable { case stale, gone, invalid, limit, other }
 
   let kind: Kind
   let message: String
@@ -16,7 +17,13 @@ nonisolated struct TripActionError: Error, Equatable, Sendable {
 
   /// FailedPrecondition is a stale trip ("trip version conflict") or a
   /// proposal already used, dismissed or expired; the text tells them apart.
+  /// A refused re-plan is told by its code and quota header, never by its text.
   init(_ error: ConnectError?, fallback: String) {
+    if let error, error.code == .resourceExhausted, QuotaReason.of(error) == QuotaReason.replanDaily {
+      kind = .limit
+      message = TripEditCopy.server(error.message, else: TripEditCopy.replanLimitFallback)
+      return
+    }
     let text = error?.message ?? ""
     switch error?.code {
     case .failedPrecondition: kind = text.contains("version") ? .stale : .gone
@@ -32,6 +39,7 @@ nonisolated struct TripActionError: Error, Equatable, Sendable {
     case .stale: "This trip changed since the suggestion. Ask again for a fresh one."
     case .gone: "This suggestion was already used or has expired."
     case .invalid: "That change can't be made to this trip."
+    case .limit: message
     case .other: "Couldn't make that change. Try again."
     }
   }

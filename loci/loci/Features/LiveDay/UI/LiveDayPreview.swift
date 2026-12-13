@@ -33,6 +33,16 @@ struct LiveDayPreview: View {
     case notAsked
     /// A trip that opens on Overview: its first day is a travel day.
     case overview
+    /// La Boqueria locked in its place.
+    case locked
+    /// Best order asked for: the saving shown, nothing changed yet.
+    case bestOrder
+    /// A point held on the map, waiting for its name.
+    case dropPin
+    /// "Food & sights" on: the search's other places around the day.
+    case places
+    /// One of them picked: a restaurant, and the hotel.
+    case placePicked, hotelPicked
 
     static var requested: Variant {
       let arguments = ProcessInfo.processInfo.arguments
@@ -90,8 +100,13 @@ struct LiveDayPreview: View {
     var initial =
       switch variant {
       case .low: LiveDayView.Initial(detent: .low)
-      case .high, .allDone, .readOnly, .offline: LiveDayView.Initial(detent: .high)
+      case .high, .allDone, .readOnly, .offline, .locked: LiveDayView.Initial(detent: .high)
+      case .bestOrder: LiveDayView.Initial(detent: .high, asksBestOrder: true)
+      case .dropPin: LiveDayView.Initial(heldPoint: LiveDayView.HeldPoint(latitude: 41.3870, longitude: 2.1700))
       case .startPicker: LiveDayView.Initial(showsStartPicker: true)
+      case .places: LiveDayView.Initial(showsPlaces: true)
+      case .placePicked: LiveDayView.Initial(selectedID: "place:bcn-place-cerveseria", showsPlaces: true)
+      case .hotelPicked: LiveDayView.Initial(selectedID: "place:bcn-place-casa-bonay", showsPlaces: true)
       case .selected: LiveDayView.Initial(selectedID: "bcn-1-0")
       default: LiveDayView.Initial()
       }
@@ -150,6 +165,13 @@ struct LiveDayPreview: View {
       preferences: preferences,
       outbox: StopMarkOutbox(defaults: defaults),
       ledger: StopVisitLedger(defaults: defaults),
+      orders: previewOrders,
+      capability: {
+        let capability = StopOrderCapability()
+        capability.set(isOffline ? .unknown : .new)
+        return capability
+      }(),
+      places: previewPlaces,
       accountID: { "preview" },
       location: location,
       tripCache: nil,
@@ -199,6 +221,8 @@ struct LiveDayPreview: View {
         trip.days[0].stops[index].clearLatitude()
         trip.days[0].stops[index].clearLongitude()
       }
+    case .locked:
+      trip.days[0].stops[2].locked = true
     case .overview:
       trip.days[0].stops = []
       trip.days[0].travelDay = true
@@ -289,6 +313,7 @@ extension Loci_Trip_TripDraft {
     trip.id = "00000000-0000-4000-8000-0000000000bc"
     trip.title = "Three days in Barcelona"
     trip.cityName = "Barcelona"
+    trip.sourceSessionID = "preview"
     trip.version = 4
     trip.viewerRole = .owner
     trip.days = days.enumerated().map { index, entry in
@@ -343,6 +368,9 @@ private actor PreviewTripServer {
           stop.id = name
           return TripOrder.adding(stop, dayID: day, afterStopID: after, to: trip)
         }
+      },
+      lock: { _, stop, locked, version throws(TripRPCError) in
+        try await self.save(version) { TripOrder.settingLocked(locked, stopID: stop, in: $0) }
       }
     )
   }
@@ -374,6 +402,78 @@ private actor PreviewTripServer {
     trip.version += 1
     return trip
   }
+}
+
+/// SuggestStopOrder on the phone: every order of the stops free to move is
+/// tried, in straight lines, as the server would. Days here are short.
+private let previewOrders = StopOrderClient { request throws(TripRPCError) in
+  guard request.points.count >= 2 else { throw TripRPCError(code: .invalidArgument, message: "two points at least") }
+  try? await Task.sleep(for: .milliseconds(400))
+  return PreviewStopOrder.answer(request)
+}
+
+nonisolated private enum PreviewStopOrder {
+  static func answer(_ request: Loci_Trip_SuggestStopOrderRequest) -> Loci_Trip_SuggestStopOrderResponse {
+    let points = request.points
+    let free = points.indices.filter { points[$0].hasPosition && !points[$0].fixed }
+    var best = points
+    var bestLength = length(points, origin: request)
+    for order in permutations(free.map { points[$0] }) {
+      var candidate = points
+      for (slot, point) in zip(free, order) { candidate[slot] = point }
+      let candidateLength = length(candidate, origin: request)
+      if candidateLength < bestLength - 25 {
+        best = candidate
+        bestLength = candidateLength
+      }
+    }
+    var response = Loci_Trip_SuggestStopOrderResponse()
+    response.orderedIds = best.map(\.id)
+    response.beforeMeters = length(points, origin: request)
+    response.afterMeters = bestLength
+    return response
+  }
+
+  private static func length(_ points: [Loci_Trip_RoutePoint], origin request: Loci_Trip_SuggestStopOrderRequest) -> Double {
+    var path = points.filter(\.hasPosition).map { CLLocationCoordinate2D(latitude: $0.position.latitude, longitude: $0.position.longitude) }
+    if request.hasOrigin { path.insert(CLLocationCoordinate2D(latitude: request.origin.latitude, longitude: request.origin.longitude), at: 0) }
+    return zip(path, path.dropFirst()).reduce(0) { $0 + RouteEstimate.haversine($1.0, $1.1) }
+  }
+
+  private static func permutations<T>(_ items: [T]) -> [[T]] {
+    guard items.count > 1, items.count <= 6 else { return [items] }
+    return items.indices.flatMap { index in
+      var rest = items
+      let first = rest.remove(at: index)
+      return permutations(rest).map { [first] + $0 }
+    }
+  }
+}
+
+/// What the trip's search found besides its plan, in the Eixample mostly, and
+/// one place in Sitges, too far from any day to be drawn.
+private let previewPlaces = DayPlacesLoader { _ in
+  func place(_ id: String, _ name: String, _ latitude: Double, _ longitude: Double) -> Loci_Poi_POIDetailedInfo {
+    var place = Loci_Poi_POIDetailedInfo()
+    place.id = "bcn-place-\(id)"
+    place.name = name
+    place.latitude = latitude
+    place.longitude = longitude
+    return place
+  }
+  try? await Task.sleep(for: .milliseconds(300))
+  var answer = Loci_Chat_AiCityResponse()
+  answer.restaurants = [
+    place("cerveseria", "Cerveseria Catalana", 41.3917, 2.1609),
+    place("cal-pep", "Cal Pep", 41.3838, 2.1835),
+    place("sitges", "El Pou", 41.2353, 1.8115),
+  ]
+  answer.itineraryResponse.bars = [place("paradiso", "Paradiso", 41.3838, 2.1823)]
+  answer.hotels = [place("casa-bonay", "Casa Bonay", 41.3925, 2.1752)]
+  answer.activities = [place("batllo", "Casa Batlló", 41.3917, 2.1649), place("sant-pau", "Recinte Modernista de Sant Pau", 41.4116, 2.1743)]
+  // The plan's own stop comes back with the search; the day already has it.
+  answer.pointsOfInterest = [place("sagrada", "Sagrada Família", 41.4036, 2.1744), place("catedral", "Catedral de Barcelona", 41.3840, 2.1762)]
+  return answer
 }
 
 /// A server nobody can reach.

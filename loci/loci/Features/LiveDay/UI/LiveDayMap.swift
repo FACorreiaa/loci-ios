@@ -62,6 +62,9 @@ struct LiveDayMap: View {
   /// Imagery only, for UI tests: see `LiveDayView.Initial.bareMap`.
   var isBare = false
   var onPick: (CLLocationCoordinate2D) -> Void = { _ in }
+  /// A finger held on the map: a point to add to the day. Nil when the
+  /// traveller cannot add stops.
+  var onHold: ((CLLocationCoordinate2D) -> Void)?
 
   @State private var mapPointsPerPoint: Double?
   @State private var mapWidth: Double = 0
@@ -80,6 +83,7 @@ struct LiveDayMap: View {
         LiveDayMapContent(
           legs: store.route,
           pins: pins,
+          places: store.shownPlaces,
           spread: spread,
           selectedID: selectedID,
           hotel: store.model?.hotel,
@@ -106,9 +110,17 @@ struct LiveDayMap: View {
         },
         including: isPickingStart ? .all : .subviews
       )
+      .gesture(
+        MapHoldGesture(isEnabled: onHold != nil && !isPickingStart) { point in
+          if let coordinate = proxy.convert(point, from: .local) { onHold?(coordinate) }
+        }
+      )
     }
     .accessibilityIdentifier("live-map")
   }
+
+  /// How far a held finger may wander and still mean that point.
+  static let holdSlop: CGFloat = 12
 
   /// A frame around the whole day: every stop, the start and the hotel.
   static func frame(for store: LiveDayStore, in window: LiveMapWindow) -> MKMapRect? {
@@ -170,6 +182,8 @@ nonisolated struct LiveMapWindow: Equatable, Sendable {
 struct LiveDayMapContent: MapContent {
   let legs: [LiveDayStore.Leg]
   let pins: [LiveDayPin]
+  /// The search's other places, when they are shown.
+  var places: [DayPlace] = []
   var spread: [String: CLLocationCoordinate2D] = [:]
   var selectedID: String?
   var hotel: LiveHotel?
@@ -182,6 +196,19 @@ struct LiveDayMapContent: MapContent {
       MapPolyline(coordinates: Self.line(leg))
         .stroke(index == 0 ? Color.lociPrimary : Color.lociInk.opacity(0.5), style: Self.stroke(leg, isNext: index == 0))
         .mapOverlayLevel(level: .aboveRoads)
+    }
+    // Under the day's own pins.
+    ForEach(places) { place in
+      Annotation(place.name, coordinate: place.coordinate, anchor: .center) {
+        LivePlacePin(kind: place.kind, isSelected: place.pinID == selectedID)
+          .accessibilityElement()
+          .accessibilityLabel(place.name)
+          .accessibilityValue(place.kind.label)
+          .accessibilityAddTraits(place.pinID == selectedID ? [.isButton, .isSelected] : .isButton)
+          .accessibilityIdentifier("live-place-pin-\(place.id)")
+      }
+      .annotationTitles(.hidden)
+      .tag(place.pinID)
     }
     if let hotel {
       Annotation(hotel.name, coordinate: hotel.coordinate, anchor: .center) { LiveHotelPin(isStart: origin?.choice == .hotel) }

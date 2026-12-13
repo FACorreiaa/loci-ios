@@ -12,6 +12,8 @@ nonisolated enum ActivityDestination: Hashable, Sendable {
   case savedItinerary(id: String, sessionId: String)
   /// A favourited place, opened on what the favourite kept.
   case favourite(Loci_Favorites_V1_FavoriteItem)
+  /// A trip an AI edit changed. Opened through `AppRouter`, so it lands wherever the trip route does.
+  case trip(id: String)
 
   /// Nil for a kind this build does not know: the row shows, but opens nothing.
   init?(_ entry: ActivityEntry) {
@@ -26,6 +28,9 @@ nonisolated enum ActivityDestination: Hashable, Sendable {
         return
       }
       self = .favourite(Self.favourite(entry))
+    case .tripEdit:
+      guard !entry.tripId.isEmpty else { return nil }
+      self = .trip(id: entry.tripId)
     case .other: return nil
     }
   }

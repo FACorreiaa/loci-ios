@@ -19,6 +19,19 @@ struct LiveDayView: View {
     /// No street names or places on the map. Each is something a UI test
     /// has to read past, and there are hundreds.
     var bareMap = false
+    /// A point held on the map, waiting for its name.
+    var heldPoint: HeldPoint?
+    /// Best order asked for as soon as the day is up. Design previews only.
+    var asksBestOrder = false
+    /// The search's other places already on the map. Design previews only.
+    var showsPlaces = false
+  }
+
+  /// A point held on the map, to add to the day once it has a name.
+  struct HeldPoint: Identifiable, Equatable {
+    let id = UUID()
+    let latitude: Double
+    let longitude: Double
   }
 
   let store: LiveDayStore
@@ -35,6 +48,12 @@ struct LiveDayView: View {
   /// The part of the map the bar, the day switcher and the sheet leave free.
   @State private var mapWindow: LiveMapWindow?
   @State private var walkingDay: WalkDay?
+  @State private var heldPoint: HeldPoint?
+  @State private var heldName = ""
+  /// The height "Food & sights" takes at this text size.
+  @ScaledMetric(relativeTo: .caption) private var placesToggleHeight: CGFloat = 36
+  private let asksBestOrder: Bool
+  private let showsPlaces: Bool
   private let bareMap: Bool
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.openURL) private var openURL
@@ -53,16 +72,27 @@ struct LiveDayView: View {
     _detent = State(initialValue: initial.detent)
     _selectedID = State(initialValue: initial.selectedID)
     _sheet = State(initialValue: initial.showsStartPicker ? .startPicker : nil)
+    _heldPoint = State(initialValue: initial.heldPoint)
+    asksBestOrder = initial.asksBestOrder
+    showsPlaces = initial.showsPlaces
   }
 
   var body: some View {
     GeometryReader { proxy in
       ZStack(alignment: .bottom) {
-        LiveDayMap(store: store, selectedID: $selectedID, camera: $camera, isPickingStart: isPickingStart, isBare: bareMap) { coordinate in
-          choose(.mapPoint(latitude: coordinate.latitude, longitude: coordinate.longitude))
-          isPickingStart = false
-          detent = .mid
-        }
+        LiveDayMap(
+          store: store,
+          selectedID: $selectedID,
+          camera: $camera,
+          isPickingStart: isPickingStart,
+          isBare: bareMap,
+          onPick: { coordinate in
+            choose(.mapPoint(latitude: coordinate.latitude, longitude: coordinate.longitude))
+            isPickingStart = false
+            detent = .mid
+          },
+          onHold: store.canReorder ? { hold($0) } : nil
+        )
         .ignoresSafeArea()
         LiveStopSheet(
           store: store,
@@ -74,7 +104,7 @@ struct LiveDayView: View {
           actions: sheetActions
         )
       }
-      .overlay(alignment: .top) { topBar }
+      .overlay(alignment: .top) { topBar(room: proxy.size.height - panelHeight) }
       .onChange(of: window(in: proxy), initial: true) { _, new in
         let isFirst = mapWindow == nil
         mapWindow = new
@@ -88,6 +118,25 @@ struct LiveDayView: View {
     .navigationDestination(item: $walkingDay) { WalkDayView(day: $0, ticks: ticks(for: $0)) }
     .task { resumeWalk() }
     .sheet(item: $sheet) { sheetContent($0) }
+    .alert("Add this point to the day?", isPresented: isNamingPoint, presenting: heldPoint) { point in
+      TextField("Name", text: $heldName)
+        .accessibilityIdentifier("live-point-name")
+      Button("Add") {
+        store.addPoint(name: heldName, latitude: point.latitude, longitude: point.longitude)
+        LiveDayAnalytics.edited("add_point", method: "long_press")
+      }
+      .accessibilityIdentifier("live-point-add")
+      Button("Cancel", role: .cancel) {}
+    } message: { _ in
+      Text("It goes at the end of the day, on this spot. Give it a name you'll recognise.")
+    }
+    .task {
+      if showsPlaces, !store.places.isOn { await store.togglePlaces() }
+      guard asksBestOrder else { return }
+      // Once the route has a start to measure from.
+      try? await Task.sleep(for: .seconds(1))
+      await store.suggestOrder()
+    }
     .askLociContext(AskLociScreen(screen: "trip_day", city: store.model?.cityName, trips: [store.trip.id]))
     .modifier(lifecycle)
     .modifier(LiveDayFeedback(store: store, selectedID: selectedID, detent: detent))
@@ -107,7 +156,9 @@ struct LiveDayView: View {
 
   // MARK: Top of the map
 
-  @ViewBuilder private var topBar: some View {
+  /// `room` is the height the sheet leaves above it.
+  @ViewBuilder
+  private func topBar(room: CGFloat) -> some View {
     if isPickingStart {
       HStack(spacing: 12) {
         Label("Tap the map where the route starts", systemImage: "mappin.and.ellipse")
@@ -120,23 +171,67 @@ struct LiveDayView: View {
       .overlay { Capsule().strokeBorder(Color.lociBorder) }
       .padding(.horizontal, LociTheme.defaultPadding).padding(.top, 8)
     } else {
-      HStack(alignment: .top, spacing: 8) {
-        LiveDaySwitcher(days: store.trip.days, tripCity: store.trip.cityName, selectedID: store.dayID) { store.select(dayID: $0) }
-        Spacer(minLength: 0)
-        Button {
-          frame()
-        } label: {
-          Image(systemName: "point.topleft.down.to.point.bottomright.curvepath")
-            .font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.lociInk)
-            .frame(width: 40, height: 40)
-            .background(Color.lociPaper, in: Circle())
-            .overlay { Circle().strokeBorder(Color.lociBorder) }
+      VStack(alignment: .trailing, spacing: 8) {
+        HStack(alignment: .top, spacing: 8) {
+          LiveDaySwitcher(days: store.trip.days, tripCity: store.trip.cityName, selectedID: store.dayID) { store.select(dayID: $0) }
+          Spacer(minLength: 0)
+          Button {
+            frame()
+          } label: {
+            Image(systemName: "point.topleft.down.to.point.bottomright.curvepath")
+              .font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.lociInk)
+              .frame(width: 40, height: 40)
+              .background(Color.lociPaper, in: Circle())
+              .overlay { Circle().strokeBorder(Color.lociBorder) }
+          }
+          .accessibilityLabel("Show the whole route")
+          .accessibilityIdentifier("live-fit-route")
         }
-        .accessibilityLabel("Show the whole route")
-        .accessibilityIdentifier("live-fit-route")
+        // On a line of its own: it grows with the text and leaves the days their room.
+        // A sheet that comes up to it takes its place, so it never covers the modes.
+        if store.offersPlaces, room >= 64 + placesToggleHeight {
+          LivePlacesToggle(isOn: store.places.isOn, isLoading: store.places.isLoading) { togglePlaces() }
+        }
       }
       .padding(.horizontal, LociTheme.defaultPadding).padding(.top, 8)
     }
+  }
+
+  // MARK: The search's other places
+
+  private func togglePlaces() {
+    if store.place(pin: selectedID) != nil { selectedID = nil }
+    Task {
+      LiveDayAnalytics.placesToggled(!store.places.isOn)
+      await store.togglePlaces()
+      // What went wrong is said in the list, which the small sheet hides.
+      if store.notice != nil, detent == .low { detent = .mid }
+    }
+  }
+
+  private func add(_ place: DayPlace) {
+    guard let said = store.add(place) else { return }
+    selectedID = nil
+    LiveDayAnalytics.added(knownPlace: SavedPlace.isStoredID(place.place.id), method: "map_place")
+    AccessibilityNotification.Announcement(said).post()
+  }
+
+  private func start(at place: DayPlace) {
+    selectedID = nil
+    LiveDayAnalytics.startChanged(store.startAt(place))
+    AccessibilityNotification.Announcement(String(localized: "The day now starts at \(place.name).")).post()
+  }
+
+  // MARK: A held point
+
+  private func hold(_ coordinate: CLLocationCoordinate2D) {
+    guard store.canReorder, heldPoint == nil else { return }
+    heldName = ""
+    heldPoint = HeldPoint(latitude: coordinate.latitude, longitude: coordinate.longitude)
+  }
+
+  private var isNamingPoint: Binding<Bool> {
+    Binding(get: { heldPoint != nil }, set: { if !$0 { heldPoint = nil } })
   }
 
   // MARK: Sheets
@@ -187,6 +282,8 @@ struct LiveDayView: View {
     actions.addStop = { sheet = .addStop }
     actions.openOverview = onOverview
     actions.selectDay = { store.select(dayID: $0) }
+    actions.addPlace = { add($0) }
+    actions.startAtPlace = { start(at: $0) }
     if let day = store.trip.days.first(where: { $0.id == store.dayID }) {
       actions.walk = { walkingDay = WalkDay.from(trip: store.trip, day: day) }
     }

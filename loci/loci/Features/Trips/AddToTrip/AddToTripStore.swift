@@ -3,7 +3,7 @@ import LociConnectProto
 import Observation
 
 /// Add to trip, from a place's detail (web: AddToTripButton). Picks a trip
-/// (the first by default) and a day (its first), and adds against a version
+/// (the first by default) and a day (`AddToTripPayload.defaultDay`), and adds against a version
 /// read the moment before (see `AddToTripFlow`).
 @MainActor @Observable final class AddToTripStore {
   enum Phase: Equatable {
@@ -22,7 +22,7 @@ import Observation
   var error: String?
 
   var selectedTripID: String? {
-    didSet { if oldValue != selectedTripID { selectedDayNumber = selectedTrip?.days.first?.dayNumber } }
+    didSet { if oldValue != selectedTripID { selectedDayNumber = selectedTrip.flatMap { AddToTripPayload.defaultDay(of: $0, for: poi) } } }
   }
 
   /// By number, not id: the server gives every day a new id on each save.

@@ -77,6 +77,13 @@ import SwiftProtobuf
   /// this account and trip.
   private var unsent: [String: StopMark] = [:]
   private var ownNotice: String?
+  /// The last order the server suggested; `suggestion` says if it still
+  /// holds. Best order's own (LiveDayStore+Order).
+  var heldSuggestion: OrderSuggestion?
+  /// A suggested order is being asked for.
+  var isSuggesting = false
+  /// The search's other places, on the map or not (LiveDayStore+Places).
+  let places: LiveDayPlaces
 
   @ObservationIgnored private let client: TripEditClient
   @ObservationIgnored private let marks: StopMarkClient
@@ -86,6 +93,9 @@ import SwiftProtobuf
   /// The stops whose visit the server filed with the tick: arrivals there
   /// send no RecordVisit.
   @ObservationIgnored private let ledger: StopVisitLedger
+  @ObservationIgnored let orders: StopOrderClient
+  /// Whether the server has locks and suggested orders.
+  @ObservationIgnored let capability: StopOrderCapability
   /// The account signed in now.
   @ObservationIgnored private let accountID: () -> String
   /// The waits that are not a save's: tries and refetches put off.
@@ -122,6 +132,9 @@ import SwiftProtobuf
     preferences: OriginStore = OriginStore(),
     outbox: StopMarkOutbox = StopMarkOutbox(),
     ledger: StopVisitLedger = StopVisitLedger(),
+    orders: StopOrderClient = .live,
+    capability: StopOrderCapability = .shared,
+    places: DayPlacesLoader = .live,
     accountID: @escaping () -> String = { AuthSessionManager.shared.currentUserID ?? "" },
     delay: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
     pause: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
@@ -136,6 +149,9 @@ import SwiftProtobuf
     self.preferences = preferences
     self.outbox = outbox
     self.ledger = ledger
+    self.orders = orders
+    self.capability = capability
+    self.places = LiveDayPlaces(loader: places)
     self.accountID = accountID
     self.pause = pause
     self.now = now
@@ -147,6 +163,7 @@ import SwiftProtobuf
       self?.keepADay()
       self?.scheduleRoute()
     }
+    queue.onUnimplemented = { [weak capability] in capability?.noteUnimplemented() }
   }
 
   // MARK: What the views read
@@ -196,6 +213,9 @@ import SwiftProtobuf
   /// Shown once: a save or a tick that did not stick.
   var notice: String? { ownNotice ?? queue.notice }
 
+  /// Shows a notice of the store's own, once.
+  func say(_ notice: String) { ownNotice = notice }
+
   func clearNotice() {
     ownNotice = nil
     queue.notice = nil
@@ -212,6 +232,10 @@ import SwiftProtobuf
     }
     hasStarted = true
     scheduleRoute()
+    // Locks and Best order are the owner's; the question wants an account.
+    if canEdit, !accountID().isEmpty {
+      Task { [capability, orders] in await capability.refresh(using: orders) }
+    }
     await flushTicks()
     scheduleRetry()
   }

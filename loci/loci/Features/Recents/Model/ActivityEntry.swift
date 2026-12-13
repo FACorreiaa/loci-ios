@@ -9,6 +9,7 @@ nonisolated enum ActivityKind: String, Sendable, Hashable {
   case prompt
   case savedItinerary = "saved_itinerary"
   case favourite
+  case tripEdit = "trip_edit"
   case other
 }
 
@@ -27,6 +28,8 @@ nonisolated struct ActivityEntry: Identifiable, Hashable, Sendable {
   /// Nil when the server sent no timestamp. Web stamps those "now", which files
   /// an undated row under Today; here it goes under Earlier with no time.
   var occurredAt: Date?
+  /// The trip an AI edit changed; empty for every other kind.
+  var tripId: String = ""
 }
 
 /// One page of the feed, pages accumulated: web asks for `40 × pages` from offset 0.
@@ -53,6 +56,7 @@ nonisolated enum ActivityFeed {
     switch kind {
     case .favourite: detail = nonEmpty(interaction.metadata["content_type"]) ?? "poi"
     case .savedItinerary: detail = "itinerary"
+    case .tripEdit: detail = "trip"
     case .prompt, .other: detail = nonEmpty(interaction.entityType) ?? "general"
     }
     return ActivityEntry(
@@ -63,7 +67,8 @@ nonisolated enum ActivityFeed {
       label: stripPromptWrapper(interaction.description_p),
       cityName: interaction.cityName,
       refId: interaction.entityID,
-      occurredAt: interaction.hasCreatedAt ? interaction.createdAt.date : nil
+      occurredAt: interaction.hasCreatedAt ? interaction.createdAt.date : nil,
+      tripId: interaction.tripID
     )
   }
 
@@ -112,6 +117,7 @@ nonisolated struct ActivityTypeOption: Identifiable, Hashable, Sendable {
     ActivityTypeOption(id: "nearby", label: "Nearby", kind: .prompt, detail: "nearby"),
     ActivityTypeOption(id: "saved", label: "Saved", kind: .savedItinerary),
     ActivityTypeOption(id: "favourite", label: "Favourites", kind: .favourite),
+    ActivityTypeOption(id: "trip-edit", label: "Trip edits", kind: .tripEdit),
   ]
 
   func matches(_ entry: ActivityEntry) -> Bool {
@@ -161,6 +167,7 @@ nonisolated struct ActivityBadge: Equatable, Sendable {
     switch entry.kind {
     case .savedItinerary: self.init(systemImage: "bookmark", label: "Saved")
     case .favourite: self.init(systemImage: "star", label: "Favourite")
+    case .tripEdit: self.init(systemImage: "pencil", label: "Trip edit")
     case .prompt, .other:
       switch entry.detail {
       case "general": self.init(systemImage: "bubble.left", label: "Chat")

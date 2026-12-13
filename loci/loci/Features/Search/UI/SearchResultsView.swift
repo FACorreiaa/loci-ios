@@ -63,15 +63,77 @@ struct SearchResultsView: View {
   /// The re-run between Start and the server naming its session.
   private var isRerunPending: Bool { awaitingRerun && controller.state.sessionId == nil && controller.state.status != .idle }
 
-  /// The live search when it is this session, otherwise what was restored.
+  /// The live search when it is this session, otherwise what was restored. While a trip turn typed
+  /// here runs as a trip turn, the page it was typed on.
   private var state: SearchState? {
-    controller.state.sessionId == sessionId || isRerunPending ? controller.state : restored
+    Self.shownState(
+      live: controller.state,
+      sessionId: sessionId,
+      holdsPage: controller.holdsPage,
+      heldPage: controller.heldPage,
+      restored: restored,
+      isRerunPending: isRerunPending
+    )
   }
 
-  /// This page is showing the search that is streaming right now.
+  /// This page is showing the search that is streaming right now. Read from the controller, not from
+  /// `state`, which is the held page while a trip turn runs: the Stop bar must stay.
   private var isLive: Bool {
-    guard let state else { return false }
-    return state.isActive && (controller.state.sessionId == sessionId || isRerunPending)
+    controller.state.isActive && (controller.state.sessionId == sessionId || isRerunPending)
+  }
+
+  /// What the header and the flash read: the running request while one is live, else the page.
+  private var activityState: SearchState? { isLive ? controller.state : state }
+
+  /// The page, or the held one while a trip turn runs, then what was restored, then the live state
+  /// if neither was kept: never nil on a live page, whose "Search not found" re-runs (and charges) it.
+  nonisolated static func shownState(
+    live: SearchState,
+    sessionId: String,
+    holdsPage: Bool,
+    heldPage: SearchState?,
+    restored: SearchState?,
+    isRerunPending: Bool
+  ) -> SearchState? {
+    if holdsPage, live.sessionId == sessionId { return heldPage ?? restored ?? live }
+    return live.sessionId == sessionId || isRerunPending ? live : restored
+  }
+
+  /// A page with a trip card stays on the answer, as does one held while its trip turn runs.
+  /// Any follow-up typed here makes a turn, so a turn alone is not enough: one answered as a
+  /// search ("plan me 3 days") opens its new itinerary on its Day.
+  nonisolated static func keepsAnswer(turn: TripTurn?, holdsPage: Bool, sessionId: String) -> Bool {
+    let page = TripTurnSurface.results(sessionId: sessionId)
+    return TripTurnCards.turn(turn, for: page) != nil || holdsPage && turn?.surface == page
+  }
+
+  /// The status the flash reads. A follow-up the cards answered puts the page back as it was,
+  /// which reads as a finished search: nothing was found, so nothing is celebrated.
+  nonisolated static func flashStatus(_ status: SearchState.Status?, turn: TripTurn?, sessionId: String) -> SearchState.Status? {
+    guard status == .completed, let turn, turn.surface == .results(sessionId: sessionId), turn.onlyTripEvents else { return status }
+    return nil
+  }
+
+  /// The scroll id of this page's trip turn, in the transcript.
+  static let turnAnchor = "results-trip-turn"
+
+  /// What the page scrolls to its trip turn on: the turn's in-flight bubble, then its answer.
+  nonisolated struct TurnScroll: Equatable, Sendable {
+    let requestId: String
+    let isAnswer: Bool
+    let notice: TripTurn.Notice?
+  }
+
+  /// The follow-up box sits under a long itinerary, and the turn lands at the top of the transcript.
+  /// A new key when this page's turn first shows its in-flight bubble, then its answer (edit, pick,
+  /// notice, "That's already been handled."), then a new notice: each scrolls to the turn once.
+  nonisolated static func turnScroll(_ turn: TripTurn?, holdsPage: Bool, sessionId: String) -> TurnScroll? {
+    let page = TripTurnSurface.results(sessionId: sessionId)
+    if let shown = TripTurnCards.turn(turn, for: page) {
+      return TurnScroll(requestId: shown.requestId, isAnswer: true, notice: shown.notice)
+    }
+    guard let running = TripTurnCards.inFlight(turn, for: page, holdsPage: holdsPage) else { return nil }
+    return TurnScroll(requestId: running.requestId, isAnswer: false, notice: nil)
   }
 
   private var showsDay: Bool { day.screen(state) == .day }
@@ -81,7 +143,11 @@ struct SearchResultsView: View {
       .navigationTitle(link.destination.title)
       .errorAlert($exportError)
       .errorAlert($error)
-      .museFlash($flash, status: state?.status, places: state?.places.count ?? 0)
+      .museFlash(
+        $flash,
+        status: Self.flashStatus(activityState?.status, turn: controller.tripTurn, sessionId: sessionId),
+        places: activityState?.places.count ?? 0
+      )
       .task(id: reviews.isPromptDue) { await askForReviewIfDue() }
       .task(id: sessionId) {
         await restoreIfNeeded()
@@ -91,8 +157,14 @@ struct SearchResultsView: View {
         if let refresh = router.takeThreadRefresh(for: sessionId) { await reveal(refresh) }
       }
       .task(id: ResultsDay.key(state)) {
-        await day.load(state) { isComposing || thread.card != nil || revealMessageId != nil || cameForMessage }
+        await day.load(state) {
+          // A trip card typed here, or the page held while its turn runs, keeps the page on the answer.
+          isComposing || thread.card != nil || revealMessageId != nil || cameForMessage
+            || Self.keepsAnswer(turn: controller.tripTurn, holdsPage: controller.holdsPage, sessionId: sessionId)
+        }
       }
+      // A handled turn leaves `ResultsDay.key` as it was, so the day's trip is read again here.
+      .onChange(of: AskLociController.shared.changes) { Task { await day.trip?.store?.reload() } }
       // A chat push for this page while it is on screen, or a tap on one that
       // re-selects it: fetch the thread again so the new message appears.
       .onChange(of: router.threadRefresh) { _, refresh in
@@ -167,6 +239,11 @@ struct SearchResultsView: View {
       withAnimation(LociTheme.resultArrive) { scroll.scrollTo(id: id, anchor: .top) }
       revealMessageId = nil
     }
+    // A follow-up's trip turn lands above the answer, far from the box it was typed in.
+    .onChange(of: Self.turnScroll(controller.tripTurn, holdsPage: controller.holdsPage, sessionId: sessionId)) { _, key in
+      guard key != nil else { return }
+      withAnimation(LociTheme.resultArrive) { scroll.scrollTo(id: Self.turnAnchor, anchor: .top) }
+    }
     // A card or a confirmation lands under a long answer: bring it into view.
     .onChange(of: thread.card != nil) { _, hasCard in if hasCard { scrollToEnd() } }
     .onChange(of: thread.confirmedWatchId) { _, id in if id != nil { scrollToEnd() } }
@@ -174,7 +251,7 @@ struct SearchResultsView: View {
     .safeAreaInset(edge: .top, spacing: 0) {
       VStack(spacing: 0) {
         MuseChatHeader(
-          activity: .resolve(state, flash: flash, isListening: isComposing),
+          activity: .resolve(activityState, flash: flash, isListening: isComposing),
           leadingSystemImage: "chevron.left",
           leadingLabel: "Back",
           onLeading: { dismiss() },
@@ -401,6 +478,11 @@ struct SearchTranscript: View {
     VStack(alignment: .leading, spacing: 12) {
       if !state.query.isEmpty {
         MuseBubble(role: .user) { Text(state.query) }
+      }
+      // A trip turn typed on this page, live or restored from disk: its typed words as a bubble of
+      // their own, then its cards, above the answer they changed.
+      if let sessionId = state.sessionId {
+        TripTurnCards(surface: .results(sessionId: sessionId), pageQuery: state.query).id(SearchResultsView.turnAnchor)
       }
       if let caption {
         Text(caption).lociCoordStyle().padding(.horizontal, 4).padding(.top, 4)
