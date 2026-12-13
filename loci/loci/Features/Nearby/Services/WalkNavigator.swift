@@ -42,6 +42,9 @@ import Observation
   private(set) var arrivedAt: String?
   /// Called once per arrival with the place and the fix that reached it.
   var onArrive: ((Loci_Poi_POIDetailedInfo, CLLocation) -> Void)?
+  /// Decides arrival in place of "25 m from the place", when set. A walk on a
+  /// trip day sets one (`ArrivalRule`); Near me keeps the plain distance.
+  var arrival: ((CLLocation) -> Bool)?
   private(set) var rerouteCount = 0
 
   private let directions: Directions
@@ -102,7 +105,9 @@ import Observation
     remainingMeters = left.meters
     eta = WalkingRoute.eta(remainingMeters: left.meters, totalMeters: leg.meters, expectedTravelTime: leg.expectedTravelTime)
 
-    if let destinationCoordinate, WalkingRoute.isArrived(meters: WalkingRoute.distance(here, destinationCoordinate)) {
+    if let destinationCoordinate,
+      arrival?(location) ?? WalkingRoute.isArrived(meters: WalkingRoute.distance(here, destinationCoordinate))
+    {
       let name = destination?.name
       if let destination { onArrive?(destination, location) }
       end()

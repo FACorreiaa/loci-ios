@@ -126,6 +126,16 @@ import UserNotifications
       }
       return
     }
+    if content.categoryIdentifier == NotificationCategory.lociWalkStop {
+      // "You're at X. Done?" from a walk: Done ticks the stop in place; a tap
+      // opens the trip. Called back once the tick is sent or kept, as above.
+      let action = response.actionIdentifier
+      Task { @MainActor in
+        await WalkStopPrompt.handle(actionIdentifier: action, userInfo: userInfo)
+        completionHandler()
+      }
+      return
+    }
     if content.categoryIdentifier == NotificationCategory.lociVisit, let visitID = userInfo["visitID"] as? String {
       // "Were you at X?": Yes or No answers in place; a tap opens the trip,
       // whose journal asks again.

@@ -30,6 +30,13 @@ nonisolated struct WalkDay: Identifiable, Hashable {
     return String(parts[1])
   }
 
+  /// The trip day, for days built from a trip; nil otherwise.
+  var tripDayID: String? {
+    let parts = id.split(separator: ":", omittingEmptySubsequences: false)
+    guard parts.count == 3, parts[0] == "trip", !parts[1].isEmpty, !parts[2].isEmpty else { return nil }
+    return String(parts[2])
+  }
+
   static func from(trip: Loci_Trip_TripDraft, day: Loci_Trip_TripDay) -> WalkDay {
     let cityName = day.cityName.isEmpty ? trip.cityName : day.cityName
     var stops: [WalkStop] = []

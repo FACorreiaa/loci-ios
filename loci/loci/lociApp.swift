@@ -99,6 +99,7 @@ import SwiftUI
           case .background: SearchSessionController.shared.sceneDidEnterBackground()
           case .active:
             SearchSessionController.shared.sceneDidBecomeActive()
+            WalkResume.onActive()
             Task {
               await TripDayActivityController.shared.refreshOrAdopt()
               await TripPrefetch.refreshTodayIfStale()

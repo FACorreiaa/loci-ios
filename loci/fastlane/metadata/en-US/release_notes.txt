@@ -1,12 +1,13 @@
-Plans that work for your access needs
-• Tell Loci how you get around in your travel profile: mobility, longest walk between stops, step-free routes, slopes, cobblestones, rest stops, accessible toilets, and sensory needs.
-• Itineraries respect those limits. Stops show access notes marked Barrier, Caution or Good to know, each labelled with where it comes from.
-• The walk between stops shows its time, and Loci suggests transit or a taxi when a walk is too long.
-• Storing access needs is off until you turn it on, and you can delete them at any time.
+Your trip is now a map you can walk
+• Open a trip and see the day's stops on a map, with the route and the time between them on foot, by bike or by car.
+• Drag stops into a new order, lock the ones that must stay where they are, or try Best order to find a shorter route.
+• Start from where you are, your hotel or any point on the map. Hold the map to add a place of your own.
+• Walk the day stop by stop. When you get somewhere, Loci asks if you're done. Nothing is ticked off until you say so.
+• Food & sights shows other places your search found near the day, and how much walking each one adds.
 
-Find flights
-• Search flights to a city from your results or your trip plan, with airport suggestions as you type.
-• Loci opens the search on a flight site, where the prices and booking are. Save the flight to your trip.
+Change a trip by asking
+• Ask Loci to add places to a saved trip. It changes the trip itself, and you can undo it.
 
-Loci on a Mac
-• Loci now asks for location and microphone access on Apple silicon Macs, so Near me can find where you are.
+Your trips in order
+• Keep, rename or duplicate a trip, and restore one you deleted.
+• Write your own notes on a stop, and go back to an earlier version of a trip.
