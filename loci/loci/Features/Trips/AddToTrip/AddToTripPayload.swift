@@ -28,6 +28,10 @@ nonisolated enum AddToTripPayload {
   /// trip: every save rewrites `trip_days`, so a day's id changes with each
   /// edit and an id picked from an older copy would no longer be found. Nil
   /// when the trip has no such day any more.
+  ///
+  /// The place goes after the stop where it costs the day's walk least, or at
+  /// the end when that cannot be told. That too is worked out on the fresh
+  /// trip: the older copy may name a stop since removed.
   static func addStop(
     to trip: Loci_Trip_TripDraft,
     dayNumber: Int32,
@@ -39,7 +43,8 @@ nonisolated enum AddToTripPayload {
     request.tripID = trip.id
     request.dayID = day.id
     request.baseVersion = trip.version
-    request.stop = TripStopBuilder.stop(from: poi, orderIndex: day.stops.count, id: stopID)
+    request.stop = TripEdits.stop(from: poi, orderIndex: day.stops.count, id: stopID)
+    if let at = CheapestInsert.find(poi, in: day) { request.afterStopID = at.afterStopID }
     return request
   }
 
@@ -66,7 +71,22 @@ nonisolated enum AddToTripPayload {
     return request
   }
 
+  /// The day offered first: the trip's first, or on a trip across cities the
+  /// one the place costs least, so a Lisbon place is not offered a Porto day.
+  static func defaultDay(of trip: Loci_Trip_TripDraft, for poi: Loci_Poi_POIDetailedInfo) -> Int32? {
+    guard trip.cities.count > 1 else { return trip.days.first?.dayNumber }
+    let costs = trip.days.compactMap { day in CheapestInsert.find(poi, in: day).map { (day: day.dayNumber, seconds: $0.seconds) } }
+    return costs.min { $0.seconds < $1.seconds }?.day ?? trip.days.first?.dayNumber
+  }
+
   // MARK: - Words
+
+  /// "3 stops · adds ~6 min walk", from the copy in hand: the add works it out again.
+  static func dayDetail(_ day: Loci_Trip_TripDay, for poi: Loci_Poi_POIDetailedInfo) -> String {
+    guard let at = CheapestInsert.find(poi, in: day) else { return stopCount(day) }
+    let cost = at.isFar ? String(localized: "far from this place") : String(localized: "adds \(at.extra) walk")
+    return "\(stopCount(day)) · \(cost)"
+  }
 
   static func tripTitle(_ trip: Loci_Trip_TripDraft) -> String {
     if !trip.title.isEmpty { return trip.title }
@@ -86,7 +106,9 @@ nonisolated enum AddToTripPayload {
     String(AttributedString(localized: "^[\(day.stops.count) stop](inflect: true)").characters)
   }
 
-  static func addedMessage(dayNumber: Int32) -> String { "Added to Day \(dayNumber)" }
+  static func addedMessage(dayNumber: Int32, after name: String = "") -> String {
+    name.isEmpty ? "Added to Day \(dayNumber)" : "Added to Day \(dayNumber), after \(name)"
+  }
 
   private static func dayDate(_ date: Date, locale: Locale) -> String {
     var style = Date.FormatStyle(date: .omitted, time: .omitted).weekday(.abbreviated).day().month(.abbreviated)

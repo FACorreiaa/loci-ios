@@ -25,8 +25,9 @@ nonisolated final class PreviewAddToTripService: AddToTripService, @unchecked Se
     try lock.withLock {
       guard let index = stored.firstIndex(where: { $0.id == request.tripID }) else { throw APIError.notFound("No such trip.") }
       guard stored[index].version == request.baseVersion else { throw AddToTripError.staleVersion }
-      guard let day = stored[index].days.firstIndex(where: { $0.id == request.dayID }) else { throw AddToTripError.dayMissing }
-      stored[index].days[day].stops.append(request.stop)
+      guard stored[index].days.contains(where: { $0.id == request.dayID }) else { throw AddToTripError.dayMissing }
+      let after = request.hasAfterStopID ? request.afterStopID : nil
+      stored[index] = TripOrder.adding(request.stop, dayID: request.dayID, afterStopID: after, to: stored[index])
       Self.save(&stored[index])
       return stored[index]
     }
@@ -61,6 +62,9 @@ nonisolated final class PreviewAddToTripService: AddToTripService, @unchecked Se
         var stop = Loci_Trip_TripStop()
         stop.id = "preview-lisbon-\(number)-\(index)"
         stop.name = "Stop \(index + 1)"
+        // Day 3 is in Sintra, the others in Lisbon.
+        stop.latitude = (number == 3 ? 38.7970 : 38.7139) + Double(index) * 0.004
+        stop.longitude = (number == 3 ? -9.3900 : -9.1394) + Double(index) * 0.003
         return stop
       }
       return day
@@ -86,6 +90,9 @@ struct AddToTripPreview: View {
   private var detail: some View { PlaceDetailView(stop: ListEntry.previewStop, destination: .activities, cityName: "Lisbon") }
 
   private func sheet() -> some View {
-    AddToTripSheet(store: AddToTripStore(poi: ListEntry.previewStop, cityName: "Lisbon", service: PreviewAddToTripService()))
+    var stop = ListEntry.previewStop
+    stop.latitude = 38.7158
+    stop.longitude = -9.1353
+    return AddToTripSheet(store: AddToTripStore(poi: stop, cityName: "Lisbon", service: PreviewAddToTripService()))
   }
 }

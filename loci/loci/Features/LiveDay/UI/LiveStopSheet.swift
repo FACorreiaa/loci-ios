@@ -166,12 +166,31 @@ struct LiveStopSheet: View {
       .padding(.horizontal, LociTheme.defaultPadding)
       .padding(.bottom, 8)
     } peek: {
-      LiveNextStop(store: store, selectedID: $selectedID)
-        .padding(.horizontal, LociTheme.defaultPadding)
-        .padding(.bottom, 10)
+      Group {
+        if let place = store.place(pin: selectedID) {
+          placeCard(place)
+        } else {
+          LiveNextStop(store: store, selectedID: $selectedID)
+        }
+      }
+      .padding(.horizontal, LociTheme.defaultPadding)
+      .padding(.bottom, 10)
     } content: {
+      if let place = store.place(pin: selectedID) {
+        placeCard(place).padding(.horizontal, LociTheme.defaultPadding).padding(.bottom, 8)
+      }
       LiveStopList(store: store, location: location, selectedID: $selectedID, actions: actions)
     }
+  }
+
+  private func placeCard(_ place: DayPlace) -> some View {
+    LivePlaceCard(
+      place: place,
+      insertion: store.insertion(of: place),
+      onAdd: store.canReorder ? { actions.addPlace(place) } : nil,
+      onStart: place.kind == .hotel ? { actions.startAtPlace(place) } : nil,
+      onClose: { selectedID = nil }
+    )
   }
 
   /// "3 stops left · 4.2 km", or what there is to say instead.
@@ -243,6 +262,8 @@ struct LiveStopSheetActions {
   var openAppleMaps: (() -> Void)?
   var openGoogleMaps: (() -> Void)?
   var selectDay: (String) -> Void = { _ in }
+  var addPlace: (DayPlace) -> Void = { _ in }
+  var startAtPlace: (DayPlace) -> Void = { _ in }
 }
 
 /// The list in the sheet: where the route starts, then a row per stop of the

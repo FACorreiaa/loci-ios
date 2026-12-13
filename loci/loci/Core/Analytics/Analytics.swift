@@ -98,6 +98,8 @@ enum AnalyticsEvent: String {
   case liveDayModeChanged = "live_day_mode_changed"
   /// The live day's start was picked. Properties: kind (my_location | hotel | stop | place | map_point | default).
   case liveDayStartChanged = "live_day_start_changed"
+  /// "Food & sights" was turned on or off on the day's map. Properties: on.
+  case liveDayPlacesToggled = "live_day_places_toggled"
   /// The day's next leg was handed to Apple Maps. Properties: mode. iOS only;
   /// Google's hand-off is `itinerary_google_link_opened` with surface "live_day".
   case liveDayAppleMapsOpened = "live_day_apple_maps_opened"

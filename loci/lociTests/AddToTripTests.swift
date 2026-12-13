@@ -129,6 +129,86 @@ struct AddToTripTests {
     #expect(AddToTripPayload.dayLabel(day, tripCity: "Lisbon", locale: Locale(identifier: "en_GB")) == "Day 2 · Sat 3 Oct")
   }
 
+  // MARK: - Where it costs the walk least
+
+  /// Graça sits between the two stops of day 2; day 1 is in Porto.
+  private func located(_ id: String, _ latitude: Double, _ longitude: Double) -> Loci_Trip_TripStop {
+    var stop = Loci_Trip_TripStop()
+    stop.id = id
+    stop.name = id.uppercased()
+    stop.latitude = latitude
+    stop.longitude = longitude
+    return stop
+  }
+
+  private func twoCities(version: Int64 = 3) -> Loci_Trip_TripDraft {
+    var trip = trip(version: version)
+    trip.days[0].stops = [located("ribeira", 41.1403, -8.6110)]
+    trip.days[1].stops = [located("castelo", 38.7139, -9.1335), located("miradouro", 38.7190, -9.1330), located("belem", 38.6916, -9.2160)]
+    for index in trip.days[1].stops.indices { trip.days[1].stops[index].orderIndex = Int32(index) }
+    trip.cities = ["Porto", "Lisbon"].map { name in
+      var city = Loci_Trip_TripCity()
+      city.cityName = name
+      return city
+    }
+    return trip
+  }
+
+  private var graca: Loci_Poi_POIDetailedInfo {
+    var poi = place()
+    poi.latitude = 38.7165
+    poi.longitude = -9.1318
+    return poi
+  }
+
+  @Test func addStopGoesWhereItCostsTheWalkLeast() throws {
+    let request = try #require(AddToTripPayload.addStop(to: twoCities(), dayNumber: 2, poi: graca))
+    #expect(request.afterStopID == "castelo")
+    // Its own pin goes along, for a place the server has never stored.
+    #expect(request.stop.latitude == 38.7165)
+    #expect(request.stop.longitude == -9.1318)
+  }
+
+  @Test func addStopWithoutAPositionGoesToTheEnd() throws {
+    let request = try #require(AddToTripPayload.addStop(to: twoCities(), dayNumber: 2, poi: place()))
+    #expect(!request.hasAfterStopID)
+    #expect(!request.stop.hasLatitude)
+  }
+
+  @Test func theDayOfferedFirstIsTheCheapestAcrossCitiesOnly() {
+    var trip = twoCities()
+    #expect(AddToTripPayload.defaultDay(of: trip, for: graca) == 2)
+    // Nothing to measure from: the first day.
+    #expect(AddToTripPayload.defaultDay(of: trip, for: place()) == 1)
+    trip.cities = []
+    #expect(AddToTripPayload.defaultDay(of: trip, for: graca) == 1)
+  }
+
+  @Test func aDayRowSaysWhatThePlaceAdds() {
+    let trip = twoCities()
+    #expect(AddToTripPayload.dayDetail(trip.days[1], for: graca).hasPrefix("3 stops · adds ~"))
+    #expect(AddToTripPayload.dayDetail(trip.days[0], for: graca) == "1 stop · far from this place")
+    #expect(AddToTripPayload.dayDetail(trip.days[1], for: place()) == "3 stops")
+  }
+
+  /// The anchor comes from the trip just read, on the retry too.
+  @Test func aStaleRetryFindsTheSpotAgain() async throws {
+    var later = twoCities(version: 4)
+    later.days[1].stops.removeFirst()
+    let service = ScriptedTripService(reads: [twoCities(), later], adds: [.stale, .success])
+    let added = try await AddToTripFlow.add(graca, tripID: "trip-1", dayNumber: 2, service: service)
+    #expect(service.sentAfterIDs == ["castelo", "miradouro"])
+    #expect(added.afterName == "MIRADOURO")
+    #expect(AddToTripPayload.addedMessage(dayNumber: 2, after: added.afterName) == "Added to Day 2, after MIRADOURO")
+    #expect(AddToTripPayload.addedMessage(dayNumber: 2) == "Added to Day 2")
+  }
+
+  @Test func thePreviewPutsItAfterThatStop() async throws {
+    let service = PreviewAddToTripService(trips: [twoCities()])
+    let added = try await AddToTripFlow.add(graca, tripID: "trip-1", dayNumber: 2, service: service)
+    #expect(added.trip.days[1].stops.map(\.name) == ["CASTELO", "Miradouro da Graça", "MIRADOURO", "BELEM"])
+  }
+
   // MARK: - Stale-version retry
 
   @Test func addReadsTheTripFirst() async throws {
@@ -313,6 +393,7 @@ private final class ScriptedTripService: AddToTripService, @unchecked Sendable {
   private(set) var sentVersions: [Int64] = []
   private(set) var sentDayIDs: [String] = []
   private(set) var sentOrderIndexes: [Int32] = []
+  private(set) var sentAfterIDs: [String] = []
 
   init(reads: [Loci_Trip_TripDraft], adds: [Add]) {
     self.reads = reads
@@ -333,6 +414,7 @@ private final class ScriptedTripService: AddToTripService, @unchecked Sendable {
       sentVersions.append(request.baseVersion)
       sentDayIDs.append(request.dayID)
       sentOrderIndexes.append(request.stop.orderIndex)
+      sentAfterIDs.append(request.afterStopID)
       return adds.removeFirst()
     }
     if next == .stale { throw AddToTripError.staleVersion }

@@ -19,6 +19,8 @@ nonisolated struct LiveDayEnvironment: Sendable {
   var orders = StopOrderClient.live
   /// Whether the server has locks and Best order. Nil is the app's own.
   var capability: StopOrderCapability?
+  /// The trip's searches, for the other places they found.
+  var places = DayPlacesLoader.live
   /// The account signed in: whose ticks these are.
   var accountID: @MainActor @Sendable () -> String = { AuthSessionManager.shared.currentUserID ?? "" }
   var location = LiveDayLocationClient.live

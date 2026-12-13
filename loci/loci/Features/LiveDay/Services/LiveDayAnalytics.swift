@@ -37,8 +37,13 @@ enum LiveDayAnalytics {
     Analytics.capture(.itineraryStopEdited, properties)
   }
 
-  static func added(knownPlace: Bool) {
-    Analytics.capture(.itineraryStopAdded, ["method": "search", "known_place": knownPlace, "surface": "live_day"])
+  /// `method`: search | map_place, as on the web.
+  static func added(knownPlace: Bool, method: String = "search") {
+    Analytics.capture(.itineraryStopAdded, ["method": method, "known_place": knownPlace, "surface": "live_day"])
+  }
+
+  static func placesToggled(_ on: Bool) {
+    Analytics.capture(.liveDayPlacesToggled, ["on": on])
   }
 
   static func openedGoogle(_ mode: TravelMode) {

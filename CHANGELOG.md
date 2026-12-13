@@ -7,6 +7,8 @@ the second version on (fastlane skips it for the first).
 ## Unreleased
 
 ### Trips
+- Trip day map: "Food & sights" shows the other places your search found; add one where it costs the least walking, or start the day at a hotel
+- Add to trip shows how much walking a place adds to each day, and puts it in the best spot
 - AI trip edits: add places by chat, with Undo, Search instead and highlighted stops; edits show in Recents
 
 ## 1.0 (resubmitted 2026-10-20)

@@ -140,9 +140,12 @@ final class LiveDayUITests: XCTestCase {
     dragGrabber(by: -260, in: app)
     expect(grabber, value: "full", "Dragging up did not open the sheet fully")
     XCTAssertLessThan(grabber.frame.minY, half - 100, "The sheet says full and did not grow")
+    let places = element("live-places", in: app)
+    XCTAssertTrue(places.waitForNonExistence(timeout: 5), "Food & sights covers the full sheet")
 
     dragGrabber(by: 260, in: app)
     expect(grabber, value: "half", "Dragging down did not bring the sheet back to half")
+    XCTAssertTrue(places.waitForExistence(timeout: 5), "Food & sights did not come back with the map")
 
     dragGrabber(by: 300, in: app)
     expect(grabber, value: "small", "Dragging down again did not make the sheet small")
@@ -205,6 +208,44 @@ final class LiveDayUITests: XCTestCase {
     XCTAssertTrue(row(parkGuell, in: app).waitForNonExistence(timeout: 10), "Remove left the stop in the list")
     XCTAssertFalse(pin(parkGuell, in: app).exists, "Remove left the stop's pin on the map")
     expect(element("live-summary", in: app), label: "2 STOPS LEFT", "The count did not follow the skip and the removal")
+  }
+
+  // MARK: The search's other places
+
+  @MainActor func testAPlaceFromTheSearchJoinsTheDayWhereItCostsLeast() throws {
+    let app = try launch()
+    expect(row(parkGuell, in: app), value: "D", "Park Güell should open fourth")
+    let restaurant = element("live-place-pin-bcn-place-cerveseria", in: app)
+    XCTAssertFalse(restaurant.exists, "The search's places are on the map before anyone asked")
+
+    element("live-places", in: app).tap()
+    XCTAssertTrue(restaurant.waitForExistence(timeout: 10), "Food & sights drew no places")
+    XCTAssertFalse(element("live-place-pin-bcn-place-sagrada", in: app).exists, "A stop of the day came back as a place")
+    XCTAssertFalse(element("live-place-pin-bcn-place-sitges", in: app).exists, "A place in another town was drawn")
+
+    restaurant.tap()
+    expect(element("live-place-extra", in: app), label: "after La Boqueria", "The card does not say where the place goes")
+    XCTAssertFalse(element("live-place-start", in: app).exists, "A restaurant is offered as the day's start")
+    element("live-place-add", in: app).tap()
+
+    expect(row("bcn-added-1", in: app), value: "D", "The place did not go after La Boqueria")
+    expect(row(parkGuell, in: app), value: "E", "The stop after it did not move down")
+    XCTAssertTrue(restaurant.waitForNonExistence(timeout: 5), "The added place kept its place pin")
+    XCTAssertFalse(element("live-place-card", in: app).exists, "The card stayed after the add")
+  }
+
+  @MainActor func testAHotelFromTheSearchBecomesTheStart() throws {
+    let app = try launch("hotelPicked")
+    let start = element("live-place-start", in: app)
+    XCTAssertTrue(start.waitForExistence(timeout: 10), "A picked hotel does not offer to start the day")
+    start.tap()
+    XCTAssertTrue(start.waitForNonExistence(timeout: 5), "The card stayed after the choice")
+    let from = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Casa Bonay'")).firstMatch
+    XCTAssertTrue(from.waitForExistence(timeout: 10), "The day does not start at the hotel")
+
+    element("live-places", in: app).tap()
+    let restaurant = element("live-place-pin-bcn-place-cerveseria", in: app)
+    XCTAssertTrue(restaurant.waitForNonExistence(timeout: 5), "Turning the places off left them on the map")
   }
 
   // MARK: Lock, Best order, a held point
