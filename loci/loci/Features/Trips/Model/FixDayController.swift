@@ -81,7 +81,7 @@ struct FixDayHost {
 
 extension FixDayHost {
   /// A host with no live-day screen behind it (the Today band, the trip editor): no
-  /// reading, and `flush` sends only this trip's kept ticks.
+  /// reading, and `flush` runs `beforeFlush` (the editor's pending saves), then sends only this trip's kept ticks.
   static func outside(
     trip: @escaping () -> Loci_Trip_TripDraft,
     dayID: String,
@@ -89,7 +89,8 @@ extension FixDayHost {
     adopt: @escaping (Loci_Trip_TripDraft) async -> Void,
     outbox: StopMarkOutbox = StopMarkOutbox(),
     marks: StopMarkClient = .live,
-    accountID: @escaping () -> String = { AuthSessionManager.shared.currentUserID ?? "" }
+    accountID: @escaping () -> String = { AuthSessionManager.shared.currentUserID ?? "" },
+    beforeFlush: @escaping () async -> Void = {}
   ) -> FixDayHost {
     FixDayHost(
       tripID: trip().id,
@@ -97,7 +98,12 @@ extension FixDayHost {
       trip: trip,
       isOffline: isOffline,
       recentReading: { nil },
-      flush: { _ = await outbox.flush(accountID: accountID(), tripID: trip().id, using: marks) },
+      flush: {
+        // Pending edits land first (they move the version the fix is based on), then the kept ticks.
+        await beforeFlush()
+        let account = accountID()
+        _ = await outbox.flush(accountID: account, tripID: trip().id, using: marks) { accountID() == account }
+      },
       adopt: { next, _ in await adopt(next) }
     )
   }

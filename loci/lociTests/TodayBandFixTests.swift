@@ -90,4 +90,90 @@ import Testing
     #expect(sut.phase == .said(TripEditCopy.fixOffline))
     #expect(sent.withLock { $0 } == 0)
   }
+
+  @Test func aTickIsSentOnlyAfterPendingEditsLand() async {
+    let log = Mutex<[String]>([])
+    let box = outbox()
+    box.put(StopMark(accountID: "u", tripID: "t1", dayID: "d1", stopID: "s", status: .done, markedAt: Date()))
+    let client = StopMarkClient { _ throws(TripRPCError) in
+      log.withLock { $0.append("tick") }
+      return Loci_Gamification_MarkStopResponse()
+    }
+    var (trip, day) = today([LiveDayFixtures.stop("a", status: .open)])
+    trip.id = "t1"
+    let host = FixDayHost.outside(
+      trip: { trip },
+      dayID: day.id,
+      isOffline: { false },
+      adopt: { _ in },
+      outbox: box,
+      marks: client,
+      accountID: { "u" },
+      beforeFlush: { log.withLock { $0.append("edit") } }
+    )
+    await host.flush()
+    #expect(log.withLock { $0 } == ["edit", "tick"])
+  }
+
+  @Test func theFixIsBasedOnTheVersionThePendingEditReturned() async {
+    let version = Mutex<Int64>(3)
+    let sentBase = Mutex<Int64?>(nil)
+    let client = FixDayClient(
+      fix: { request throws(FixDayError) in
+        sentBase.withLock { $0 = request.baseVersion }
+        throw .other
+      },
+      propose: { _ throws(FixDayError) in throw .other },
+      trip: { _ throws(FixDayError) in throw .other }
+    )
+    var proto = Loci_Entitlement_V1_Entitlements()
+    proto.fixMyDay = true
+    let answer = proto
+    let cache = LocalCache(root: FileManager.default.temporaryDirectory.appending(path: "loci-band-\(UUID().uuidString)"))
+    let entitlements = EntitlementsStore(cache: cache, fetch: { answer })
+    await entitlements.refresh(userID: "u1")
+    let (trip, day) = today([LiveDayFixtures.stop("a", status: .open)])
+    let host = TodayControls.fixHost(
+      trip: trip,
+      day: day,
+      isOffline: false,
+      onFixed: nil,
+      current: {
+        var live = trip
+        live.version = version.withLock { $0 }
+        return live
+      },
+      beforeFlush: { version.withLock { $0 = 4 } }
+    )
+    let sut = FixDayController(client: client, entitlements: entitlements, apply: { _ in }, capture: { _, _ in })
+    await sut.tap(.runningLate, host: host)
+    #expect(sentBase.withLock { $0 } == 4)
+  }
+
+  @Test func theFlushStopsWhenTheAccountChanges() async {
+    let box = outbox()
+    for stop in ["s1", "s2"] {
+      box.put(StopMark(accountID: "u", tripID: "t1", dayID: "d1", stopID: stop, status: .done, markedAt: Date()))
+    }
+    let account = Mutex("u")
+    let sent = Mutex(0)
+    let client = StopMarkClient { _ throws(TripRPCError) in
+      sent.withLock { $0 += 1 }
+      account.withLock { $0 = "other" }
+      return Loci_Gamification_MarkStopResponse()
+    }
+    var (trip, day) = today([LiveDayFixtures.stop("a", status: .open)])
+    trip.id = "t1"
+    let host = FixDayHost.outside(
+      trip: { trip },
+      dayID: day.id,
+      isOffline: { false },
+      adopt: { _ in },
+      outbox: box,
+      marks: client,
+      accountID: { account.withLock { $0 } }
+    )
+    await host.flush()
+    #expect(sent.withLock { $0 } == 1)
+  }
 }

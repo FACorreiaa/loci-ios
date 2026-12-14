@@ -39,6 +39,8 @@ struct TodayControls: View {
   var showsOpen = false
   var isOffline = false
   var onFixed: ((Loci_Trip_TripDraft) async -> Void)?
+  var current: (() -> Loci_Trip_TripDraft)?
+  var beforeFlush: () async -> Void = {}
   private let controller = TripDayActivityController.shared
   /// The iPhone app running on an Apple silicon Mac: there is no Lock Screen
   /// to follow a day from, so the band lists the stops and offers no start.
@@ -65,7 +67,10 @@ struct TodayControls: View {
       }
       // Mounted only when the gate gives a role: switch off adds no container, padding or divider.
       if Self.fixRole(trip: trip, day: day, switchOn: EntitlementsStore.shared.fixMyDay) != nil {
-        FixDayChips(trip: trip, day: day, host: Self.fixHost(trip: trip, day: day, isOffline: isOffline, onFixed: onFixed))
+        FixDayChips(
+          trip: trip, day: day,
+          host: Self.fixHost(
+            trip: trip, day: day, isOffline: isOffline, onFixed: onFixed, current: current, beforeFlush: beforeFlush))
       }
     }
   }

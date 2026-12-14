@@ -387,7 +387,10 @@ struct TripEditorView: View {
           }
           if let date = DayTimeline.localMidnight(of: day) { Spacer(); Text(date, style: .date) }
         }
-        TripDayHeaderToday(trip: trip, day: day, isOffline: isOffline) { await adopt($0) }
+        TripDayHeaderToday(
+          trip: trip, day: day, isOffline: isOffline,
+          onFixed: { if $0.id == tripID { await adopt($0) } },
+          current: { self.trip ?? trip }, beforeFlush: { await editQueue?.value })
       }
     }
   }

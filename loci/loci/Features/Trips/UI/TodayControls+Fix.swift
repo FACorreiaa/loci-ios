@@ -7,9 +7,17 @@ extension TodayControls {
     FixDayGate.role(trip: trip, day: day, switchOn: switchOn, now: now)
   }
 
-  static func fixHost(trip: Loci_Trip_TripDraft, day: Loci_Trip_TripDay, isOffline: Bool, onFixed: ((Loci_Trip_TripDraft) async -> Void)?)
-    -> FixDayHost
-  { .outside(trip: { trip }, dayID: day.id, isOffline: { isOffline }, adopt: { await onFixed?($0) }) }
+  static func fixHost(
+    trip: Loci_Trip_TripDraft,
+    day: Loci_Trip_TripDay,
+    isOffline: Bool,
+    onFixed: ((Loci_Trip_TripDraft) async -> Void)?,
+    current: (() -> Loci_Trip_TripDraft)? = nil,
+    beforeFlush: @escaping () async -> Void = {}
+  ) -> FixDayHost {
+    .outside(
+      trip: current ?? { trip }, dayID: day.id, isOffline: { isOffline }, adopt: { await onFixed?($0) }, beforeFlush: beforeFlush)
+  }
 }
 
 /// The editor's day header, under its title row: Start / Next / Done and the
@@ -19,8 +27,13 @@ struct TripDayHeaderToday: View {
   let day: Loci_Trip_TripDay
   let isOffline: Bool
   let onFixed: (Loci_Trip_TripDraft) async -> Void
+  var current: (() -> Loci_Trip_TripDraft)?
+  var beforeFlush: () async -> Void = {}
 
   var body: some View {
-    if DayTimeline.today(in: trip)?.id == day.id { TodayControls(trip: trip, day: day, isOffline: isOffline, onFixed: onFixed).textCase(nil) }
+    if DayTimeline.today(in: trip)?.id == day.id {
+      TodayControls(trip: trip, day: day, isOffline: isOffline, onFixed: onFixed, current: current, beforeFlush: beforeFlush)
+        .textCase(nil)
+    }
   }
 }
