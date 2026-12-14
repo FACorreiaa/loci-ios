@@ -16,7 +16,12 @@ extension TodayControls {
     beforeFlush: @escaping () async -> Void = {}
   ) -> FixDayHost {
     .outside(
-      trip: current ?? { trip }, dayID: day.id, isOffline: { isOffline }, adopt: { await onFixed?($0) }, beforeFlush: beforeFlush)
+      trip: current ?? { trip },
+      dayID: day.id,
+      isOffline: { isOffline },
+      adopt: { await onFixed?($0) },
+      beforeFlush: beforeFlush
+    )
   }
 }
 

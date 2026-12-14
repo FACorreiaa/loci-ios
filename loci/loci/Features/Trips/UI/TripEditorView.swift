@@ -364,11 +364,7 @@ struct TripEditorView: View {
       VStack(alignment: .leading, spacing: 6) {
         HStack {
           Circle().fill(LociTheme.dayColor(Int(day.dayNumber))).frame(width: 10, height: 10)
-          if day.cityName.isEmpty || day.cityName == trip.cityName {
-            Text("Day \(day.dayNumber)")
-          } else {
-            Text("Day \(day.dayNumber) · \(day.cityName)")
-          }
+          Text(day.cityName.isEmpty || day.cityName == trip.cityName ? "Day \(day.dayNumber)" : "Day \(day.dayNumber) · \(day.cityName)")
           if let checks = DayCheckTally(stops: day.stops, dayDate: day.checkDate).label {
             Text(checks).font(.lociCoord(10)).textCase(.uppercase).tracking(1.2).foregroundStyle(Color.lociHolo)
           }
@@ -388,9 +384,13 @@ struct TripEditorView: View {
           if let date = DayTimeline.localMidnight(of: day) { Spacer(); Text(date, style: .date) }
         }
         TripDayHeaderToday(
-          trip: trip, day: day, isOffline: isOffline,
+          trip: trip,
+          day: day,
+          isOffline: isOffline,
           onFixed: { if $0.id == tripID { await adopt($0) } },
-          current: { self.trip ?? trip }, beforeFlush: { await editQueue?.value })
+          current: { self.trip ?? trip },
+          beforeFlush: { await editQueue?.value }
+        )
       }
     }
   }

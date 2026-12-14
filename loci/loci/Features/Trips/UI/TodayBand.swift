@@ -68,9 +68,17 @@ struct TodayControls: View {
       // Mounted only when the gate gives a role: switch off adds no container, padding or divider.
       if Self.fixRole(trip: trip, day: day, switchOn: EntitlementsStore.shared.fixMyDay) != nil {
         FixDayChips(
-          trip: trip, day: day,
+          trip: trip,
+          day: day,
           host: Self.fixHost(
-            trip: trip, day: day, isOffline: isOffline, onFixed: onFixed, current: current, beforeFlush: beforeFlush))
+            trip: trip,
+            day: day,
+            isOffline: isOffline,
+            onFixed: onFixed,
+            current: current,
+            beforeFlush: beforeFlush
+          )
+        )
       }
     }
   }
