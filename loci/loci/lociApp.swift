@@ -47,6 +47,7 @@ import SwiftUI
       }.task {
         let restored = await AuthSessionManager.shared.restoreSessionIfNeeded()
         if restored { identifyCurrentUser() }
+        if restored { Task { await EntitlementsStore.shared.refreshIfStale(userID: AuthSessionManager.shared.currentUserID) } }
         withAnimation {
           isAuthenticated = restored
           isCheckingAuth = false
@@ -101,6 +102,7 @@ import SwiftUI
             SearchSessionController.shared.sceneDidBecomeActive()
             WalkResume.onActive()
             Task {
+              await EntitlementsStore.shared.refreshIfStale(userID: AuthSessionManager.shared.currentUserID)
               await TripDayActivityController.shared.refreshOrAdopt()
               await TripPrefetch.refreshTodayIfStale()
             }

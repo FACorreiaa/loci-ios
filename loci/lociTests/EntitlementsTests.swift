@@ -87,4 +87,94 @@ struct EntitlementsTests {
     await store.refresh(userID: nil)
     #expect(store.current == .free)
   }
+
+  @Test func protoMapsFixMyDay() {
+    var p = proto(plan: "free")
+    p.fixMyDay = true
+    #expect(Entitlements(p).fixMyDay)
+    #expect(!Entitlements.free.fixMyDay)
+  }
+
+  /// Answers in order (the last repeats), counting every call.
+  private actor Script {
+    private var answers: [Result<Bool, APIError>]
+    private(set) var calls = 0
+
+    init(_ answers: [Result<Bool, APIError>]) { self.answers = answers }
+
+    func next() throws -> Loci_Entitlement_V1_Entitlements {
+      calls += 1
+      let answer = answers.count > 1 ? answers.removeFirst() : answers[0]
+      var e = Loci_Entitlement_V1_Entitlements()
+      e.plan = "free"
+      e.fixMyDay = try answer.get()
+      return e
+    }
+  }
+
+  private final class Clock {
+    var now = Date(timeIntervalSince1970: 1_000_000)
+  }
+
+  private func tempCache() -> LocalCache {
+    LocalCache(root: FileManager.default.temporaryDirectory.appending(path: "loci-ent-\(UUID().uuidString)"))
+  }
+
+  @MainActor @Test func unimplementedHoldsTheSwitchOffUntilAFreshRefresh() async {
+    let script = Script([.success(true), .failure(.network("down")), .success(true)])
+    let store = EntitlementsStore(cache: tempCache(), fetch: { try await script.next() })
+    await store.refresh(userID: "u-1")
+    #expect(store.fixMyDay)
+    store.noteFixMyDayUnavailable()
+    #expect(!store.fixMyDay)
+    await store.refresh(userID: "u-1")
+    #expect(!store.fixMyDay, "a cached or stale copy does not lift the hold")
+    await store.refresh(userID: "u-1")
+    #expect(store.fixMyDay, "a fresh answer does")
+  }
+
+  @MainActor @Test func anAccountSwitchClearsTheHold() async {
+    let script = Script([.success(true)])
+    let store = EntitlementsStore(cache: tempCache(), fetch: { try await script.next() })
+    await store.refresh(userID: "u-a")
+    store.noteFixMyDayUnavailable()
+    #expect(!store.fixMyDay)
+    await store.refresh(userID: "u-b")
+    #expect(store.fixMyDay, "B's real answer applies, A's hold does not carry over")
+  }
+
+  @MainActor @Test func anAccountSwitchClearsTheHoldEvenWhenTheFetchFails() async {
+    let script = Script([.success(true), .failure(.network("down"))])
+    let store = EntitlementsStore(cache: tempCache(), fetch: { try await script.next() })
+    await store.refresh(userID: "u-a")
+    store.noteFixMyDayUnavailable()
+    await store.refresh(userID: "u-b")
+    #expect(!store.fixMyDay, "no answer for B at all: free, not a leftover hold")
+    #expect(store.current == .free)
+  }
+
+  @MainActor @Test func refreshIfStaleRunsAtMostOncePerFiveMinutes() async {
+    let script = Script([.success(true)])
+    let clock = Clock()
+    let store = EntitlementsStore(cache: tempCache(), fetch: { try await script.next() }, now: { clock.now })
+    let t0 = clock.now
+    await store.refreshIfStale(userID: "u-1")
+    clock.now = t0.addingTimeInterval(299)
+    await store.refreshIfStale(userID: "u-1")
+    #expect(await script.calls == 1)
+    clock.now = t0.addingTimeInterval(301)
+    await store.refreshIfStale(userID: "u-1")
+    #expect(await script.calls == 2)
+  }
+
+  @MainActor @Test func resetClearsTheHoldAndTheThrottle() async {
+    let script = Script([.success(true)])
+    let store = EntitlementsStore(cache: tempCache(), fetch: { try await script.next() }, now: { Date(timeIntervalSince1970: 1_000_000) })
+    await store.refreshIfStale(userID: "u-1")
+    store.noteFixMyDayUnavailable()
+    store.reset()
+    await store.refreshIfStale(userID: "u-2")
+    #expect(await script.calls == 2)
+    #expect(store.fixMyDay)
+  }
 }
