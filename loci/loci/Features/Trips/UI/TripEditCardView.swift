@@ -36,7 +36,7 @@ nonisolated struct TripEditCardLayout: Equatable, Sendable {
     title = TripEditCopy.title(edit)
     // Only an edit that can be undone has anything to say about Undo.
     let status = edit.canUndo ? undo : .idle
-    var rows = Self.rows(edit) + Self.undoRows(status)
+    var rows = Self.rows(edit) + Self.undoRows(status, isFix: edit.isFix)
     if edit.awaitsOwner { rows.append(Row(text: TripEditCopy.coPlanner, role: .note)) }
     if searchedInstead {
       rows.append(Row(text: TripEditCopy.searchedInstead, role: .note))
@@ -77,12 +77,12 @@ nonisolated struct TripEditCardLayout: Equatable, Sendable {
     return [Row(text: heading, role: .heading)] + items.map { Row(text: $0, role: .item) }
   }
 
-  private static func undoRows(_ status: TripEditUndo.Status) -> [Row] {
+  private static func undoRows(_ status: TripEditUndo.Status, isFix: Bool) -> [Row] {
     switch status {
     case .idle: []
     case .undoing: [Row(text: TripEditCopy.undoing, role: .note)]
     case .undone: [Row(text: TripEditCopy.undone, role: .note)]
-    case .stale: [Row(text: TripEditCopy.undoStale, role: .note)]
+    case .stale: [Row(text: isFix ? TripEditCopy.fixUndoStale : TripEditCopy.undoStale, role: .note)]
     case .failed: [Row(text: TripEditCopy.undoFailed, role: .alert)]
     }
   }

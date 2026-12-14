@@ -132,7 +132,7 @@ extension TripEditModel {
       // Ruling 8: the code decides, never the message.
       if error.isVersionConflict {
         statuses[edit.key] = .stale
-        toasts.show(TripEditCopy.toastStale)
+        toasts.show(edit.isFix ? TripEditCopy.fixUndoStale : TripEditCopy.toastStale)
       } else {
         statuses[edit.key] = .failed
       }
@@ -161,6 +161,7 @@ extension TripEditModel {
   private let highlights: TripEditHighlights
   private let tripChanged: @MainActor () -> Void
   private let capture: @MainActor (AnalyticsEvent, [String: Any]) -> Void
+  private let celebrate: @MainActor (Loci_Trip_DayFinish, Int?) -> Void
   /// Edit keys already announced: a replay of the same request shows nothing again.
   private var announced: Set<String> = []
 
@@ -172,8 +173,10 @@ extension TripEditModel {
     changes: TripListChanges = .shared,
     highlights: TripEditHighlights = .shared,
     tripChanged: @escaping @MainActor () -> Void = { AskLociController.shared.tripChanged() },
-    capture: @escaping @MainActor (AnalyticsEvent, [String: Any]) -> Void = { Analytics.capture($0, $1) }
+    capture: @escaping @MainActor (AnalyticsEvent, [String: Any]) -> Void = { Analytics.capture($0, $1) },
+    celebrate: @escaping @MainActor (Loci_Trip_DayFinish, Int?) -> Void = { TripEditApplier.celebrateDefault($0, day: $1) }
   ) {
+    self.celebrate = celebrate
     self.undo = undo
     self.client = client
     self.cache = cache
@@ -182,6 +185,12 @@ extension TripEditModel {
     self.highlights = highlights
     self.tripChanged = tripChanged
     self.capture = capture
+  }
+
+  /// The points chip, then any badge. With 0 points `show` draws no chip, but `unlocked` still shows a badge.
+  static func celebrateDefault(_ finish: Loci_Trip_DayFinish, day: Int?, on feedback: PointsFeedback = .shared) {
+    feedback.show(points: Int(finish.pointsAwarded), label: TripEditCopy.finishLabel(finish, day: day))
+    feedback.unlocked(finish.unlocked)
   }
 
   func applied(_ edit: TripEditModel) async {
@@ -195,6 +204,9 @@ extension TripEditModel {
     // Checked and inserted with no await between, so two overlapping calls announce once.
     guard undo.status(edit.key) == .idle, announced.insert(edit.key).inserted else { return }
     capture(.tripEditApplied, edit.analyticsCounts)
+    if let finish = edit.finish, finish.dayFinished || finish.pointsAwarded > 0 || !finish.unlocked.isEmpty {
+      celebrate(finish, edit.finishDayNumber)
+    }
     // As `TripEditorActions.syncLists`: "all" first, then the signal.
     await TripListCache.refreshAll(using: client, cache: cache)
     changes.bump()
