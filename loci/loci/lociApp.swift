@@ -46,8 +46,7 @@ import SwiftUI
         }
       }.task {
         let restored = await AuthSessionManager.shared.restoreSessionIfNeeded()
-        if restored { identifyCurrentUser() }
-        if restored { Task { await EntitlementsStore.shared.refreshIfStale(userID: AuthSessionManager.shared.currentUserID) } }
+        if restored { didRestoreSession() }
         withAnimation {
           isAuthenticated = restored
           isCheckingAuth = false
@@ -101,8 +100,8 @@ import SwiftUI
           case .active:
             SearchSessionController.shared.sceneDidBecomeActive()
             WalkResume.onActive()
+            refreshEntitlements()
             Task {
-              await EntitlementsStore.shared.refreshIfStale(userID: AuthSessionManager.shared.currentUserID)
               await TripDayActivityController.shared.refreshOrAdopt()
               await TripPrefetch.refreshTodayIfStale()
             }
@@ -110,6 +109,16 @@ import SwiftUI
           }
         }
     }
+  }
+
+  private func didRestoreSession() {
+    identifyCurrentUser()
+    refreshEntitlements()
+  }
+
+  /// Its own Task, so a slow network never holds up the work beside it.
+  private func refreshEntitlements() {
+    Task { await EntitlementsStore.shared.refreshIfStale(userID: AuthSessionManager.shared.currentUserID) }
   }
 
   /// The in-memory state of the account whose session just ended.
