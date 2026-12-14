@@ -729,3 +729,8 @@ import SwiftProtobuf
     preferences.save(LiveDayPreference(origin: chosenOrigin, mode: mode), tripID: queue.server.id, dayID: dayID, now: now())
   }
 }
+
+extension LiveDayStore {
+  /// The phone's last reading, which a fix may use when it is young enough.
+  var lastReading: CLLocation? { phone }
+}
