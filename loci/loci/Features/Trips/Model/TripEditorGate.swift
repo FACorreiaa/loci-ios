@@ -95,10 +95,11 @@ nonisolated enum TripEditorGate {
   /// lists: the filtered caches go, "all" is refreshed, then the signal bumps,
   /// once. `touchesLists` forces it for a change the lists show with no flip
   /// (a history restore). The Live Activity and a running walk follow every
-  /// trip, flip or not, as they do after an applied AI edit.
-  func syncLists(from old: Loci_Trip_TripDraft?, to new: Loci_Trip_TripDraft, touchesLists: Bool = false) async {
+  /// trip, flip or not, as they do after an applied AI edit. `rebuildsWalk` is false for the
+  /// live day's own trips (`LiveDayEnvironment.liveDaySync`): the walk is bound to that store.
+  func syncLists(from old: Loci_Trip_TripDraft?, to new: Loci_Trip_TripDraft, touchesLists: Bool = false, rebuildsWalk: Bool = true) async {
     await reloadActivity(new)
-    await rebuildWalk(new)
+    if rebuildsWalk { await rebuildWalk(new) }
     let flipped = old.map { $0.hasSavedAt != new.hasSavedAt } ?? false
     guard flipped || touchesLists else { return }
     if flipped {

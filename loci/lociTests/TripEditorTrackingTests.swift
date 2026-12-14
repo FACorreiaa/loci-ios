@@ -578,4 +578,21 @@ extension TripEditorTrackingTests {
     #expect(page.rebuiltWalk == [next])
     #expect(page.reloadedActivity == page.rebuiltWalk)
   }
+
+  /// Follow-up to item 4: the live day's own trips never go back to the walk bound to that store.
+  /// A tick does not bump the version, so handing it back through `adoptEdited` wound a second
+  /// tick back and the two looped. The lists and the Lock Screen still follow; editor callers still rebuild.
+  @Test func theLiveDaysOwnTripsNeverRebuildTheWalk() async {
+    let server = Server()
+    let page = Page(plain)
+    let editor = actions(page, tracking(server))
+    let sync = LiveDayEnvironment.liveDaySync { _ in editor }
+    var ticked = plain
+    ticked.days[0].stops[0].status = .done
+    await sync(plain, ticked)
+    #expect(page.reloadedActivity == [ticked])
+    #expect(page.rebuiltWalk.isEmpty)
+    await editor.syncLists(from: plain, to: ticked)
+    #expect(page.rebuiltWalk == [ticked])
+  }
 }

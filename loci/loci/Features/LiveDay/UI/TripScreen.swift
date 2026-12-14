@@ -45,8 +45,18 @@ nonisolated struct LiveDayEnvironment: Sendable {
       return try await rpc("Could not load the trip.", request) { await TripAPI.client.getTrip(request: $0, headers: [:]) }
     },
     suggestions: { id in try? await TripProposalsAPI.list(tripID: id).count },
-    syncLists: { old, new in await TripEditorActions(current: { new }, adopt: { _ in }, reload: {}).syncLists(from: old, to: new) }
+    syncLists: liveDaySync { new in TripEditorActions(current: { new }, adopt: { _ in }, reload: {}) }
   )
+
+  /// The live day's own server trips (its ticks, saves and reloads), for `syncLists`: the lists
+  /// and the Lock Screen follow them, a walk does not. The walk is bound to this store, and a tick
+  /// does not bump the version, so handing a tick's trip back through `adoptEdited` could wind a
+  /// later tick back and the two would loop. Edits made elsewhere still reach the walk.
+  static func liveDaySync(
+    _ editor: @escaping @MainActor @Sendable (Trip) -> TripEditorActions
+  ) -> @MainActor @Sendable (_ old: Trip, _ new: Trip) async -> Void {
+    { old, new in await editor(new).syncLists(from: old, to: new, rebuildsWalk: false) }
+  }
 }
 
 /// A trip: its day on the map, or its Overview.
