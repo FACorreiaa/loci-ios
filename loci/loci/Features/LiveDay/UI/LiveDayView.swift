@@ -37,6 +37,8 @@ struct LiveDayView: View {
   let store: LiveDayStore
   /// Takes the traveller to the trip's Overview. Nil hides the offer.
   var onOverview: (() -> Void)?
+  /// A fix chosen by a link, for the chips. Filled in by Task 10.
+  var fixPreselect: FixPreselect?
 
   @State private var location: LiveDayLocation
   @State private var detent: LiveSheetDetent
@@ -101,7 +103,8 @@ struct LiveDayView: View {
           detent: $detent,
           container: max(proxy.size.height, 0),
           onRestingHeight: { panelHeight = $0 },
-          actions: sheetActions
+          actions: sheetActions,
+          fixPreselect: fixPreselect
         )
       }
       .overlay(alignment: .top) { topBar(room: proxy.size.height - panelHeight) }

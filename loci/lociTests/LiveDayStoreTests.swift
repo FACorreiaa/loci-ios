@@ -760,3 +760,92 @@ extension LiveDayStoreTests {
     #expect(rig.outbox.all(now: rig.clock.now()).isEmpty)
   }
 }
+
+extension LiveDayStoreTests {
+  // MARK: Fix my day
+
+  /// The server's answer to a fix: `b` skipped, one version on.
+  private func fixed(_ fixID: String = "b", id: String = "t1") -> Loci_Trip_TripDraft {
+    var next = trip()
+    next.id = id
+    next.version = 2
+    if let index = next.days[0].stops.firstIndex(where: { $0.id == fixID }) { next.days[0].stops[index].status = .skipped }
+    return next
+  }
+
+  @Test func aFixDropsAnUnsentTickOnAChangedStopAndKeepsTheOthers() async {
+    let rig = rig(trip())
+    await rig.marks.failAlways(down)
+    await rig.store.mark(stopID: "b", .done)
+    await rig.store.mark(stopID: "c", .done)
+    #expect(rig.store.status(ofStop: "b") == .done)
+
+    await rig.store.adoptFix(fixed(), changed: ["b"])
+    #expect(rig.store.status(ofStop: "b") == .skipped)
+    #expect(rig.outbox.marks(accountID: "me", tripID: "t1").map(\.stopID) == ["c"])
+    #expect(rig.store.status(ofStop: "c") == .done)
+  }
+
+  @Test func aFixKeepsAConfirmedMarkOnAStopItDidNotChange() async {
+    let rig = rig(trip())
+    await rig.store.mark(stopID: "a", .done)
+    #expect(rig.store.status(ofStop: "a") == .done)
+
+    // The fix's trip still reads `a` as open: the server's copy is older than the tick.
+    await rig.store.adoptFix(fixed(), changed: ["b"])
+    #expect(rig.store.status(ofStop: "a") == .done)
+    #expect(rig.store.status(ofStop: "b") == .skipped)
+  }
+
+  @Test func aFixForAnotherTripIsIgnored() async {
+    let rig = rig(trip())
+    await rig.marks.failAlways(down)
+    await rig.store.mark(stopID: "b", .done)
+
+    await rig.store.adoptFix(fixed(id: "other"), changed: ["b"])
+    #expect(rig.store.status(ofStop: "b") == .done)
+    #expect(rig.outbox.marks(accountID: "me", tripID: "t1").map(\.stopID) == ["b"])
+    #expect(rig.store.queue.server.version == 1)
+  }
+
+  @Test func theFixHostReadsTheLiveServerTrip() async {
+    let rig = rig(trip())
+    let host = FixDayHost(store: rig.store)
+    #expect(host.trip().version == 1)
+    await rig.store.adoptFix(fixed(), changed: ["b"])
+    #expect(host.trip().version == 2)
+    #expect(host.tripID == "t1")
+    #expect(host.dayID == "d1")
+  }
+
+  @Test func theFixFlushSavesTheReorderAndSendsKeptTicks() async {
+    let rig = rig(trip())
+    // A drop waits for its save; then a tick fails and is kept.
+    await rig.server.saves.hold()
+    rig.store.drop(stopID: "c", toIndex: 0)
+    await rig.marks.failAlways(down)
+    await rig.store.mark(stopID: "a", .done)
+    #expect(rig.outbox.marks(accountID: "me", tripID: "t1").map(\.stopID) == ["a"])
+    await rig.marks.failAlways(nil)
+    await rig.server.saves.open()
+
+    await rig.store.flushForFix()
+    #expect(await rig.server.saveCalls.count == 1)
+    #expect(Fixtures.order(await rig.server.trip) == ["c", "a", "b"])
+    #expect(await rig.marks.sent.map(\.stopID) == ["a"])
+    #expect(rig.outbox.marks(accountID: "me", tripID: "t1").isEmpty)
+    // The base version the fix reads is the one after the save.
+    #expect(FixDayHost(store: rig.store).trip().version == 2)
+  }
+
+  @Test func theFixFlushSendsNothingForAnotherAccount() async {
+    let account = Account()
+    let rig = rig(trip(), account: account)
+    await rig.marks.failAlways(down)
+    await rig.store.mark(stopID: "a", .done)
+    await rig.marks.failAlways(nil)
+    account.id = "someone-else"
+    await rig.store.flushForFix()
+    #expect(await rig.marks.sent.isEmpty)
+  }
+}

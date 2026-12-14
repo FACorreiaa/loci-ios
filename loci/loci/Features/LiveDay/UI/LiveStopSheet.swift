@@ -150,6 +150,8 @@ struct LiveStopSheet: View {
   let container: CGFloat
   var onRestingHeight: (CGFloat) -> Void = { _ in }
   let actions: LiveStopSheetActions
+  /// A fix chosen by a link; Task 10 fills it in.
+  var fixPreselect: FixPreselect?
 
   var body: some View {
     LiveSheetPanel(detent: $detent, container: container, onRestingHeight: onRestingHeight) {
@@ -162,6 +164,10 @@ struct LiveStopSheet: View {
           // One line at any text size: it shrinks to fit rather than take the map's room.
           .lineLimit(1).minimumScaleFactor(0.5)
           .accessibilityIdentifier("live-summary")
+        // The gate inside the chips is the only "today" decision: they show for today's role, else nothing.
+        if let day = store.trip.days.first(where: { $0.id == store.dayID }) {
+          FixDayChips(trip: store.trip, day: day, host: FixDayHost(store: store), preselect: fixPreselect)
+        }
       }
       .padding(.horizontal, LociTheme.defaultPadding)
       .padding(.bottom, 8)
