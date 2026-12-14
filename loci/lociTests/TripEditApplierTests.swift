@@ -572,4 +572,18 @@ extension TripEditApplierTests {
     await refused.undo.undo(Self.edit())
     #expect(refused.rebuilds.trips.isEmpty)
   }
+
+  /// Final review 4: the one write an applied edit and a confirmed Ask Loci card share.
+  @Test func aWrittenTripIsCachedAndFollowedUnlessTheCacheIsNewer() async {
+    let harness = Harness()
+    let trip = TripEvents.trip(version: 4)
+    #expect(await harness.applier().write(trip))
+    #expect(await harness.cachedVersion() == 4)
+    #expect(harness.reloads.trips.map(\.version) == [4] && harness.rebuilds.trips.map(\.version) == [4])
+    let older = Harness()
+    try? await older.cache.put(TripEvents.trip(version: 5), kind: .trip, id: "t1")
+    #expect(await !older.applier().write(trip))
+    #expect(await older.cachedVersion() == 5)
+    #expect(older.reloads.trips.isEmpty && older.rebuilds.trips.isEmpty)
+  }
 }

@@ -105,6 +105,8 @@ import Testing
     var invalidations = 0
     /// The trips the Live Activity was told to reload from.
     var reloadedActivity: [Loci_Trip_TripDraft] = []
+    /// The trips a running walk was told to rebuild from.
+    var rebuiltWalk: [Loci_Trip_TripDraft] = []
     let cache = LocalCache(root: FileManager.default.temporaryDirectory.appending(path: "loci-editor-\(UUID().uuidString)"))
     var left = false
     /// What the server answers a reload with.
@@ -128,7 +130,8 @@ import Testing
       toasts: page.toasts,
       changes: page.changes,
       cache: page.cache,
-      reloadActivity: { page.reloadedActivity.append($0) }
+      reloadActivity: { page.reloadedActivity.append($0) },
+      rebuildWalk: { page.rebuiltWalk.append($0) }
     )
   }
 
@@ -156,7 +159,8 @@ import Testing
       toasts: page.toasts,
       changes: page.changes,
       cache: page.cache,
-      reloadActivity: { page.reloadedActivity.append($0) }
+      reloadActivity: { page.reloadedActivity.append($0) },
+      rebuildWalk: { page.rebuiltWalk.append($0) }
     )
     box.editor = editor
     return editor
@@ -560,5 +564,18 @@ extension TripEditorTrackingTests {
     await editor.syncLists(from: plain, to: next)
     #expect(page.reloadedActivity == [next])
     #expect(await server.calls.isEmpty && page.changes.count < 1)
+  }
+
+  /// Final review 4: every trip write moves a running walk with the Lock Screen, flip or not.
+  @Test func syncListsRebuildsTheWalkBesideTheActivity() async {
+    let server = Server()
+    let page = Page(plain)
+    let editor = await viewLike(page, server)
+    var next = plain
+    next.version += 1
+    next.days[0].stops[0].status = .skipped
+    await editor.syncLists(from: plain, to: next)
+    #expect(page.rebuiltWalk == [next])
+    #expect(page.reloadedActivity == page.rebuiltWalk)
   }
 }

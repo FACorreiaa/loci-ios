@@ -207,18 +207,25 @@ extension TripEditModel {
     feedback.unlocked(finish.unlocked)
   }
 
+  /// A trip a write returned: the cache takes it unless it holds a newer copy, and only
+  /// then do the Lock Screen and a running walk follow it. True when the cache took it.
+  /// `tripID` is the edit's, when it has one; else the trip's own.
+  @discardableResult func write(_ trip: Loci_Trip_TripDraft, tripID: String? = nil) async -> Bool {
+    let id = tripID ?? trip.id
+    let cached = await cache.get(Loci_Trip_TripDraft.self, kind: .trip, id: id)
+    guard cached.map({ trip.version >= $0.value.version }) ?? true else { return false }
+    try? await cache.put(trip, kind: .trip, id: id)
+    await reloadActivity(trip)
+    await rebuildWalk(trip)
+    return true
+  }
+
   func applied(_ edit: TripEditModel) async {
     guard edit.state == .applied, let trip = edit.trip else { return }
     // Ruling 3: a replay carries the trip as it is now on the server (edit.go), which a later write here may
     // still be ahead of; never overwrite a newer copy. After Undo or a hand edit its stops can differ from the card's.
-    let cached = await cache.get(Loci_Trip_TripDraft.self, kind: .trip, id: edit.tripID)
-    if cached.map({ trip.version >= $0.value.version }) ?? true {
-      try? await cache.put(trip, kind: .trip, id: edit.tripID)
-      // Only a trip the cache took: an older replay must not wind the Lock Screen back.
-      await reloadActivity(trip)
-      // Nor a running walk.
-      await rebuildWalk(trip)
-    }
+    // Only a trip the cache took moves the Lock Screen and a walk: an older replay must not wind them back.
+    await write(trip, tripID: edit.tripID)
     // Checked and inserted with no await between, so two overlapping calls announce once.
     guard undo.status(edit.key) == .idle, announced.insert(edit.key).inserted else { return }
     capture(.tripEditApplied, edit.analyticsCounts)

@@ -16,7 +16,8 @@ struct AskLociControllerTests {
         context.screen = "test"
         return context
       },
-      applied: { _ in }
+      applied: { _ in },
+      wroteTrip: { _ in }
     )
     return (controller, speaker)
   }
@@ -198,6 +199,34 @@ struct AskLociControllerTests {
     #expect(controller.turns[0].cards == [.note(id: "r1", text: "Plan replaced.")])
   }
 
+  @Test("a confirmed card's trip is written before screens are told to read again; a place card writes none")
+  func aConfirmedCardsTripIsWritten() async {
+    final class Box { var controller: AskLociController? }
+    let box = Box()
+    var written: [(version: Int64, changes: Int?)] = []
+    let service = FakeAskLociService([.replacePlanProposal(id: "r1"), .place(id: "p1"), .done(reason: .complete)])
+    let controller = AskLociController(
+      service: service,
+      speaker: FakeSpeaker(),
+      context: { Loci_Assistant_ClientContext() },
+      applied: { _ in },
+      wroteTrip: { written.append(($0.version, box.controller?.changes)) }
+    )
+    box.controller = controller
+    controller.ask("redo it", voice: false)
+    await controller.waitForAnswer()
+    await controller.confirm(card: "p1", turn: controller.turns[0].id)
+    #expect(written.isEmpty)
+    var trip = Loci_Trip_TripDraft()
+    trip.id = "t1"
+    trip.version = 7
+    service.trip = trip
+    await controller.confirm(card: "r1", turn: controller.turns[0].id)
+    #expect(written.map(\.version) == [7])
+    #expect(written.first?.changes == 1)
+    #expect(controller.changes == 2)
+  }
+
   @Test("a refused re-plan keeps the card with the limit copy")
   func aRefusedRePlanKeepsTheCardWithTheLimitCopy() async {
     let message = "You've used today's AI re-plans. Try again tomorrow."
@@ -275,6 +304,7 @@ private final class FakeAskLociService: AskLociService, @unchecked Sendable {
   private var _confirmed: [String] = []
   private var _dismissed: [String] = []
   private var _confirmError: TripActionError?
+  private var _trip: Loci_Trip_TripDraft?
   private var _dismissError: TripActionError?
   var confirmation = "Saved it."
 
@@ -301,6 +331,11 @@ private final class FakeAskLociService: AskLociService, @unchecked Sendable {
   var confirmError: TripActionError? {
     get { locked { _confirmError } }
     set { locked { _confirmError = newValue } }
+  }
+  /// The trip a confirm answers with; nil for a place action.
+  var trip: Loci_Trip_TripDraft? {
+    get { locked { _trip } }
+    set { locked { _trip = newValue } }
   }
   var dismissError: TripActionError? {
     get { locked { _dismissError } }
@@ -329,6 +364,7 @@ private final class FakeAskLociService: AskLociService, @unchecked Sendable {
     if let confirmError { throw confirmError }
     var response = Loci_Assistant_ConfirmActionResponse()
     response.confirmation = confirmation
+    if let trip { response.trip = trip }
     return response
   }
 
