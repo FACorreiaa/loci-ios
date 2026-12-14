@@ -154,30 +154,31 @@ import UserNotifications
 
   /// Re-adopt an activity that survived a relaunch, from the trips given.
   /// The record is kept while the trip is not at hand (an empty or offline
-  /// list), and dropped only when the system no longer holds the activity.
+  /// list). It goes when the system no longer holds the activity, and with the
+  /// activity when the day is gone from the trip or has no stop left to run.
   func adoptIfRunning(trips: [Loci_Trip_TripDraft]) async {
     guard running == nil, let raw = UserDefaults.standard.string(forKey: Self.runningKey), let record = RunningRecord(raw: raw) else { return }
     guard let live = Activity<TripDayAttributes>.activities.first(where: { $0.attributes.dayId == record.dayId }) else {
       UserDefaults.standard.removeObject(forKey: Self.runningKey)
       return
     }
-    guard let trip = trips.first(where: { $0.id == record.tripId }), let day = trip.days.first(where: { $0.id == record.dayId }) else { return }
-    activity = live
-    let slots = Self.activeSlots(trip: trip, day: day)
-    running = Running(
-      tripId: trip.id,
-      dayId: day.id,
-      cityName: day.cityName.isEmpty ? trip.cityName : day.cityName,
-      startedAt: record.startedAt,
-      slots: slots
-    )
-    // Every stop skipped while the app was away: nothing left to run (and `state` needs a slot).
-    if slots.isEmpty {
-      await end()
+    switch Self.adoptStep(record: record, trips: trips) {
+    case .wait:
       return
+    case .end(let reportsWalk):
+      // Decided before `running` is set, so a refresh racing these awaits finds no day to
+      // drive. `end` has no running day to report a walk from: a day with every stop skipped
+      // while the app was away is reported here; a day gone from the trip is not.
+      if let stopsDone = Self.walkedStops(live.content.state, reportsWalk: reportsWalk) {
+        ProgressReporter.walked(tripID: record.tripId, dayID: record.dayId, stopsDone: stopsDone)
+      }
+      await end(reportsWalk: false)
+    case let .adopt(slots, cityName):
+      activity = live
+      running = Running(tripId: record.tripId, dayId: record.dayId, cityName: cityName, startedAt: record.startedAt, slots: slots)
+      await fences.arm(places: Self.fenceable(slots), from: slots.first?.coordinate)
+      await refresh()
     }
-    await fences.arm(places: Self.fenceable(slots), from: slots.first?.coordinate)
-    await refresh()
   }
 
   /// The same, from the phone's cached trips, for a launch that does not
@@ -234,7 +235,8 @@ import UserNotifications
     let index = effectiveIndex(slots: slots, manualIndex: manualIndex, now: now)
     let lastEnd = slots.last?.end ?? startedAt
     let expired = now > lastEnd.addingTimeInterval(endAfterLast) || now > startedAt.addingTimeInterval(maxDuration)
-    if index >= count || expired {
+    // No slot at all (every stop skipped) is a finished day too: nothing below may index one.
+    if slots.isEmpty || index >= count || expired {
       let last = slots.last
       let done = TripDayAttributes.ContentState(
         phase: .done, currentIndex: max(count - 1, 0), currentName: last?.stop.name ?? "", slotEnd: now, stopsDone: count, stopTotal: count
@@ -324,8 +326,12 @@ extension TripDayActivityController {
     case let .apply(slots, manual):
       manualIndex = manual
       self.running?.slots = slots
+      let dayId = running.dayId
+      // Another write, an end or a new start may land during each await: this one stops there.
       await fences.arm(places: Self.fenceable(slots), from: slots.first?.coordinate)
+      guard Self.isSameRun(self.running, dayId: dayId, slots: slots) else { return }
       await scheduleReminders(slots)
+      guard Self.isSameRun(self.running, dayId: dayId, slots: slots) else { return }
       await refresh()
     }
   }
@@ -358,10 +364,35 @@ extension TripDayActivityController {
   }
 
   /// The slot a reminder names: its stop's index now, nil once that stop is
-  /// gone. A reminder from an older build carries no stop id: its index.
+  /// gone. A reminder from an older build carries no stop id: its index, never
+  /// past the last slot a skip left.
   nonisolated static func reminderSlot(index: Int, stopID: String?, in slots: [TimelineSlot]) -> Int? {
-    guard let stopID else { return index }
+    guard let stopID else { return slots.isEmpty ? nil : min(index, slots.count - 1) }
     return slots.first { $0.stop.id == stopID }?.index
+  }
+
+  /// What a relaunch does with the running record, from the trips at hand.
+  nonisolated enum AdoptStep: Equatable, Sendable {
+    /// The trip is not at hand (an empty or offline list): keep the record.
+    case wait
+    /// The day is gone from the trip, or every stop on it was skipped.
+    case end(reportsWalk: Bool)
+    case adopt(slots: [TimelineSlot], cityName: String)
+  }
+
+  /// The newest copy of the trip decides: the cached list can be older than the single trip.
+  nonisolated static func adoptStep(record: RunningRecord, trips: [Loci_Trip_TripDraft], calendar: Calendar = .current) -> AdoptStep {
+    let copies = trips.filter { $0.id == record.tripId }
+    guard let trip = copies.max(by: { $0.version < $1.version }) else { return .wait }
+    guard let day = trip.days.first(where: { $0.id == record.dayId }) else { return .end(reportsWalk: false) }
+    let slots = activeSlots(trip: trip, day: day, calendar: calendar)
+    if slots.isEmpty { return .end(reportsWalk: true) }
+    return .adopt(slots: slots, cityName: day.cityName.isEmpty ? trip.cityName : day.cityName)
+  }
+
+  /// Whether the day a reload started on is still the one running, unchanged.
+  static func isSameRun(_ running: Running?, dayId: String, slots: [TimelineSlot]) -> Bool {
+    running?.dayId == dayId && running?.slots == slots
   }
 
   /// The stops reached to report as a walked day, or nil for none.

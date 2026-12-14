@@ -246,6 +246,54 @@ struct TripDayActivityTests {
     #expect(step(trip([skipped]), manual: 2) == .apply(slots: rebuilt, manualIndex: 1))
   }
 
+  /// Final review 1: a relaunch that raced an adopt with no slots left must end the day, not trap on `slots[0]`.
+  @Test func aDayWithNoSlotsEndsInsteadOfTrapping() {
+    let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+    let (state, shouldEnd) = TripDayActivityController.state(slots: [], manualIndex: nil, startedAt: t0, now: t0.addingTimeInterval(60))
+    #expect(shouldEnd && state.phase == .done)
+    #expect(state.stopsDone == 0 && state.stopTotal == 0)
+    #expect(TripDayActivityController.state(slots: [], manualIndex: 0, startedAt: t0, now: t0).shouldEnd)
+  }
+
+  /// Final review 2: an older build's reminder has only its index, which a skip may have put past the end.
+  @Test func anOlderBuildsReminderNeverPointsPastTheEnd() {
+    #expect(TripDayActivityController.reminderSlot(index: 3, stopID: nil, in: without("b")) == 2)
+    #expect(TripDayActivityController.reminderSlot(index: 1, stopID: nil, in: []) == nil)
+  }
+
+  /// Final review 1 and 9: a relaunch decides before anything runs; a day gone from the trip ends without a walk.
+  @Test func aRelaunchDecidesFromTheTripAsItIsNow() throws {
+    let record = TripDayActivityController.RunningRecord(tripId: "t1", dayId: "d1", startedAt: Date(timeIntervalSince1970: 0))
+    func step(_ trips: [Loci_Trip_TripDraft]) -> TripDayActivityController.AdoptStep {
+      TripDayActivityController.adoptStep(record: record, trips: trips, calendar: utc)
+    }
+    let full = try day([stop("a"), stop("b")])
+    #expect(step([]) == .wait)
+    #expect(step([trip([full], id: "t2")]) == .wait)
+    #expect(step([trip([try day([stop("a")], id: "d2")])]) == .end(reportsWalk: false))
+    #expect(step([trip([try day([stop("a", skipped: true), stop("b", skipped: true)])])]) == .end(reportsWalk: true))
+    var named = trip([full])
+    named.cityName = "Lisbon"
+    let slots = DayTimeline.activeSlots(day: full, legs: [], calendar: utc)
+    #expect(step([named]) == .adopt(slots: slots, cityName: "Lisbon"))
+    // The cached list may hold an older copy than the single trip: the newest decides.
+    var stale = trip([try day([stop("a")], id: "d2")])
+    stale.version = 1
+    named.version = 2
+    #expect(step([stale, named]) == .adopt(slots: slots, cityName: "Lisbon"))
+  }
+
+  /// Final review 8: a reload that awaited while another write moved the day stops there.
+  @MainActor @Test func aReloadStopsOnceAnotherWriteMovedTheDay() {
+    let running = TripDayActivityController.Running(
+      tripId: "t1", dayId: "d1", cityName: "Lisbon", startedAt: Date(timeIntervalSince1970: 0), slots: without("b")
+    )
+    #expect(TripDayActivityController.isSameRun(running, dayId: "d1", slots: without("b")))
+    #expect(!TripDayActivityController.isSameRun(running, dayId: "d1", slots: without("c")))
+    #expect(!TripDayActivityController.isSameRun(running, dayId: "d2", slots: without("b")))
+    #expect(!TripDayActivityController.isSameRun(nil, dayId: "d1", slots: without("b")))
+  }
+
   @Test func endReportsAWalkOnlyWhenAsked() {
     let walked = TripDayAttributes.ContentState(phase: .atStop, currentIndex: 2, currentName: "C", slotEnd: Date(), stopsDone: 2)
     #expect(TripDayActivityController.walkedStops(walked, reportsWalk: true) == 2)
