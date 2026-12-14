@@ -43,10 +43,10 @@ Work in `/Volumes/PortableSSD/Work/production/apps/Loci/.worktrees/fixday/ios` (
 - **Tests:** Swift Testing only. No network: every client, store directory (a temp `LocalCache`), `UserDefaults` suite, clock and capture closure is injected. No real API key.
 - **No new dependencies:** no SPM package, and no reachability monitor. "Offline" is an input from the host screen (live-day store, editor, trips cache), plus the offline-class codes of a failed call.
 - **Switch:** `Entitlements.fix_my_day` only. There is no client build flag.
-- **Time zone:** every request that can run a fix sends `TimeZone.current.identifier`: `FixDayRequest`, `ChatRequest`, `ProposeTripChangeRequest` and `ApplyTripActionRequest`. Ask Loci already sends `ClientContext.timezone` (`AskLociController.swift:260`); keep it. The one gap iOS cannot close is Ask Loci's own card confirm, `ConfirmActionRequest` (`AskLociService.swift:96`). It has no zone field in v5.62.0 (see the table below).
+- **Time zone:** every request that can run a fix sends `TimeZone.current.identifier`: `FixDayRequest`, `ChatRequest`, `ProposeTripChangeRequest`, `ApplyTripActionRequest` and Ask Loci's `ConfirmActionRequest`. The last is field 3, added by 6a.2 under a controller ruling. Ask Loci questions already send `ClientContext.timezone` (`AskLociController.swift:260`); keep it.
 - **Coordinates** exist only inside a `FixDayRequest`. They never reach `Logger`, `print`, `Analytics.capture`, PostHog properties or crash reporting. Fix analytics carry `reason`, `role`, `outcome` and `changes` (a count), nothing else.
 - **No location prompt from a chip:** `CurrentLocation.fetch` only when `LiveDayLocationClient.access` already says `.granted`. Never `LiveDayLocationClient.request`. The co-planner path reads no position at all.
-- **Copy:** design §4, verbatim, held once in `TripEditCopy` (Task 3). Show server text verbatim, never rewritten: the `summary`, `FixChange.why`, the cap message and any refusal message.
+- **Copy:** design §4, verbatim, held once in `TripEditCopy` (Task 3). Show server text verbatim, never rewritten: the `summary`, `FixChange.why` and the cap message. A refusal is not shown as server text (controller ruling). A `FixDay` InvalidArgument whose message contains "today only" shows `fixNotToday`; any other refusal shows `fixFailed`.
 - **No purchase pointer on iOS:** the chips' limit line has no "See Pro plans" (§7, call 3). The existing chat notice is out of scope and stays as it is.
 - **Never rebuild times** from `FixChange.to_*` minutes. They are not `optional` and read 0 for an untimed stop. Render `why`.
 - **Commits:** one per task. Stage only that task's files. End every message with the trailer `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`. Never push.
@@ -55,7 +55,7 @@ Work in `/Volumes/PortableSSD/Work/production/apps/Loci/.worktrees/fixday/ios` (
 
 | Design says | Code says | This plan |
 |---|---|---|
-| §7 call 1: the zone on "all of them" | Ask Loci confirms its cards with `ConfirmAction` (`AskLociService.swift:96`). `ConfirmActionRequest` has only `proposal_id` and `option_index`, and v5.62.0 adds no zone there. If the owner confirms a `fix_day` card in Ask Loci, the server has no device zone | Out of iOS reach: 6a.2 scope (proto plus server). Reported to the controller |
+| §7 call 1: the zone on "all of them" | Ask Loci confirms its cards with `ConfirmAction` (`AskLociService.swift:91-99`). At v5.61.0, `ConfirmActionRequest` has only `proposal_id` and `option_index` | Controller ruling: 6a.2 adds `string timezone = 3` there, and Task 2 sends it |
 | C2: `TripEditModel` in `TripEditSession.swift` | It is in `Features/Search/Model/TripTurn.swift:11` | Task 3 edits `TripTurn.swift` |
 | C9: `AppRoute.trip` gains a fix | The swap link is `AppLink.trip(id:swapStopID:showsOverview:)` (`AppRouter.swift:122`). `AppRoute.trip` is `(id, dayID)` | Task 10 extends `AppLink.trip` |
 | Ask Loci zone "if not already sent" | Already sent: `ClientContext.timezone` (`assistant.proto:91`), set at `AskLociController.swift:260` | Regression pin only (Task 2) |
@@ -71,7 +71,7 @@ Work in `/Volumes/PortableSSD/Work/production/apps/Loci/.worktrees/fixday/ios` (
 ## Review Focus
 
 1. **A `?fix=` link when the switch is off at the first trip** (really off, or a cold launch whose entitlements have not loaded). The link must behave exactly like today's swap link: Overview opens with the swap picker and nothing is sent. Test in Task 10.
-2. **Phone date against city date near midnight.** The server answers InvalidArgument "fixes are for today only". That text shows inline, verbatim, and the chips stay usable. Test in Task 5.
+2. **Phone date against city date near midnight.** The server answers InvalidArgument "fixes are for today only". "Fix my day only works on today's plan." shows inline, and the chips stay usable. Test in Task 5.
 3. **A second tap while a fix is working**, on the same chip or another, sends nothing. Test in Task 5.
 4. **Sign-out or account switch** clears the Unimplemented hold and the refresh throttle, so the next account's refresh runs at once. Test in Task 1.
 5. **Permission revoked between the access check and the fetch.** `fetch` throws `.denied`, and the fix goes with no position. Test in Task 4.
@@ -104,6 +104,8 @@ ls /Volumes/PortableSSD/Work/production/apps/Loci/.worktrees/fixday/ios/loci/../
 grep -n "public var fixMyDay: Bool" $P/gen/swift/loci/entitlement/v1/entitlement.pb.swift
 awk '/^public struct Loci_Chat_(ChatRequest|ProposeTripChangeRequest|ApplyTripActionRequest): /,/^}/' \
   $P/gen/swift/loci/chat/chat.pb.swift | grep -c "public var timezone: String"   # 3
+awk '/^public struct Loci_Assistant_ConfirmActionRequest: /,/^}/' \
+  $P/gen/swift/loci/assistant/assistant.pb.swift | grep -c "public var timezone: String"   # 1
 grep -n 'func `fixDay`' $P/gen/swift/loci/trip/trip.connect.swift
 ```
 
@@ -161,16 +163,17 @@ Use a temp `LocalCache` as the suite already does, an actor or `Mutex` counter f
 - Modify: `Features/Search/SearchSessionController.swift:514-540` (`request(from:resuming:)`)
 - Modify: `Features/Trips/Services/TripProposalsAPI.swift:22-29`
 - Modify: `Features/Trips/Services/TripActionService.swift:57-65`
+- Modify: `Features/AskLoci/Services/AskLociService.swift:91-99` (`ConnectAskLociService.confirm`)
 - Test: create `lociTests/FixDayRequestTests.swift`; extend `lociTests/AskLociControllerTests.swift`
 
 **Interfaces:**
 - Produces:
-  - `nonisolated enum FixDayError: Error, Equatable, Sendable { case limit(String), conflict, switchedOff, refused(String), offline, cancelled, other }`, with two inits:
+  - `nonisolated enum FixDayError: Error, Equatable, Sendable { case limit(String), conflict, switchedOff, notToday, offline, cancelled, other }`, with two inits:
     - `init(_ error: ConnectError?)`:
       - ResourceExhausted with `QuotaReason.of(error) == QuotaReason.editDaily` → `.limit(TripEditCopy.server(error.message, else: TripEditCopy.editLimitFallback))`.
       - FailedPrecondition or Aborted → `.conflict`.
       - Unimplemented → `.switchedOff`.
-      - InvalidArgument, NotFound or PermissionDenied with a non-empty message → `.refused(message)`.
+      - InvalidArgument whose message contains "today only" → `.notToday`. This is the one message match, by controller ruling. Any other InvalidArgument, and NotFound or PermissionDenied, → `.other`.
       - Unavailable, DeadlineExceeded, Unknown or a nil code → `.offline`.
       - Canceled → `.cancelled`.
       - Anything else, including a nil error → `.other`.
@@ -185,6 +188,7 @@ Use a temp `LocalCache` as the suite already does, an actor or `Mutex` counter f
   - `TripProposalsAPI.request(tripID: String, baseVersion: Int64, action: Loci_Chat_TripAction, timezone: String = TimeZone.current.identifier) -> Loci_Chat_ProposeTripChangeRequest`, used by `propose`.
   - `ConnectTripActionService.request(proposalID: String, option: Int?, baseVersion: Int64, timezone: String = TimeZone.current.identifier) -> Loci_Chat_ApplyTripActionRequest`, used by `apply`.
   - `SearchSessionController.request(from:resuming:timezone: String = TimeZone.current.identifier)`.
+  - `ConnectAskLociService.confirmRequest(proposalID: String, option: Int?, timezone: String = TimeZone.current.identifier) -> Loci_Assistant_ConfirmActionRequest` (static), used by `confirm`.
 
 - [ ] **Step 1: Write the failing tests** (`FixDayRequestTests`, not `@MainActor`, except where noted)
 
@@ -200,13 +204,19 @@ Use a temp `LocalCache` as the suite already does, an actor or `Mutex` counter f
 @Test func aProposalCarriesAFixDayActionAndTheZone()        // action.fixDay.reason == .cutOne, .dayID == "d1"; timezone set
 @Test func chatRequestsCarryTheZone()                       // SearchSessionController.request(from: envelope, resuming: false, timezone: "Asia/Tokyo").timezone == "Asia/Tokyo"
 @Test func confirmingACardCarriesTheZone()                  // ConnectTripActionService.request(...).timezone
+@Test func askLociConfirmCarriesTheZone() {
+  let r = ConnectAskLociService.confirmRequest(proposalID: "p1", option: 2, timezone: "America/New_York")
+  #expect(r.timezone == "America/New_York"); #expect(r.proposalID == "p1"); #expect(r.optionIndex == 2)
+  #expect(ConnectAskLociService.confirmRequest(proposalID: "p1", option: nil).timezone == TimeZone.current.identifier)
+}
 @Test func errorsComeFromTheCodeAndTheHeaderNotTheText() {
   #expect(FixDayError(connect(.resourceExhausted, header: "edit_daily_limit", message: nil)) == .limit(TripEditCopy.editLimitFallback))
   #expect(FixDayError(connect(.resourceExhausted, header: "edit_daily_limit", message: "Server words")) == .limit("Server words"))
   #expect(FixDayError(connect(.aborted)) == .conflict)
   #expect(FixDayError(connect(.failedPrecondition, message: "version")) == .conflict)
   #expect(FixDayError(connect(.unimplemented)) == .switchedOff)
-  #expect(FixDayError(connect(.invalidArgument, message: "fixes are for today only")) == .refused("fixes are for today only"))
+  #expect(FixDayError(connect(.invalidArgument, message: "fixes are for today only")) == .notToday)
+  #expect(FixDayError(connect(.invalidArgument, message: "day_id: value must be a valid UUID")) == .other)
   #expect(FixDayError(connect(.unavailable)) == .offline)
   #expect(FixDayError(connect(.internalError, message: "boom")) == .other)
 }
@@ -219,7 +229,7 @@ In `AskLociControllerTests`, add a regression pin with no red step: `@Test("a qu
 - [ ] **Step 2: Run** `FixDayRequestTests`. Expected: it fails to compile (`FixDayClient` is undefined).
 - [ ] **Step 3: Implement** the interfaces above. Each builder sets `timezone` unconditionally. The existing `propose` and `apply` now call the builders, so planner suggestions and card confirms also send the zone.
 - [ ] **Step 4: Run** `FixDayRequestTests`, `AskLociControllerTests`, `TripActionsModelTests` and `SearchControllerSeamTests`. Expected: PASS. Run lint.
-- [ ] **Step 5: Commit** — `feat(trips): FixDay client; device time zone on chat, proposals and card confirm` (with the trailer).
+- [ ] **Step 5: Commit** — `feat(trips): FixDay client; device time zone on chat, proposals and card confirms` (with the trailer).
 
 ### Task 3: Edit model and copy (C2)
 
@@ -263,6 +273,7 @@ In `AskLociControllerTests`, add a regression pin with no red step: `@Test("a qu
     - `fixProposalSent` = "Sent to the trip's planner."
     - `fixConflict` = "This trip changed. Try again."
     - `fixFailed` = "Couldn't fix the day. Nothing was changed."
+    - `fixNotToday` = "Fix my day only works on today's plan." (a controller ruling, shared with web)
     - `fixUnavailable` = "Fix my day isn't available right now."
     - `dismiss` = "Dismiss"
     - `static func dayFinished(_ n: Int) -> String` returns "Day \(n) finished".
@@ -427,12 +438,12 @@ struct FixDayChips: View {
    4. Set `.done(model)`.
 9. **Errors:**
    - `.limit(text)` → `.said(text)`.
-   - `.refused(text)` → `.said(text)`.
+   - `.notToday` → `.said(fixNotToday)`.
    - `.switchedOff` → `entitlements.noteFixMyDayUnavailable()`, then `.unavailable`.
    - `.offline` → `.said(fixOffline)`.
    - `.cancelled` → `.idle`.
    - `.other` → `.said(fixFailed)`.
-10. Capture `fixDayAnswered` with `reason`, `role`, `outcome` and `changes`. The reasons are named `late`, `rain`, `closed` and `cut`. The outcome is one of `applied`, `nothing`, `sent`, `limit`, `conflict`, `off`, `refused`, `offline`, `failed`.
+10. Capture `fixDayAnswered` with `reason`, `role`, `outcome` and `changes`. The reasons are named `late`, `rain`, `closed` and `cut`. The outcome is one of `applied`, `nothing`, `sent`, `limit`, `conflict`, `off`, `not_today`, `offline`, `failed`.
 
 **View:** it hides when `FixDayGate.role(... switchOn: EntitlementsStore.shared.fixMyDay)` is nil and the phase is not `.unavailable`.
 - **Label:** `fixSection`, or `suggestFix` for a co-planner.
@@ -475,7 +486,8 @@ Use a fake `FixDayClient` that records requests and answers from a queue, a host
 @Test func aCoPlannerSuggestsWithTheZoneAndNoPosition()  // propose sent with action.fixDay.reason == .raining, timezone set;
                                                          // position.fetch and host.flush record Issue; .said("Sent to the trip's planner.")
 @Test func aCoPlannerSuggestionThatIsUnimplementedHoldsTheSwitchOff()
-@Test func todayOnlyRefusalIsShownVerbatimAndChipsStay() // Review Focus 2: .refused("fixes are for today only") → .said(same); next tap sends again
+@Test func notTodaySaysSoAndChipsStay()                  // Review Focus 2: .notToday → .said("Fix my day only works on today's plan."); next tap sends again
+@Test func anotherRefusalSaysTheFixFailed()              // .other → .said("Couldn't fix the day. Nothing was changed.")
 @Test func aTapWhileWorkingSendsNothing()                // Review Focus 3: fix held on a Gate; tap(.cutOne) meanwhile; 1 fix call
 @Test func analyticsCarryTheReasonAndCountsOnly()        // every captured key ∈ ["reason","role","outcome","changes"]; no Double values
 @Test func aLinkPreselectsAndSendsNothing()              // preselect(.closed, "c") → .picking(selected: "c"); preselect(.raining, nil) → preselected == .raining; 0 fix calls
@@ -593,6 +605,12 @@ Use a fake `FixDayClient` that records requests and answers from a queue, a host
 4. Remap `manualIndex` and assign the new slots.
 5. Re-arm the fences with `fenceable(new)`, then `scheduleReminders(new)`, then `refresh()`.
 
+**An activity already running when the app updates.** ActivityKit keeps the running activity's attributes and its last content as encoded JSON, and the updated app and widget decode them. The change stays safe because:
+- **Attributes:** `TripDayAttributes` itself does not change: no field added, renamed or retyped. `stopCount` stays as it was encoded.
+- **Content:** `stopTotal` is the only new `ContentState` field. It is `Int?`, with the synthesized `Codable`: no custom `CodingKeys`, and no `init(from:)` that `decode`s it, so a missing key decodes as nil. `progressText(of:)` then falls back to `stopCount`.
+- **The relaunch:** `refreshOrAdopt` → `adoptIfRunning` rebuilds the slots with `activeSlots`. The next `refresh` writes a state that carries `stopTotal`, so the old activity moves over at the first update.
+- **Pending reminders:** those scheduled by the old build carry no `stopId`. `reminderSlot(index:stopID: nil, ...)` falls back to their index, as before the update.
+
 `start` and `adoptIfRunning` also use `activeSlots`, so a relaunch never brings a skipped stop back. `state(...)` sets `stopTotal: slots.count` on every state it returns. Reminders add `"stopId": next.stop.id` to `userInfo`, and the push handler passes `userInfo["stopId"] as? String`.
 
 - [ ] **Step 1: Write the failing tests** (pure, in `TripDayActivityTests`; slots are built with the suite's `slot(_:_:start:minutes:)`)
@@ -614,7 +632,9 @@ Use a fake `FixDayClient` that records requests and answers from a queue, a host
   #expect(reminderSlot(index: 1, stopID: nil, in: new) == 1)
 }
 @Test func progressCountsTheRebuiltSlots()                  // state(slots: 3 slots, …).0.progressText(of: 5) ends "/3"
-@Test func anOlderStateWithoutATotalDecodes()               // JSON without stopTotal decodes; progressText(of: 5) ends "/5"
+@Test func anOlderStateWithoutATotalDecodes()               // pre-update ContentState JSON (no stopTotal) decodes; progressText(of: 5) ends "/5"
+@Test func runningAttributesStillDecode()                   // pre-update TripDayAttributes JSON (tripId, dayId, cityName, stopCount, startedAt) decodes unchanged
+@Test func aStateRoundTripsWithItsTotal()                   // encode → decode keeps stopTotal 3
 ```
 
 Call-site tests:
