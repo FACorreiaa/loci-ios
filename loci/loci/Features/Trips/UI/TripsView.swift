@@ -26,7 +26,10 @@ public struct TripsView: View {
         .listRowBackground(Color.clear)
       }
       if let today = todayTrip {
-        Section { TodayBand(trip: today.trip, day: today.day) }.listRowBackground(Color.clear).listRowInsets(EdgeInsets())
+        Section {
+          TodayBand(trip: today.trip, day: today.day, isOffline: store.loaded?.isOffline ?? false)
+        }
+        .listRowBackground(Color.clear).listRowInsets(EdgeInsets())
       }
       if let loaded = store.loaded, loaded.staleSince != nil {
         Section { CacheChip(loaded: loaded) }.listRowBackground(Color.clear)

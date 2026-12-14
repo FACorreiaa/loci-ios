@@ -1,5 +1,6 @@
 import CoreLocation
 import LociConnectProto
+import SwiftProtobuf
 import SwiftUI
 
 /// "Fix my day": four chips under today's plan, and the one line or result

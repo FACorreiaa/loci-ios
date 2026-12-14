@@ -74,6 +74,30 @@ struct FixDayHost {
   var day: Loci_Trip_TripDay? { trip().days.first { $0.id == dayID } }
 }
 
+extension FixDayHost {
+  /// A host with no live-day screen behind it (the Today band, the trip editor): no
+  /// reading, and `flush` sends only this trip's kept ticks.
+  static func outside(
+    trip: @escaping () -> Loci_Trip_TripDraft,
+    dayID: String,
+    isOffline: @escaping () -> Bool,
+    adopt: @escaping (Loci_Trip_TripDraft) async -> Void,
+    outbox: StopMarkOutbox = StopMarkOutbox(),
+    marks: StopMarkClient = .live,
+    accountID: @escaping () -> String = { AuthSessionManager.shared.currentUserID ?? "" }
+  ) -> FixDayHost {
+    FixDayHost(
+      tripID: trip().id,
+      dayID: dayID,
+      trip: trip,
+      isOffline: isOffline,
+      recentReading: { nil },
+      flush: { _ = await outbox.flush(accountID: accountID(), tripID: trip().id, using: marks) },
+      adopt: { next, _ in await adopt(next) }
+    )
+  }
+}
+
 /// One Fix my day run at a time: the chips' state, from the tap to the result row.
 @MainActor @Observable final class FixDayController {
   nonisolated enum Phase: Equatable, Sendable {

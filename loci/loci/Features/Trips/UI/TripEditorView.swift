@@ -361,34 +361,33 @@ struct TripEditorView: View {
         }
       }
     } header: {
-      HStack {
-        Circle().fill(LociTheme.dayColor(Int(day.dayNumber))).frame(width: 10, height: 10)
-        if day.cityName.isEmpty || day.cityName == trip.cityName {
-          Text("Day \(day.dayNumber)")
-        } else {
-          Text("Day \(day.dayNumber) · \(day.cityName)")
-        }
-        if let checks = DayCheckTally(stops: day.stops, dayDate: day.checkDate).label {
-          Text(checks).font(.lociCoord(10)).textCase(.uppercase).tracking(1.2).foregroundStyle(Color.lociHolo)
-        }
-        let walkDay = WalkDay.from(trip: trip, day: day)
-        Button("Walk", systemImage: "figure.walk") { walkingDay = walkDay }
-          .labelStyle(.iconOnly)
-          .buttonStyle(.borderless)
-          .disabled(walkDay.stops.isEmpty)
-          .accessibilityLabel("Walk day \(day.dayNumber)")
-        if isEditing, canEditDays(trip) {
-          Button("Remove day", systemImage: "minus.circle") { removingDay = day }
+      VStack(alignment: .leading, spacing: 6) {
+        HStack {
+          Circle().fill(LociTheme.dayColor(Int(day.dayNumber))).frame(width: 10, height: 10)
+          if day.cityName.isEmpty || day.cityName == trip.cityName {
+            Text("Day \(day.dayNumber)")
+          } else {
+            Text("Day \(day.dayNumber) · \(day.cityName)")
+          }
+          if let checks = DayCheckTally(stops: day.stops, dayDate: day.checkDate).label {
+            Text(checks).font(.lociCoord(10)).textCase(.uppercase).tracking(1.2).foregroundStyle(Color.lociHolo)
+          }
+          let walkDay = WalkDay.from(trip: trip, day: day)
+          Button("Walk", systemImage: "figure.walk") { walkingDay = walkDay }
             .labelStyle(.iconOnly)
             .buttonStyle(.borderless)
-            .disabled(!TripEditorGate.canRemoveDay(trip: trip))
-            .accessibilityLabel("Remove day \(day.dayNumber)")
+            .disabled(walkDay.stops.isEmpty)
+            .accessibilityLabel("Walk day \(day.dayNumber)")
+          if isEditing, canEditDays(trip) {
+            Button("Remove day", systemImage: "minus.circle") { removingDay = day }
+              .labelStyle(.iconOnly)
+              .buttonStyle(.borderless)
+              .disabled(!TripEditorGate.canRemoveDay(trip: trip))
+              .accessibilityLabel("Remove day \(day.dayNumber)")
+          }
+          if let date = DayTimeline.localMidnight(of: day) { Spacer(); Text(date, style: .date) }
         }
-        if DayTimeline.today(in: trip)?.id == day.id {
-          Spacer()
-          TodayControls(trip: trip, day: day).textCase(nil)
-        }
-        if let date = DayTimeline.localMidnight(of: day) { Spacer(); Text(date, style: .date) }
+        TripDayHeaderToday(trip: trip, day: day, isOffline: isOffline) { await adopt($0) }
       }
     }
   }
