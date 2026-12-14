@@ -167,8 +167,11 @@ import UserNotifications
       return
     case .end(let reportsWalk):
       // Decided before `running` is set, so a refresh racing these awaits finds no day to
-      // drive. `end` has no running day to report a walk from: a day with every stop skipped
-      // while the app was away is reported here; a day gone from the trip is not.
+      // drive. The record goes first, with no await before it, so an adopt racing this one
+      // finds none and neither ends nor reports the day twice. `end` has no running day to
+      // report a walk from: a day with every stop skipped while the app was away is reported
+      // here; a day gone from the trip is not.
+      UserDefaults.standard.removeObject(forKey: Self.runningKey)
       if let stopsDone = Self.walkedStops(live.content.state, reportsWalk: reportsWalk) {
         ProgressReporter.walked(tripID: record.tripId, dayID: record.dayId, stopsDone: stopsDone)
       }
