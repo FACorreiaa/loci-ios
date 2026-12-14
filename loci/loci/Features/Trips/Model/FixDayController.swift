@@ -272,7 +272,7 @@ extension FixDayHost {
       return
     }
     phase = .working(reason)
-    capture(.fixDayRequested, ["reason": Self.name(reason), "role": role.name])
+    capture(.fixDayTapped, ["reason": Self.name(reason), "role": role.name])
     let (outcome, changes) =
       switch role {
       case .owner: await fix(reason, stopID: stopID, host: host)
@@ -280,7 +280,8 @@ extension FixDayHost {
       }
     // A cancelled run has nothing to report.
     guard let outcome else { return }
-    capture(.fixDayAnswered, ["reason": Self.name(reason), "role": role.name, "outcome": outcome, "changes": changes])
+    // Web's keys (fix-day-controller.ts:150): the role went with the tap.
+    capture(.fixDayFinished, ["reason": Self.name(reason), "outcome": outcome, "changes": changes])
   }
 
   private func fix(_ reason: Loci_Trip_FixReason, stopID: String?, host: FixDayHost) async -> (String?, Int) {
@@ -349,12 +350,13 @@ extension FixDayHost {
     return ("sent", 0)
   }
 
-  /// Sets the phase for a failed run and names its outcome; nil when it was cancelled.
+  /// Sets the phase for a failed run and names its outcome as web does (`sayError`); nil when it was
+  /// cancelled. `offline` is iOS's own: web sends nothing offline and calls a lost connection `failed`.
   private func said(_ error: FixDayError) -> String? {
     switch error {
     case .limit(let text):
       phase = .said(text)
-      return "limit"
+      return "cap"
     case .conflict:
       phase = .said(TripEditCopy.fixConflict)
       return "conflict"
@@ -364,7 +366,10 @@ extension FixDayHost {
       return "off"
     case .notToday:
       phase = .said(TripEditCopy.fixNotToday)
-      return "not_today"
+      return "refused"
+    case .refused(let text):
+      phase = .said(text)
+      return "refused"
     case .offline:
       phase = .said(TripEditCopy.fixOffline)
       return "offline"
@@ -377,13 +382,13 @@ extension FixDayHost {
     }
   }
 
-  /// The analytics name of a chip.
+  /// The analytics name of a chip: web's `FixChip`.
   static func name(_ reason: Loci_Trip_FixReason) -> String {
     switch reason {
-    case .runningLate: "late"
-    case .raining: "rain"
+    case .runningLate: "running_late"
+    case .raining: "raining"
     case .closed: "closed"
-    case .cutOne: "cut"
+    case .cutOne: "cut_one"
     default: "unknown"
     }
   }

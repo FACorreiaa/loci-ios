@@ -122,7 +122,8 @@ private final class FakeFixServer: Sendable {
     return "r\(ids)"
   }
 
-  var answered: [[String: Any]] { events.filter { $0.event == .fixDayAnswered }.map(\.properties) }
+  var answered: [[String: Any]] { events.filter { $0.event == .fixDayFinished }.map(\.properties) }
+  var tapped: [[String: Any]] { events.filter { $0.event == .fixDayTapped }.map(\.properties) }
 }
 
 @MainActor @Suite(.serialized)
@@ -448,7 +449,7 @@ struct FixDayControllerTests {
     let sut = controller(server, outputs, entitlements: await switchedOn)
     await sut.tap(.runningLate, host: host.host)
     #expect(sut.phase == .said(TripEditCopy.editLimitFallback))
-    #expect(outputs.answered.last?["outcome"] as? String == "limit")
+    #expect(outputs.answered.last?["outcome"] as? String == "cap")
   }
 
   @Test func offlineSendsNothing() async {
@@ -501,7 +502,7 @@ struct FixDayControllerTests {
     let sut = controller(server, outputs, entitlements: await switchedOn)
     await sut.tap(.runningLate, host: host.host)
     #expect(sut.phase == .said("Fix my day only works on today's plan."))
-    #expect(outputs.answered.last?["outcome"] as? String == "not_today")
+    #expect(outputs.answered.last?["outcome"] as? String == "refused")
     await sut.tap(.runningLate, host: host.host)
     #expect(server.fixes.count == 2)
   }
@@ -515,6 +516,18 @@ struct FixDayControllerTests {
     await sut.tap(.runningLate, host: host.host)
     #expect(sut.phase == .said("Couldn't fix the day. Nothing was changed."))
     #expect(outputs.answered.last?["outcome"] as? String == "failed")
+  }
+
+  /// Web's sayError: an InvalidArgument other than "today only" is a refusal, shown as the failed line.
+  @Test func aRefusedFixShowsItsLineAndReportsRefused() async {
+    let server = FakeFixServer()
+    server.answerFix(.failure(.refused(TripEditCopy.fixFailed)))
+    let host = FakeHost(owned(), server: server)
+    let outputs = Outputs()
+    let sut = controller(server, outputs, entitlements: await switchedOn)
+    await sut.tap(.runningLate, host: host.host)
+    #expect(sut.phase == .said(TripEditCopy.fixFailed))
+    #expect(outputs.answered.last?["outcome"] as? String == "refused")
   }
 
   @Test func aCancelledFixGoesBackToIdle() async {
@@ -592,7 +605,7 @@ struct FixDayControllerTests {
     #expect(sent.baseVersion == 3)
     #expect(sut.phase == .said("Sent to the trip's planner."))
     #expect(outputs.answered.last?["outcome"] as? String == "sent")
-    #expect(outputs.answered.last?["role"] as? String == "co_planner")
+    #expect(outputs.tapped.last?["role"] as? String == "co_planner")
   }
 
   @Test func aCoPlannerConflictSaysTheTripChangedWithoutARefetch() async {
@@ -634,17 +647,25 @@ struct FixDayControllerTests {
     await sut.tap(.raining, host: host.host)
     await sut.tap(.cutOne, host: host.host)
     #expect(server.fixes.first?.hasLatitude == true)
-    #expect(outputs.events.map(\.event) == [.fixDayRequested, .fixDayAnswered, .fixDayRequested, .fixDayAnswered])
-    for (_, properties) in outputs.events {
-      #expect(Set(properties.keys).isSubset(of: ["reason", "role", "outcome", "changes"]))
-      #expect(!properties.values.contains { $0 is Double })
-    }
-    #expect(outputs.events[0].properties["reason"] as? String == "rain")
-    #expect(outputs.events[0].properties["role"] as? String == "owner")
+    #expect(outputs.events.map(\.event) == [.fixDayTapped, .fixDayFinished, .fixDayTapped, .fixDayFinished])
+    // Web's keys exactly (fix-day-controller.ts:150,245): tapped has no outcome, finished has no role.
+    for properties in outputs.tapped { #expect(Set(properties.keys) == ["reason", "role"]) }
+    for properties in outputs.answered { #expect(Set(properties.keys) == ["reason", "outcome", "changes"]) }
+    for (_, properties) in outputs.events { #expect(!properties.values.contains { $0 is Double }) }
+    #expect(outputs.tapped[0]["reason"] as? String == "raining")
+    #expect(outputs.tapped[0]["role"] as? String == "owner")
     #expect(outputs.answered[0]["changes"] as? Int == 2)
     #expect(outputs.answered[0]["outcome"] as? String == "applied")
-    #expect(outputs.answered[1]["reason"] as? String == "cut")
+    #expect(outputs.answered[1]["reason"] as? String == "cut_one")
     #expect(outputs.answered[1]["changes"] as? Int == 0)
+  }
+
+  /// Final review 5: web's event names and chip values (analytics.ts:106-111, api/fix-day.ts FixChip).
+  @Test func theFixEventsAndReasonsAreWebs() {
+    #expect(AnalyticsEvent.fixDayTapped.rawValue == "fix_day_tapped")
+    #expect(AnalyticsEvent.fixDayFinished.rawValue == "fix_day_finished")
+    let reasons: [Loci_Trip_FixReason] = [.runningLate, .raining, .closed, .cutOne]
+    #expect(reasons.map(FixDayController.name) == ["running_late", "raining", "closed", "cut_one"])
   }
 
   @Test func aLinkPreselectsAndSendsNothing() async {

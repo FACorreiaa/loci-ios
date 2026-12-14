@@ -98,7 +98,8 @@ struct FixDayRequestTests {
     #expect(FixDayError(connect(.failedPrecondition, message: "version")) == .conflict)
     #expect(FixDayError(connect(.unimplemented)) == .switchedOff)
     #expect(FixDayError(connect(.invalidArgument, message: "fixes are for today only")) == .notToday)
-    #expect(FixDayError(connect(.invalidArgument, message: "day_id: value must be a valid UUID")) == .other)
+    // Web: any other InvalidArgument is a refusal too, shown as the failed line, never as the server's text.
+    #expect(FixDayError(connect(.invalidArgument, message: "day_id: value must be a valid UUID")) == .refused(TripEditCopy.fixFailed))
     #expect(FixDayError(connect(.notFound)) == .other)
     #expect(FixDayError(connect(.permissionDenied)) == .other)
     #expect(FixDayError(connect(.unavailable)) == .offline)

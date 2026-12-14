@@ -112,11 +112,12 @@ enum AnalyticsEvent: String {
   case tripEditSearchInstead = "trip_edit_search_instead"
   /// A trip was picked for an edit that named none. Properties: surface.
   case tripPickChosen = "trip_pick_chosen"
-  /// A Fix my day chip ran. Properties: reason (late | rain | closed | cut), role (owner | co_planner).
-  case fixDayRequested = "fix_day_requested"
-  /// That run's answer. Properties: reason, role, outcome (applied | nothing | sent | limit | conflict |
-  /// off | not_today | offline | failed), changes (a count). Never a position or any text.
-  case fixDayAnswered = "fix_day_answered"
+  /// A Fix my day chip ran, as web names it. Properties: reason (running_late | raining | closed | cut_one),
+  /// role (owner | co_planner).
+  case fixDayTapped = "fix_day_tapped"
+  /// That run ended, as web names it. Properties: reason, outcome (applied | nothing | sent | cap | conflict |
+  /// off | refused | failed, and iOS's own offline), changes (a count). Never a role, a position or any text.
+  case fixDayFinished = "fix_day_finished"
 }
 
 @MainActor enum Analytics {
