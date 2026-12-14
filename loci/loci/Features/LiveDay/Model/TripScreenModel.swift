@@ -39,6 +39,8 @@ import Observation
   @ObservationIgnored private let highlights: TripEditHighlights
   @ObservationIgnored private let fixMyDay: @MainActor () -> Bool
   @ObservationIgnored private let fixWait: @MainActor (@MainActor () -> Bool) async -> Void
+  /// Whether the switch already has an answer (cached or fresh): then there is nothing to wait for.
+  @ObservationIgnored private let switchKnown: @MainActor () -> Bool
 
   init(
     tripID: String,
@@ -48,6 +50,7 @@ import Observation
     fix: FixPreselect? = nil,
     fixMyDay: @escaping @MainActor () -> Bool = { EntitlementsStore.shared.fixMyDay },
     fixWait: @escaping @MainActor (@MainActor () -> Bool) async -> Void = { await TripScreenModel.waitForSwitch($0) },
+    switchKnown: @escaping @MainActor () -> Bool = { EntitlementsStore.shared.hasAnswer },
     environment: LiveDayEnvironment,
     highlights: TripEditHighlights = .shared
   ) {
@@ -58,6 +61,7 @@ import Observation
     self.environment = environment
     self.fixMyDay = fixMyDay
     self.fixWait = fixWait
+    self.switchKnown = switchKnown
     // Overview has no chips, so a link that names a side keeps no fix.
     self.fix = tab == nil ? fix : nil
     // A brief's "swap this stop" opens the picker, which lives in Overview. A fix
@@ -92,7 +96,8 @@ import Observation
   /// The phone's copy first, then the server's on top of it.
   func load() async {
     guard store == nil else { return }
-    if fix != nil { await fixWait(fixMyDay) }
+    // Only before the first answer: a cached or fresh plan already says whether the switch is on.
+    if fix != nil, !switchKnown() { await fixWait(fixMyDay) }
     if let cache = environment.tripCache {
       let loaded = await cacheThrough(Trip.self, kind: .trip, id: tripID, cache: cache, onCached: { self.adopt($0.value) }) {
         try await self.environment.loadTrip(self.tripID)
@@ -222,6 +227,12 @@ import Observation
 
   // MARK: Day and Overview
 
+  /// The chips took the link: it is spent. A new mount of the chips (another
+  /// day and back) must not preselect it or open the picker again.
+  func fixFollowed() {
+    fix = nil
+  }
+
   /// Going to Overview, the order still waiting is saved first. Coming back,
   /// the Day reads the trip again as it appears (`LiveDayStore.start`).
   func show(_ next: Tab) async {
@@ -229,6 +240,8 @@ import Observation
     if next == .overview { await store?.leave() }
     // The swap picker opens once; coming back to Overview must not reopen it.
     if tab == .overview { swapStopID = nil }
+    // Nor does a fix link, coming back to the Day.
+    if tab == .day { fix = nil }
     tab = next == .day && store == nil ? .overview : next
     if next == .day { await countSuggestions() }
   }

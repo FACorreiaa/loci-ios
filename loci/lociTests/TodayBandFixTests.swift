@@ -1,3 +1,4 @@
+import CoreLocation
 import Foundation
 import LociConnectProto
 import SwiftProtobuf
@@ -14,6 +15,9 @@ import Testing
     let trip = LiveDayFixtures.trip([day], version: 3)
     return (trip, trip.days[0])
   }
+
+  /// No CoreLocation in a test: access is denied, and a read would be a fixed point.
+  private static let noPosition = FixDayPosition(access: { .denied }, fetch: { _ in CLLocationCoordinate2D(latitude: 0, longitude: 0) })
 
   private func outbox() -> StopMarkOutbox { StopMarkOutbox(defaults: UserDefaults(suiteName: "band-fix-\(UUID().uuidString)") ?? .standard) }
 
@@ -84,8 +88,13 @@ import Testing
     let entitlements = EntitlementsStore(cache: cache, fetch: { answer })
     await entitlements.refresh(userID: "u1")
     let (trip, day) = today([LiveDayFixtures.stop("a", status: .open)])
-    let host = TodayControls.fixHost(trip: trip, day: day, isOffline: true, onFixed: nil)
-    let sut = FixDayController(client: client, entitlements: entitlements, apply: { _ in }, capture: { _, _ in })
+    let marks = FakeMarks()
+    let host = TodayControls.fixHost(
+      trip: trip, day: day, isOffline: true, onFixed: nil, outbox: outbox(), marks: marks.client, accountID: { "u" }
+    )
+    let sut = FixDayController(
+      client: client, position: Self.noPosition, entitlements: entitlements, apply: { _ in }, capture: { _, _ in }, accountID: { "u" }
+    )
     await sut.tap(.runningLate, host: host)
     #expect(sut.phase == .said(TripEditCopy.fixOffline))
     #expect(sent.withLock { $0 } == 0)
@@ -133,6 +142,10 @@ import Testing
     let entitlements = EntitlementsStore(cache: cache, fetch: { answer })
     await entitlements.refresh(userID: "u1")
     let (trip, day) = today([LiveDayFixtures.stop("a", status: .open)])
+    // Final review 12: the band's kept ticks go through the outbox and marks the test hands in.
+    let box = outbox()
+    box.put(StopMark(accountID: "u", tripID: trip.id, dayID: day.id, stopID: "a", status: .done, markedAt: Date()))
+    let marks = FakeMarks()
     let host = TodayControls.fixHost(
       trip: trip,
       day: day,
@@ -143,11 +156,17 @@ import Testing
         live.version = version.withLock { $0 }
         return live
       },
-      beforeFlush: { version.withLock { $0 = 4 } }
+      beforeFlush: { version.withLock { $0 = 4 } },
+      outbox: box,
+      marks: marks.client,
+      accountID: { "u" }
     )
-    let sut = FixDayController(client: client, entitlements: entitlements, apply: { _ in }, capture: { _, _ in })
+    let sut = FixDayController(
+      client: client, position: Self.noPosition, entitlements: entitlements, apply: { _ in }, capture: { _, _ in }, accountID: { "u" }
+    )
     await sut.tap(.runningLate, host: host)
     #expect(sentBase.withLock { $0 } == 4)
+    #expect(await marks.sent.map(\.stopID) == ["a"])
   }
 
   @Test func theFlushStopsWhenTheAccountChanges() async {

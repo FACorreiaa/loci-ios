@@ -152,6 +152,8 @@ struct LiveStopSheet: View {
   let actions: LiveStopSheetActions
   /// A fix chosen by a link; Task 10 fills it in.
   var fixPreselect: FixPreselect?
+  /// The chips took that link.
+  var onFixFollowed: (() -> Void)?
 
   var body: some View {
     LiveSheetPanel(detent: $detent, container: container, onRestingHeight: onRestingHeight) {
@@ -166,7 +168,7 @@ struct LiveStopSheet: View {
           .accessibilityIdentifier("live-summary")
         // The gate inside the chips is the only "today" decision: they show for today's role, else nothing.
         if let day = store.trip.days.first(where: { $0.id == store.dayID }) {
-          FixDayChips(trip: store.trip, day: day, host: FixDayHost(store: store), preselect: fixPreselect)
+          FixDayChips(trip: store.trip, day: day, host: FixDayHost(store: store), preselect: fixPreselect, onFollowed: onFixFollowed)
         }
       }
       .padding(.horizontal, LociTheme.defaultPadding)

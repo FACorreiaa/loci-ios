@@ -167,6 +167,22 @@ struct EntitlementsTests {
     #expect(await script.calls == 2)
   }
 
+  /// Final review 11: the trip screen waits for the switch only until the first answer, cached or fresh.
+  @MainActor @Test func theStoreSaysWhenThePlanIsKnown() async {
+    let cache = tempCache()
+    let fresh = EntitlementsStore(cache: cache, fetch: { try await Script([.success(true)]).next() })
+    #expect(!fresh.hasAnswer)
+    await fresh.refresh(userID: "u-1")
+    #expect(fresh.hasAnswer)
+    let offline = EntitlementsStore(cache: cache, fetch: { throw APIError.network("down") })
+    await offline.refresh(userID: "u-1")
+    #expect(offline.hasAnswer, "the phone's copy is an answer")
+    await offline.refresh(userID: "u-2")
+    #expect(!offline.hasAnswer, "another account with no copy has none")
+    fresh.reset()
+    #expect(!fresh.hasAnswer)
+  }
+
   @MainActor @Test func resetClearsTheHoldAndTheThrottle() async {
     let script = Script([.success(true)])
     let store = EntitlementsStore(cache: tempCache(), fetch: { try await script.next() }, now: { Date(timeIntervalSince1970: 1_000_000) })

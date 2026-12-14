@@ -1,3 +1,4 @@
+import Connect
 import CoreLocation
 import Foundation
 import LociConnectProto
@@ -175,16 +176,19 @@ struct FixDayControllerTests {
     _ server: FakeFixServer,
     _ outputs: Outputs,
     entitlements: EntitlementsStore,
-    position: FixDayPosition = noPosition
+    position: FixDayPosition = noPosition,
+    client: FixDayClient? = nil,
+    accountID: @escaping () -> String = { "u1" }
   ) -> FixDayController {
     FixDayController(
-      client: server.client,
+      client: client ?? server.client,
       position: position,
       entitlements: entitlements,
       apply: { outputs.applied.append($0) },
       capture: { outputs.events.append(($0, $1)) },
       newRequestID: { outputs.newID() },
-      now: { now }
+      now: { now },
+      accountID: accountID
     )
   }
 
@@ -780,5 +784,74 @@ extension FixDayControllerTests {
     await entitlements.refresh(userID: "u1")
     sut.noteSwitch(entitlements.fixMyDay)
     #expect(sut.phase == .idle)
+  }
+}
+
+/// Final review: an Aborted fix, an account switch mid-run, and a link the chips have taken.
+extension FixDayControllerTests {
+  @Test func anAbortedFixShowsTheServersLineAndIsNotRetried() async {
+    let server = FakeFixServer()
+    server.answerFix(.failure(FixDayError(TripRPCError(code: .aborted, message: "Still busy with that one."))), .success(appliedResponse))
+    let host = FakeHost(owned(), server: server)
+    let outputs = Outputs()
+    let sut = controller(server, outputs, entitlements: await switchedOn)
+    await sut.tap(.runningLate, host: host.host)
+    #expect(sut.phase == .said("Still busy with that one."))
+    #expect(server.fixes.count == 1 && server.tripReads.isEmpty)
+    #expect(outputs.answered.last?["outcome"] as? String == "refused")
+  }
+
+  @Test func anAccountSwitchBeforeTheAnswerLandsNothing() async {
+    let server = FakeFixServer()
+    server.answerFix(.success(appliedResponse))
+    let host = FakeHost(owned(), server: server)
+    let outputs = Outputs()
+    let account = Mutex("u1")
+    var client = server.client
+    let fix = client.fix
+    client.fix = { request throws(FixDayError) in
+      account.withLock { $0 = "u2" }
+      return try await fix(request)
+    }
+    let sut = controller(server, outputs, entitlements: await switchedOn, client: client, accountID: { account.withLock { $0 } })
+    await sut.tap(.runningLate, host: host.host)
+    #expect(server.fixes.count == 1)
+    #expect(host.adopted.isEmpty && outputs.applied.isEmpty)
+    #expect(sut.phase == .idle)
+    #expect(outputs.tapped.count == 1 && outputs.answered.isEmpty)
+  }
+
+  @Test func anAccountSwitchDuringTheConflictReadAdoptsNothing() async {
+    let server = FakeFixServer()
+    server.answerFix(.failure(.conflict), .success(appliedResponse))
+    server.refetchGives(owned(version: 4))
+    let host = FakeHost(owned(), server: server)
+    let outputs = Outputs()
+    let account = Mutex("u1")
+    var client = server.client
+    let trip = client.trip
+    client.trip = { id throws(FixDayError) in
+      account.withLock { $0 = "u2" }
+      return try await trip(id)
+    }
+    let sut = controller(server, outputs, entitlements: await switchedOn, client: client, accountID: { account.withLock { $0 } })
+    await sut.tap(.runningLate, host: host.host)
+    #expect(server.fixes.count == 1)
+    #expect(host.adopted.isEmpty && outputs.applied.isEmpty)
+    #expect(sut.phase == .idle && outputs.answered.isEmpty)
+  }
+
+  /// Final review 3: the chips tell the screen when they took a link, so it is not applied again.
+  @Test func followSaysWhenItTookALink() async {
+    let server = FakeFixServer()
+    let host = FakeHost(owned(), server: server)
+    let viewer = FakeHost(shared(as: .viewer), server: server)
+    let sut = controller(server, Outputs(), entitlements: await switchedOn)
+    let rain = FixPreselect(reason: .raining, stopID: nil)
+    #expect(!sut.follow(rain, host: viewer.host))  // no role yet: the link waits
+    #expect(sut.follow(rain, host: host.host))
+    #expect(!sut.follow(rain, host: host.host))
+    #expect(!sut.follow(nil, host: host.host))
+    #expect(sut.preselected == .raining)
   }
 }

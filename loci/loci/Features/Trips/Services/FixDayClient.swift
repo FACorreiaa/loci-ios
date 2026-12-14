@@ -6,7 +6,8 @@ import LociConnectProto
 /// Why a Fix my day call did not land, told by the Connect code (and the quota
 /// header), never by the server's text. One refusal match exists, by controller
 /// ruling: InvalidArgument whose message says "today only". Any other
-/// InvalidArgument is refused with the failed line, as web does.
+/// InvalidArgument is refused with the failed line, and Aborted with the
+/// server's own line, as web does.
 nonisolated enum FixDayError: Error, Equatable, Sendable {
   case limit(String)
   case conflict
@@ -23,7 +24,9 @@ nonisolated enum FixDayError: Error, Equatable, Sendable {
     switch code {
     case .resourceExhausted:
       quota == QuotaReason.editDaily ? .limit(TripEditCopy.server(message, else: TripEditCopy.editLimitFallback)) : .other
-    case .failedPrecondition, .aborted: .conflict
+    case .failedPrecondition: .conflict
+    // Not a conflict: a retry under a new request id could start a second fix. Web shows the server's line.
+    case .aborted: .refused(TripEditCopy.server(message, else: TripEditCopy.aborted))
     case .unimplemented: .switchedOff
     case .invalidArgument: (message ?? "").contains("today only") ? .notToday : .refused(TripEditCopy.fixFailed)
     case .unavailable, .deadlineExceeded, .unknown, nil: .offline

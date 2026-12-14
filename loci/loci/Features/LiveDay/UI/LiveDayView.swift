@@ -41,6 +41,8 @@ struct LiveDayView: View {
   var onOverview: (() -> Void)?
   /// A fix chosen by a link, for the chips.
   var fixPreselect: FixPreselect?
+  /// The chips took that link.
+  var onFixFollowed: (() -> Void)?
 
   @State private var location: LiveDayLocation
   @State private var detent: LiveSheetDetent
@@ -68,8 +70,15 @@ struct LiveDayView: View {
     var id: String { rawValue }
   }
 
-  init(store: LiveDayStore, location: LiveDayLocationClient = .live, initial: Initial = Initial(), onOverview: (() -> Void)? = nil) {
+  init(
+    store: LiveDayStore,
+    location: LiveDayLocationClient = .live,
+    initial: Initial = Initial(),
+    onFixFollowed: (() -> Void)? = nil,
+    onOverview: (() -> Void)? = nil
+  ) {
     self.store = store
+    self.onFixFollowed = onFixFollowed
     self.onOverview = onOverview
     bareMap = initial.bareMap
     _location = State(initialValue: LiveDayLocation(client: location))
@@ -107,7 +116,8 @@ struct LiveDayView: View {
           container: max(proxy.size.height, 0),
           onRestingHeight: { panelHeight = $0 },
           actions: sheetActions,
-          fixPreselect: fixPreselect
+          fixPreselect: fixPreselect,
+          onFixFollowed: onFixFollowed
         )
       }
       .overlay(alignment: .top) { topBar(room: proxy.size.height - panelHeight) }

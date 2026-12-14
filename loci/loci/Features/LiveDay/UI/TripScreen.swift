@@ -87,7 +87,9 @@ struct TripScreen: View {
         overview
       case .day:
         if let store = model.store {
-          LiveDayView(store: store, location: environment.location, initial: initial(with: model.fix)) { show(.overview) }
+          LiveDayView(store: store, location: environment.location, initial: initial(with: model.fix), onFixFollowed: { model.fixFollowed() }) {
+            show(.overview)
+          }
         } else {
           loading
         }

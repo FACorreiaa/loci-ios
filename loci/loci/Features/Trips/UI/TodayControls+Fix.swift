@@ -13,13 +13,19 @@ extension TodayControls {
     isOffline: Bool,
     onFixed: ((Loci_Trip_TripDraft) async -> Void)?,
     current: (() -> Loci_Trip_TripDraft)? = nil,
-    beforeFlush: @escaping () async -> Void = {}
+    beforeFlush: @escaping () async -> Void = {},
+    outbox: StopMarkOutbox = StopMarkOutbox(),
+    marks: StopMarkClient = .live,
+    accountID: @escaping () -> String = { AuthSessionManager.shared.currentUserID ?? "" }
   ) -> FixDayHost {
     .outside(
       trip: current ?? { trip },
       dayID: day.id,
       isOffline: { isOffline },
       adopt: { await onFixed?($0) },
+      outbox: outbox,
+      marks: marks,
+      accountID: accountID,
       beforeFlush: beforeFlush
     )
   }

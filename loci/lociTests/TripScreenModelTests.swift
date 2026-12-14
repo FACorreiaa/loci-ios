@@ -415,6 +415,7 @@ import Testing
     opensOn tab: TripScreenModel.Tab? = nil,
     switchOn: @escaping @MainActor () -> Bool,
     wait: @escaping @MainActor (@MainActor () -> Bool) async -> Void = { _ in },
+    known: @escaping @MainActor () -> Bool = { false },
     loads: Loads = Loads()
   ) -> TripScreenModel {
     let suite = UserDefaults(suiteName: "trip-fix-\(UUID().uuidString)") ?? .standard
@@ -441,6 +442,7 @@ import Testing
       fix: fix,
       fixMyDay: switchOn,
       fixWait: wait,
+      switchKnown: known,
       environment: environment,
       highlights: TripEditHighlights(sleep: { try? await Task.sleep(for: $0) })
     )
@@ -534,6 +536,36 @@ import Testing
     await model.load()
     #expect(model.tab == .day)
     #expect(model.fix == rain)
+  }
+
+  /// Final review 3: a link the chips took, or a Day left for Overview, is not applied again.
+  @Test func theLinkIsSpentOnceTheChipsTakeIt() async throws {
+    let model = model(try liveTrip(), switchOn: { true })
+    await model.load()
+    #expect(model.fix == Self.closed)
+    model.fixFollowed()
+    #expect(model.fix == nil)
+  }
+
+  @Test func leavingTheDayLetsTheLinkGo() async throws {
+    let model = model(try liveTrip(), switchOn: { true })
+    await model.load()
+    await model.show(.overview)
+    await model.show(.day)
+    #expect(model.tab == .day)
+    #expect(model.fix == nil)
+  }
+
+  /// Final review 11: the wait is only for a launch with no answer yet.
+  @Test func aKnownSwitchIsNotWaitedFor() async throws {
+    let waited = Flag()
+    let known = model(try liveTrip(), switchOn: { true }, wait: { _ in waited.on = true }, known: { true })
+    await known.load()
+    #expect(!waited.on)
+    #expect(known.fix == Self.closed)
+    let unknown = model(try liveTrip(), switchOn: { true }, wait: { _ in waited.on = true })
+    await unknown.load()
+    #expect(waited.on)
   }
 }
 

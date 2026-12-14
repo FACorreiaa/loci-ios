@@ -94,7 +94,9 @@ struct FixDayRequestTests {
     #expect(FixDayError(connect(.resourceExhausted, header: "edit_daily_limit", message: nil)) == .limit(TripEditCopy.editLimitFallback))
     #expect(FixDayError(connect(.resourceExhausted, header: "edit_daily_limit", message: "Server words")) == .limit("Server words"))
     #expect(FixDayError(connect(.resourceExhausted, header: "free_daily_limit")) == .other)
-    #expect(FixDayError(connect(.aborted)) == .conflict)
+    // Final review 6: Aborted is a refusal with the server's line (web's sayError), never a retried conflict.
+    #expect(FixDayError(connect(.aborted)) == .refused(TripEditCopy.aborted))
+    #expect(FixDayError(connect(.aborted, message: "Still busy with that one.")) == .refused("Still busy with that one."))
     #expect(FixDayError(connect(.failedPrecondition, message: "version")) == .conflict)
     #expect(FixDayError(connect(.unimplemented)) == .switchedOff)
     #expect(FixDayError(connect(.invalidArgument, message: "fixes are for today only")) == .notToday)
@@ -111,7 +113,7 @@ struct FixDayRequestTests {
   }
 
   @Test func aTripRPCErrorMapsByCodeWithoutALimit() {
-    #expect(FixDayError(TripRPCError(code: .aborted, message: "x")) == .conflict)
+    #expect(FixDayError(TripRPCError(code: .aborted, message: "x")) == .refused("x"))
     #expect(FixDayError(TripRPCError(code: .unimplemented, message: "x")) == .switchedOff)
     #expect(FixDayError(TripRPCError(code: .invalidArgument, message: "today only")) == .notToday)
     #expect(FixDayError(TripRPCError(code: .unavailable, message: "x")) == .offline)

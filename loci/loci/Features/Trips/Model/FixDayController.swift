@@ -150,6 +150,8 @@ extension FixDayHost {
   @ObservationIgnored private let capture: @MainActor (AnalyticsEvent, [String: Any]) -> Void
   @ObservationIgnored private let newRequestID: () -> String
   @ObservationIgnored private let now: () -> Date
+  /// The account signed in: a run tapped under one account lands nothing under another.
+  @ObservationIgnored private let accountID: () -> String
 
   init(
     client: FixDayClient = .live,
@@ -158,8 +160,10 @@ extension FixDayHost {
     apply: @escaping @MainActor (TripEditModel) async -> Void = { await TripEditApplier.live.applied($0) },
     capture: @escaping @MainActor (AnalyticsEvent, [String: Any]) -> Void = { Analytics.capture($0, $1) },
     newRequestID: @escaping () -> String = { UUID().uuidString.lowercased() },
-    now: @escaping () -> Date = Date.init
+    now: @escaping () -> Date = Date.init,
+    accountID: @escaping () -> String = { AuthSessionManager.shared.currentUserID ?? "" }
   ) {
+    self.accountID = accountID
     self.client = client
     self.position = position
     self.entitlements = entitlements
@@ -224,11 +228,13 @@ extension FixDayHost {
   }
 
   /// The view's link, on every mount and change: a new link is applied once,
-  /// as soon as the chips have a role.
-  func follow(_ link: FixPreselect?, host: FixDayHost) {
-    guard let link, link != followed, !isWorking, role(host) != nil else { return }
+  /// as soon as the chips have a role. True when it was applied now, so the
+  /// screen can let the link go and a new mount of the chips does not apply it again.
+  @discardableResult func follow(_ link: FixPreselect?, host: FixDayHost) -> Bool {
+    guard let link, link != followed, !isWorking, role(host) != nil else { return false }
     followed = link
     preselect(link, host: host)
+    return true
   }
 
   /// A fresh entitlements answer switched Fix my day back on: the "isn't available" line goes.
@@ -271,20 +277,23 @@ extension FixDayHost {
       phase = .said(TripEditCopy.fixOffline)
       return
     }
+    let account = accountID()
     phase = .working(reason)
     capture(.fixDayTapped, ["reason": Self.name(reason), "role": role.name])
     let (outcome, changes) =
       switch role {
-      case .owner: await fix(reason, stopID: stopID, host: host)
+      case .owner: await fix(reason, stopID: stopID, host: host, account: account)
       case .coPlanner: await suggest(reason, stopID: stopID, host: host)
       }
-    // A cancelled run has nothing to report.
+    // A cancelled run, or one another account signed in over, has nothing to report.
     guard let outcome else { return }
     // Web's keys (fix-day-controller.ts:150): the role went with the tap.
     capture(.fixDayFinished, ["reason": Self.name(reason), "outcome": outcome, "changes": changes])
   }
 
-  private func fix(_ reason: Loci_Trip_FixReason, stopID: String?, host: FixDayHost) async -> (String?, Int) {
+  /// `account` is the one signed in at the tap: once another is, nothing of this run lands.
+  private func fix(_ reason: Loci_Trip_FixReason, stopID: String?, host: FixDayHost, account: String) async -> (String?, Int) {
+    let switched = { self.accountID() != account }
     await host.flush()
     guard !host.isOffline() else {
       phase = .said(TripEditCopy.fixOffline)
@@ -310,13 +319,15 @@ extension FixDayHost {
         response = try await send(host.trip().version, requestID)
       } catch .conflict {
         let fresh = try await client.trip(host.tripID)
+        if switched() { throw .cancelled }
         await host.adopt(fresh, [])
         requestID = newRequestID()
         response = try await send(fresh.version, requestID)
       }
     } catch {
-      return (said(error), 0)
+      return switched() ? leave() : (said(error), 0)
     }
+    if switched() { return leave() }
     var answer = response
     guard TripEditModel(fix: answer, tripID: host.tripID, dayID: host.dayID, key: "").state == .applied else {
       phase = .said(TripEditCopy.server(response.summary, else: TripEditCopy.fixFailed))
@@ -325,11 +336,18 @@ extension FixDayHost {
     // The server has changed the trip: from here on nothing undoes the result row, and
     // "Nothing was changed" never shows. An answer without the trip reads it again.
     if !answer.hasTrip, let fresh = try? await client.trip(host.tripID) { answer.trip = fresh }
+    if switched() { return leave() }
     let model = TripEditModel(fix: answer, tripID: host.tripID, dayID: host.dayID, key: "fix:" + requestID)
     if answer.hasTrip { await host.adopt(answer.trip, Set(answer.changes.map(\.stopID))) }
     await apply(model)
     phase = .done(model)
     return ("applied", response.changes.count)
+  }
+
+  /// A run another account signed in over: no adopt, no apply, no toast, no event.
+  private func leave() -> (String?, Int) {
+    phase = .idle
+    return (nil, 0)
   }
 
   /// A co-planner's fix goes to the owner: no flush, no position, and a conflict is final.

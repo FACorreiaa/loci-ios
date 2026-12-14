@@ -10,11 +10,14 @@ struct FixDayChips: View {
   let day: Loci_Trip_TripDay
   let host: FixDayHost
   let preselect: FixPreselect?
+  /// The chips took `preselect`: the screen lets it go, so a new mount does not apply it again.
+  var onFollowed: (() -> Void)?
   private let controller: FixDayController?
   private let switchOn: () -> Bool
 
-  init(trip: Loci_Trip_TripDraft, day: Loci_Trip_TripDay, host: FixDayHost, preselect: FixPreselect? = nil) {
+  init(trip: Loci_Trip_TripDraft, day: Loci_Trip_TripDay, host: FixDayHost, preselect: FixPreselect? = nil, onFollowed: (() -> Void)? = nil) {
     self.init(trip: trip, day: day, host: host, preselect: preselect, controller: nil) { EntitlementsStore.shared.fixMyDay }
+    self.onFollowed = onFollowed
   }
 
   /// Previews: a controller in a set phase, and the switch on.
@@ -36,8 +39,10 @@ struct FixDayChips: View {
 
   var body: some View {
     // A new trip or day starts fresh: no result row or Undo from the old one.
-    FixDayChipsContent(trip: trip, day: day, host: host, preselect: preselect, controller: controller ?? FixDayController(), switchOn: switchOn)
-      .id("\(trip.id)|\(day.id)")
+    FixDayChipsContent(
+      trip: trip, day: day, host: host, preselect: preselect, onFollowed: onFollowed, controller: controller ?? FixDayController(), switchOn: switchOn
+    )
+    .id("\(trip.id)|\(day.id)")
   }
 }
 
@@ -46,6 +51,7 @@ private struct FixDayChipsContent: View {
   let day: Loci_Trip_TripDay
   let host: FixDayHost
   let preselect: FixPreselect?
+  let onFollowed: (() -> Void)?
   let switchOn: () -> Bool
   @State private var controller: FixDayController
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -55,6 +61,7 @@ private struct FixDayChipsContent: View {
     day: Loci_Trip_TripDay,
     host: FixDayHost,
     preselect: FixPreselect?,
+    onFollowed: (() -> Void)?,
     controller: @autoclosure () -> FixDayController,
     switchOn: @escaping () -> Bool
   ) {
@@ -62,6 +69,7 @@ private struct FixDayChipsContent: View {
     self.day = day
     self.host = host
     self.preselect = preselect
+    self.onFollowed = onFollowed
     self.switchOn = switchOn
     _controller = State(wrappedValue: controller())
   }
@@ -109,7 +117,7 @@ private struct FixDayChipsContent: View {
       .onChange(of: switchOn()) { _, on in controller.noteSwitch(on) }
       .task(id: LinkKey(role: role, link: preselect)) {
         // The controller applies each new link once, whenever it arrives.
-        controller.follow(preselect, host: host)
+        if controller.follow(preselect, host: host) { onFollowed?() }
       }
     }
   }
