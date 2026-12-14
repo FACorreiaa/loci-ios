@@ -23,8 +23,13 @@ private final class FakeFixServer: Sendable {
   private let state = Mutex(State())
   /// When set, every fix waits here before it answers.
   let gate: Gate?
+  /// Every `trip` read fails, as offline.
+  let failsTripReads: Bool
 
-  init(gate: Gate? = nil) { self.gate = gate }
+  init(gate: Gate? = nil, failsTripReads: Bool = false) {
+    self.gate = gate
+    self.failsTripReads = failsTripReads
+  }
 
   var steps: [String] { state.withLock { $0.steps } }
   var fixes: [Loci_Trip_FixDayRequest] { state.withLock { $0.fixes } }
@@ -56,11 +61,13 @@ private final class FakeFixServer: Sendable {
         return try answer.get()
       },
       trip: { id throws(FixDayError) in
-        self.state.withLock { state in
+        let fresh = self.state.withLock { state in
           state.steps.append("trip")
           state.tripReads.append(id)
           return state.fresh
         }
+        if self.failsTripReads { throw .offline }
+        return fresh
       }
     )
   }
@@ -298,14 +305,18 @@ struct FixDayControllerTests {
     #expect(server.steps.isEmpty)
   }
 
-  @Test func closedWithNoOpenStopSendsWithoutAStop() async {
+  @Test func closedWithNoOpenStopIsDisabledAndSendsNothing() async {
     let server = FakeFixServer()
     server.answerFix(.success(nothingToDo))
-    let host = FakeHost(owned(stops: [LiveDayFixtures.stop("a", status: .done)]), server: server)
+    let trip = owned(stops: [LiveDayFixtures.stop("a", status: .done), LiveDayFixtures.stop("b", status: .skipped)])
+    #expect(!FixDayGate.offers(.closed, day: trip.days[0]))
+    #expect(FixDayGate.offers(.runningLate, day: trip.days[0]))
+    #expect(FixDayGate.offers(.closed, day: owned().days[0]))
+    let host = FakeHost(trip, server: server)
     let sut = controller(server, Outputs(), entitlements: await switchedOn)
     await sut.tap(.closed, host: host.host)
-    #expect(server.fixes.count == 1)
-    #expect(server.fixes.first?.hasStopID == false)
+    #expect(sut.phase == .idle)
+    #expect(server.steps.isEmpty)
   }
 
   @Test func pickingStateChangesOnlyWhilePicking() async {
@@ -651,5 +662,102 @@ struct FixDayControllerTests {
     sut.preselect(FixPreselect(reason: .closed, stopID: "a"), host: host.host)
     #expect(sut.phase == .picking(selected: "b"))
     #expect(server.steps.isEmpty)
+  }
+}
+
+/// Fix round 1: late links, the closed chip, a fix answered without its trip, the offline line, the switch.
+extension FixDayControllerTests {
+  @Test func aLinkThatArrivesAfterMountIsFollowedAndSoIsASecondOne() async {
+    let server = FakeFixServer()
+    let host = FakeHost(owned(), server: server)
+    let sut = controller(server, Outputs(), entitlements: await switchedOn)
+    // Mounted with no link.
+    sut.follow(nil, host: host.host)
+    #expect(sut.phase == .idle)
+    // A link arrives while the chips show.
+    sut.follow(FixPreselect(reason: .closed, stopID: "c"), host: host.host)
+    #expect(sut.phase == .picking(selected: "c"))
+    sut.cancelPicking()
+    // The same link again (a re-render or reappear) is not re-applied.
+    sut.follow(FixPreselect(reason: .closed, stopID: "c"), host: host.host)
+    #expect(sut.phase == .idle)
+    // A second, different link is.
+    sut.follow(FixPreselect(reason: .raining, stopID: nil), host: host.host)
+    #expect(sut.preselected == .raining)
+    sut.follow(FixPreselect(reason: .closed, stopID: "b"), host: host.host)
+    #expect(sut.phase == .picking(selected: "b"))
+    #expect(server.steps.isEmpty)
+  }
+
+  @Test func aLinkBeforeTheChipsHaveARoleWaitsForOne() async {
+    let server = FakeFixServer()
+    let host = FakeHost(owned(), server: server)
+    let entitlements = EntitlementsStore(cache: .shared, fetch: { Loci_Entitlement_V1_Entitlements() })
+    let off = controller(server, Outputs(), entitlements: entitlements)
+    off.follow(FixPreselect(reason: .raining, stopID: nil), host: host.host)
+    #expect(off.preselected == nil)
+    let on = controller(server, Outputs(), entitlements: await switchedOn)
+    on.follow(FixPreselect(reason: .raining, stopID: nil), host: host.host)
+    #expect(on.preselected == .raining)
+  }
+
+  @Test func anAppliedFixWithNoTripRefetchesAdoptsAndShowsTheRow() async throws {
+    let server = FakeFixServer()
+    var response = appliedResponse
+    response.clearTrip()
+    server.answerFix(.success(response))
+    server.refetchGives(appliedResponse.trip)
+    let host = FakeHost(owned(), server: server)
+    let outputs = Outputs()
+    let sut = controller(server, outputs, entitlements: await switchedOn)
+    await sut.tap(.raining, host: host.host)
+    #expect(server.steps == ["flush", "fix", "trip", "adopt"])
+    #expect(host.adopted.first?.version == 5)
+    #expect(host.adopted.first?.changed == ["b", "c"])
+    let model = try #require(outputs.applied.first)
+    #expect(model.canUndo)
+    #expect(sut.phase == .done(model))
+    #expect(outputs.answered.last?["outcome"] as? String == "applied")
+  }
+
+  @Test func anAppliedFixWithNoTripStillShowsTheRowWhenTheRefetchFails() async {
+    let server = FakeFixServer(failsTripReads: true)
+    var response = appliedResponse
+    response.clearTrip()
+    server.answerFix(.success(response))
+    let host = FakeHost(owned(), server: server)
+    let outputs = Outputs()
+    let sut = controller(server, outputs, entitlements: await switchedOn)
+    await sut.tap(.raining, host: host.host)
+    guard case .done(let model) = sut.phase else {
+      Issue.record("expected the result row, got \(sut.phase)")
+      return
+    }
+    #expect(model.summary == "Skipped B and swapped C.")
+    #expect(host.adopted.isEmpty)
+    #expect(outputs.answered.last?["outcome"] as? String == "applied")
+  }
+
+  @Test func theOfflineLineShowsOnce() {
+    #expect(FixDayController.showsOfflineNote(isOffline: true, phase: .idle))
+    #expect(!FixDayController.showsOfflineNote(isOffline: true, phase: .said(TripEditCopy.fixOffline)))
+    #expect(FixDayController.showsOfflineNote(isOffline: true, phase: .said(TripEditCopy.fixConflict)))
+    #expect(!FixDayController.showsOfflineNote(isOffline: false, phase: .idle))
+  }
+
+  @Test func unavailableClearsWhenTheSwitchComesBackOn() async {
+    let server = FakeFixServer()
+    server.answerFix(.failure(.switchedOff))
+    let host = FakeHost(owned(), server: server)
+    let entitlements = await switchedOn
+    let sut = controller(server, Outputs(), entitlements: entitlements)
+    await sut.tap(.runningLate, host: host.host)
+    #expect(sut.phase == .unavailable)
+    sut.noteSwitch(entitlements.fixMyDay)
+    #expect(sut.phase == .unavailable)
+    // A fresh answer lifts the hold.
+    await entitlements.refresh(userID: "u1")
+    sut.noteSwitch(entitlements.fixMyDay)
+    #expect(sut.phase == .idle)
   }
 }

@@ -48,7 +48,6 @@ private struct FixDayChipsContent: View {
   let preselect: FixPreselect?
   let switchOn: () -> Bool
   @State private var controller: FixDayController
-  @State private var preselectApplied = false
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   init(
@@ -74,9 +73,16 @@ private struct FixDayChipsContent: View {
     (.cutOne, TripEditCopy.fixCutOne),
   ]
 
+  /// What re-runs the link task: a role appearing, or a new link.
+  private struct LinkKey: Equatable {
+    let role: FixDayRole?
+    let link: FixPreselect?
+  }
+
   private var role: FixDayRole? { FixDayGate.role(trip: trip, day: day, switchOn: switchOn()) }
-  /// The trip's own copy of the day, so the picker lists what is open now.
-  private var openStops: [Loci_Trip_TripStop] { FixDayGate.openStops(trip.days.first { $0.id == day.id } ?? day) }
+  /// The trip's own copy of the day, so the picker and the chips see what is open now.
+  private var currentDay: Loci_Trip_TripDay { trip.days.first { $0.id == day.id } ?? day }
+  private var openStops: [Loci_Trip_TripStop] { FixDayGate.openStops(currentDay) }
 
   var body: some View {
     let role = role
@@ -87,7 +93,7 @@ private struct FixDayChipsContent: View {
             .lociCoordStyle(10)
             .accessibilityAddTraits(.isHeader)
           chips
-          if host.isOffline() {
+          if FixDayController.showsOfflineNote(isOffline: host.isOffline(), phase: controller.phase) {
             Text(TripEditCopy.fixOffline).font(.lociCaption(13)).foregroundStyle(Color.lociMutedInk)
           }
         }
@@ -100,10 +106,10 @@ private struct FixDayChipsContent: View {
         // The picker never shows an empty list.
         if empty { controller.cancelPicking() }
       }
-      .task(id: role) {
-        guard role != nil, !preselectApplied, let preselect else { return }
-        preselectApplied = true
-        controller.preselect(preselect, host: host)
+      .onChange(of: switchOn()) { _, on in controller.noteSwitch(on) }
+      .task(id: LinkKey(role: role, link: preselect)) {
+        // The controller applies each new link once, whenever it arrives.
+        controller.follow(preselect, host: host)
       }
     }
   }
@@ -123,6 +129,7 @@ private struct FixDayChipsContent: View {
     let chosen = controller.preselected == reason
     return Button(title) { Task { await controller.tap(reason, host: host) } }
       .buttonStyle(MusePillButtonStyle())
+      .disabled(!FixDayGate.offers(reason, day: currentDay))
       .overlay { if chosen { Capsule().strokeBorder(Color.lociPrimary, lineWidth: 2).padding(.vertical, 2) } }
       .accessibilityAddTraits(chosen ? .isSelected : [])
   }

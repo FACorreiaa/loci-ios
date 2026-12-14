@@ -40,6 +40,11 @@ nonisolated enum FixDayGate {
     day.stops.filter { $0.status == .open || $0.status == .unspecified }.sorted { $0.orderIndex < $1.orderIndex }
   }
 
+  /// Whether a chip can run on this day: "This is closed" needs an open stop to name.
+  static func offers(_ reason: Loci_Trip_FixReason, day: Loci_Trip_TripDay) -> Bool {
+    reason != .closed || !openStops(day).isEmpty
+  }
+
   /// The editor's owner test (no owner set) with web's role rule: a write's
   /// response may leave the role unspecified on the traveller's own trip, but a
   /// trip someone else owns is never taken for theirs.
@@ -112,6 +117,8 @@ extension FixDayHost {
 
   private(set) var phase: Phase = .idle
   private(set) var preselected: Loci_Trip_FixReason?
+  /// The last link applied, so a re-render or reappear does not apply it again.
+  @ObservationIgnored private var followed: FixPreselect?
 
   // No stored host: the view holds this controller in @State across renders, while the host
   // (and the trip value a band or editor host captures) changes with every render. Each call
@@ -150,17 +157,19 @@ extension FixDayHost {
   /// `.closed` opens the picker on the first open stop; the others run.
   func tap(_ reason: Loci_Trip_FixReason, host: FixDayHost) async {
     guard !isWorking, let role = role(host) else { return }
-    preselected = nil
-    if reason == .closed, let first = openStops(host).first {
-      guard !host.isOffline() else {
-        phase = .said(TripEditCopy.fixOffline)
-        return
-      }
-      phase = .picking(selected: first.id)
+    guard reason == .closed else {
+      preselected = nil
+      await run(reason, stopID: nil, role: role, host: host)
       return
     }
-    // No open stop to pick: it goes without one, as on web.
-    await run(reason, stopID: nil, role: role, host: host)
+    // Never a closed fix without a stop: the chip is disabled then, and a tap does nothing.
+    guard let first = openStops(host).first else { return }
+    preselected = nil
+    guard !host.isOffline() else {
+      phase = .said(TripEditCopy.fixOffline)
+      return
+    }
+    phase = .picking(selected: first.id)
   }
 
   func select(stopID: String) {
@@ -192,6 +201,25 @@ extension FixDayHost {
     if link.reason == .closed, let stopID = resolve(link.stopID, host: host) {
       phase = .picking(selected: stopID)
     }
+  }
+
+  /// The view's link, on every mount and change: a new link is applied once,
+  /// as soon as the chips have a role.
+  func follow(_ link: FixPreselect?, host: FixDayHost) {
+    guard let link, link != followed, !isWorking, role(host) != nil else { return }
+    followed = link
+    preselect(link, host: host)
+  }
+
+  /// A fresh entitlements answer switched Fix my day back on: the "isn't available" line goes.
+  func noteSwitch(_ on: Bool) {
+    guard on, phase == .unavailable else { return }
+    phase = .idle
+  }
+
+  /// The chips' own offline line, unless the run's line already says it.
+  static func showsOfflineNote(isOffline: Bool, phase: Phase) -> Bool {
+    isOffline && phase != .said(TripEditCopy.fixOffline)
   }
 
   func dismiss() {
@@ -268,13 +296,16 @@ extension FixDayHost {
     } catch {
       return (said(error), 0)
     }
-    let model = TripEditModel(fix: response, tripID: host.tripID, dayID: host.dayID, key: "fix:" + requestID)
-    guard model.state == .applied, response.hasTrip else {
+    var answer = response
+    guard TripEditModel(fix: answer, tripID: host.tripID, dayID: host.dayID, key: "").state == .applied else {
       phase = .said(TripEditCopy.server(response.summary, else: TripEditCopy.fixFailed))
       return ("nothing", 0)
     }
-    // The server has changed the trip: from here on nothing the host does undoes the result row.
-    await host.adopt(response.trip, Set(response.changes.map(\.stopID)))
+    // The server has changed the trip: from here on nothing undoes the result row, and
+    // "Nothing was changed" never shows. An answer without the trip reads it again.
+    if !answer.hasTrip, let fresh = try? await client.trip(host.tripID) { answer.trip = fresh }
+    let model = TripEditModel(fix: answer, tripID: host.tripID, dayID: host.dayID, key: "fix:" + requestID)
+    if answer.hasTrip { await host.adopt(answer.trip, Set(answer.changes.map(\.stopID))) }
     await apply(model)
     phase = .done(model)
     return ("applied", response.changes.count)
