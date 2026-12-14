@@ -1,6 +1,7 @@
 import CoreLocation
 import Foundation
 import LociConnectProto
+import SwiftProtobuf
 import Testing
 
 @testable import loci
@@ -395,5 +396,305 @@ struct SavedItineraryWalkTests {
 
     #expect(days.map(\.title) == ["Day 1 · Porto", "Day 2 · Porto"])
     #expect(days.map(\.id) == ["session:s1:1", "session:s1:2"])
+  }
+}
+
+// MARK: - Fix my day: the walk follows the trip (Task 9)
+
+/// Porto as a saved trip: `t`, day `d`, stops a, b, c ~200 m apart going north.
+private func portoStop(_ id: String, _ lat: Double, status: Loci_Trip_TripStopStatus = .open) -> Loci_Trip_TripStop {
+  var stop = Loci_Trip_TripStop()
+  stop.id = id
+  stop.name = id.uppercased()
+  stop.status = status
+  stop.poi = poi(id.uppercased(), lat, -8.6100, id: id)
+  return stop
+}
+
+private func portoTrip(
+  id: String = "t",
+  dayID: String = "d",
+  _ statuses: [String: Loci_Trip_TripStopStatus] = [:],
+  replacing: (old: String, new: String)? = nil,
+  without: String? = nil
+) -> Loci_Trip_TripDraft {
+  var trip = Loci_Trip_TripDraft()
+  trip.id = id
+  trip.cityName = "Porto"
+  trip.viewerRole = .owner
+  var day = Loci_Trip_TripDay()
+  day.id = dayID
+  day.dayNumber = 1
+  var stops: [Loci_Trip_TripStop] = []
+  for (stopID, lat) in [("a", 41.1480), ("b", 41.1498), ("c", 41.1516)] where stopID != without {
+    // A replacement is somewhere else: another place, ~1 km further north.
+    let replaced = replacing?.old == stopID
+    let id = replaced ? replacing?.new ?? stopID : stopID
+    stops.append(portoStop(id, replaced ? lat + 0.01 : lat, status: statuses[id] ?? .open))
+  }
+  day.stops = stops
+  trip.days = [day]
+  return trip
+}
+
+/// The trip's ticks, read from a dictionary the test changes, as the day screen would keep them.
+@MainActor private final class Ticks {
+  var statuses: [String: LiveStopStatus] = ["a": .open, "b": .open, "c": .open]
+
+  func ticks() -> WalkTicks {
+    WalkTicks(tripID: "t", dayID: "d", accountID: "u1", status: { self.statuses[$0] }, mark: { self.statuses[$0] = $1 })
+  }
+}
+
+@MainActor struct StopWalkRebuildTests {
+  private let portoDay = WalkDay.from(trip: portoTrip(), day: portoTrip().days[0])
+
+  private func walk() -> StopWalk {
+    let navigator = WalkNavigator(directions: { from, to in
+      WalkNavigator.Leg(coordinates: [from, to], meters: WalkingRoute.distance(from, to), expectedTravelTime: 120)
+    })
+    return StopWalk(navigator: navigator, live: false, sessions: WalkSessionStore(defaults: UserDefaults(suiteName: "rebuild-\(UUID())") ?? .standard))
+  }
+
+  private func current(_ walk: StopWalk) -> String? { walk.stops.indices.contains(walk.index) ? walk.stops[walk.index].id : nil }
+
+  @Test func aSkippedCurrentStopMovesTheWalkOn() async {
+    let ticks = Ticks()
+    let walk = walk()
+    await walk.start(portoDay, from: origin, ticks: ticks.ticks())
+    #expect(current(walk) == "a")
+
+    ticks.statuses["a"] = .skipped
+    await walk.rebuild(from: portoTrip(["a": .skipped]))
+    #expect(current(walk) == "b")
+    #expect(walk.phase == .walking)
+    #expect(walk.navigator.destination?.name == "B")
+  }
+
+  @Test func aReplacedStopIsWalkedToByItsNewID() async {
+    let ticks = Ticks()
+    ticks.statuses["a"] = .done
+    let walk = walk()
+    await walk.start(portoDay, from: origin, ticks: ticks.ticks())
+    #expect(current(walk) == "b")
+
+    // The store behind the ticks has not seen b2 yet: the trip's word stands for it.
+    await walk.rebuild(from: portoTrip(["a": .done], replacing: (old: "b", new: "b2")))
+    #expect(current(walk) == "b2")
+    #expect(walk.phase == .walking)
+    #expect(walk.stops.map(\.id) == ["a", "b2", "c"])
+    #expect(walk.navigator.destination?.id == "b2")
+  }
+
+  @Test func theStopBeingWalkedToKeepsItsPlaceWhenAnotherIsSkipped() async {
+    let ticks = Ticks()
+    ticks.statuses["a"] = .done
+    let walk = walk()
+    await walk.start(portoDay, from: origin, ticks: ticks.ticks())
+    await walk.jump(to: 2)
+    #expect(current(walk) == "c")
+
+    ticks.statuses["b"] = .skipped
+    await walk.rebuild(from: portoTrip(["a": .done, "b": .skipped]))
+    #expect(current(walk) == "c")
+    #expect(walk.phase == .walking)
+
+    // A stop taken out before it: c is still walked to, at its new place.
+    await walk.rebuild(from: portoTrip(["a": .done], without: "b"))
+    #expect(current(walk) == "c")
+    #expect(walk.index == 1)
+    #expect(walk.phase == .walking)
+    #expect(walk.navigator.destination?.name == "C")
+  }
+
+  @Test func anotherTripsFixLeavesTheWalkAlone() async {
+    let ticks = Ticks()
+    let walk = walk()
+    await walk.start(portoDay, from: origin, ticks: ticks.ticks())
+
+    await walk.rebuild(from: portoTrip(id: "other", ["a": .skipped], without: "b"))
+    #expect(walk.day == portoDay)
+    #expect(walk.stops.map(\.id) == ["a", "b", "c"])
+    #expect(current(walk) == "a")
+    #expect(walk.phase == .walking)
+
+    // The same trip, but a fix to another of its days.
+    var both = portoTrip()
+    both.days.append(portoTrip(dayID: "d2", ["a": .skipped], without: "b").days[0])
+    await walk.rebuild(from: both)
+    #expect(walk.stops.map(\.id) == ["a", "b", "c"])
+    #expect(current(walk) == "a")
+    #expect(walk.phase == .walking)
+
+    // The same trip without the walk's day: nothing to follow.
+    await walk.rebuild(from: portoTrip(dayID: "d2", ["a": .skipped], without: "b"))
+    #expect(walk.stops.map(\.id) == ["a", "b", "c"])
+    #expect(current(walk) == "a")
+    #expect(walk.phase == .walking)
+  }
+
+  /// After a rebuild, a stop the day screen no longer has (deleted where no rebuild runs) is still gone.
+  @Test func aStopTheTicksLoseAfterARebuildIsStillGone() async {
+    let ticks = Ticks()
+    let walk = walk()
+    await walk.start(portoDay, from: origin, ticks: ticks.ticks())
+    await walk.rebuild(from: portoTrip())
+
+    ticks.statuses["c"] = nil
+    ticks.statuses["b"] = .done
+    #expect(walk.upcoming == nil)
+  }
+
+  @Test func aDoneTickDoesNotMoveTheWalk() async {
+    let ticks = Ticks()
+    ticks.statuses["a"] = .done
+    let walk = walk()
+    await walk.start(portoDay, from: origin, ticks: ticks.ticks())
+    #expect(current(walk) == "b")
+
+    ticks.statuses["b"] = .done
+    await walk.rebuild(from: portoTrip(["a": .done, "b": .done]))
+    #expect(walk.index == 1)
+    #expect(walk.phase == .walking)
+  }
+
+  /// Arrived at b with "Done?" showing, then "This is closed": the question goes.
+  @Test func aSkippedStopOnOfferIsNoLongerOffered() async {
+    let ticks = Ticks()
+    ticks.statuses["a"] = .done
+    let walk = walk()
+    await walk.start(portoDay, from: origin, ticks: ticks.ticks())
+    let b = portoDay.stops[1].coordinate
+    await walk.ingest(at(b.latitude, b.longitude))
+    await walk.ingest(at(b.latitude, b.longitude))
+    #expect(walk.phase == .arrived)
+    #expect(walk.isOffered(1))
+
+    ticks.statuses["b"] = .skipped
+    await walk.rebuild(from: portoTrip(["a": .done, "b": .skipped]))
+    #expect(!walk.isOffered(1))
+    #expect(walk.phase == .arrived)
+    #expect(walk.upcoming == 2)
+    #expect(walk.navigator.destination?.name == "C")
+  }
+
+  /// Arrived at b with "Done?" showing, and the fix replaced b: walk to its replacement.
+  @Test func aReplacedStopOnOfferIsLeftForItsReplacement() async {
+    let ticks = Ticks()
+    ticks.statuses["a"] = .done
+    let walk = walk()
+    await walk.start(portoDay, from: origin, ticks: ticks.ticks())
+    let b = portoDay.stops[1].coordinate
+    await walk.ingest(at(b.latitude, b.longitude))
+    await walk.ingest(at(b.latitude, b.longitude))
+    #expect(walk.isOffered(1))
+
+    await walk.rebuild(from: portoTrip(["a": .done], replacing: (old: "b", new: "b2")))
+    #expect(!walk.isOffered(1))
+    #expect(current(walk) == "b2")
+    #expect(walk.phase == .walking)
+    #expect(walk.navigator.destination?.id == "b2")
+  }
+
+  /// A walk with no ticks (opened from the editor) reads SKIPPED and DONE from the trip.
+  @Test func aWalkWithoutTicksSettlesWhatTheTripSettled() async {
+    let walk = walk()
+    await walk.start(portoDay, from: origin)
+    #expect(current(walk) == "a")
+
+    await walk.rebuild(from: portoTrip(["a": .skipped, "b": .done]))
+    #expect(current(walk) == "c")
+    #expect(walk.phase == .walking)
+
+    // Same ids and the stop being walked to still open: the walk stays, but a
+    // stop the trip skipped is not offered next.
+    let other = self.walk()
+    await other.start(portoDay, from: origin)
+    await other.rebuild(from: portoTrip(["b": .skipped]))
+    #expect(current(other) == "a")
+    await other.ingest(at(41.1480, -8.6100))
+    #expect(other.phase == .arrived)
+    #expect(other.upcoming == 2)
+  }
+
+  @Test func aFinishedOrIdleWalkIsNotRebuilt() async {
+    let walk = walk()
+    await walk.rebuild(from: portoTrip(["a": .skipped]))
+    #expect(walk.day == nil)
+    #expect(walk.phase == .idle)
+  }
+
+  @Test func remapFollowsEachStopByID() {
+    let old = portoDay.stops
+    let new = WalkDay.from(trip: portoTrip(replacing: (old: "a", new: "a2")), day: portoTrip(replacing: (old: "a", new: "a2")).days[0]).stops
+    #expect(StopWalk.remap([0, 1, 2], from: old, to: new) == [1, 2])
+    let without = WalkDay.from(trip: portoTrip(without: "b"), day: portoTrip(without: "b").days[0]).stops
+    #expect(StopWalk.remap([0, 2], from: old, to: without) == [0, 1])
+    #expect(StopWalk.remap([7], from: old, to: without).isEmpty)
+  }
+}
+
+// MARK: - Fix my day on the walk screen (Task 9)
+
+@MainActor struct WalkFixDayTests {
+  private let now = Date()
+
+  private func dated(_ trip: Loci_Trip_TripDraft, daysFromNow offset: Int = 0, travel: Bool = false) -> Loci_Trip_TripDraft {
+    var trip = trip
+    let when = now.addingTimeInterval(TimeInterval(offset * 86_400))
+    trip.days[0].date = Google_Protobuf_Timestamp(date: DayTimeline.utcMidnight(ofDayContaining: when) ?? when)
+    trip.days[0].travelDay = travel
+    return trip
+  }
+
+  private func ticks(_ trip: Loci_Trip_TripDraft, dayID: String = "d", host: Bool = true) -> WalkTicks {
+    var ticks = WalkTicks(tripID: trip.id, dayID: dayID, accountID: "u1", status: { _ in .open }, mark: { _, _ in })
+    ticks.trip = { trip }
+    if host {
+      ticks.fixHost = FixDayHost(
+        tripID: trip.id,
+        dayID: dayID,
+        trip: { trip },
+        isOffline: { false },
+        recentReading: { nil },
+        flush: {},
+        adopt: { _, _ in }
+      )
+    }
+    return ticks
+  }
+
+  private var tripDay: WalkDay { WalkDay.from(trip: portoTrip(), day: portoTrip().days[0]) }
+
+  @Test func aSavedItineraryDayShowsNoChips() {
+    let sessionDay = WalkDay(id: "session:s1:1", title: "Day 1", stops: [], withoutLocation: 0)
+    #expect(WalkDayView.fixDay(for: sessionDay, ticks: nil) == nil)
+    #expect(WalkDayView.fixDay(for: tripDay, ticks: nil) == nil)  // opened from the editor: no ticks
+    #expect(WalkDayView.fixDay(for: sessionDay, ticks: ticks(dated(portoTrip()))) == nil)
+  }
+
+  @Test func aTripWalkWithTicksFindsItsDay() throws {
+    let trip = dated(portoTrip())
+    let day = try #require(WalkDayView.fixDay(for: tripDay, ticks: ticks(trip)))
+    #expect(day.id == "d")
+    #expect(FixDayGate.role(trip: trip, day: day, switchOn: true, now: now) == .owner)
+  }
+
+  @Test func ticksWithoutAHostOrForAnotherDayFindNothing() {
+    let trip = dated(portoTrip())
+    #expect(WalkDayView.fixDay(for: tripDay, ticks: ticks(trip, host: false)) == nil)
+    #expect(WalkDayView.fixDay(for: tripDay, ticks: ticks(trip, dayID: "d2")) == nil)
+    #expect(WalkDayView.fixDay(for: tripDay, ticks: ticks(dated(portoTrip(id: "other")))) == nil)
+  }
+
+  /// The walk only finds the day: "today" is the gate's call, so these render nothing.
+  @Test func aTravelDayOrADayNotTodayHasNoRole() throws {
+    let travel = dated(portoTrip(), travel: true)
+    let travelDay = try #require(WalkDayView.fixDay(for: tripDay, ticks: ticks(travel)))
+    #expect(FixDayGate.role(trip: travel, day: travelDay, switchOn: true, now: now) == nil)
+
+    let tomorrow = dated(portoTrip(), daysFromNow: 1)
+    let tomorrowDay = try #require(WalkDayView.fixDay(for: tripDay, ticks: ticks(tomorrow)))
+    #expect(FixDayGate.role(trip: tomorrow, day: tomorrowDay, switchOn: true, now: now) == nil)
   }
 }

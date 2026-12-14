@@ -818,6 +818,24 @@ extension LiveDayStoreTests {
     #expect(host.dayID == "d1")
   }
 
+  /// A walk's fix goes to the walk's day, even while the store shows another (I3).
+  @Test func aWalksFixHostKeepsTheWalksDayWhileTheStoreShowsAnother() throws {
+    var trip = trip()
+    trip.days.append(Fixtures.day("d2", [Fixtures.stop("x"), Fixtures.stop("y", north: 1)], number: 2))
+    let rig = rig(trip)
+    rig.store.select(dayID: "d2")
+    #expect(rig.store.dayID == "d2")
+
+    let ticks = WalkTicks(store: rig.store, dayID: "d1", accountID: "me")
+    let host = try #require(ticks.fixHost)
+    #expect(host.dayID == "d1")
+    #expect(host.day?.id == "d1")
+    #expect(host.tripID == "t1")
+    #expect(ticks.trip?().id == "t1")
+    // The live day's own host still follows the day it shows.
+    #expect(FixDayHost(store: rig.store).dayID == "d2")
+  }
+
   @Test func theFixFlushSavesTheReorderAndSendsKeptTicks() async {
     let rig = rig(trip())
     // A drop waits for its save; then a tick fails and is kept.

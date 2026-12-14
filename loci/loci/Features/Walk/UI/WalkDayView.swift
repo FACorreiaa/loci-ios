@@ -1,4 +1,5 @@
 import CoreLocation
+import LociConnectProto
 import MapKit
 import SwiftUI
 
@@ -30,7 +31,7 @@ struct WalkDayView: View {
         heading: WalkMapLayer.heading(location: walk.location, navigator: walk.navigator),
         isMoving: WalkMapLayer.isMoving(speed: walk.location?.speed, lastStepAt: lastStepAt)
       )
-      ForEach(Array(day.stops.enumerated()), id: \.element.id) { i, stop in
+      ForEach(Array(shown.stops.enumerated()), id: \.element.id) { i, stop in
         Marker(stop.name, monogram: Text("\(i + 1)"), coordinate: stop.coordinate).tint(tint(i))
       }
     }
@@ -44,7 +45,7 @@ struct WalkDayView: View {
     .safeAreaInset(edge: .bottom) {
       WalkDayCard(
         walk: walk,
-        withoutLocation: day.withoutLocation,
+        withoutLocation: shown.withoutLocation,
         isStarting: starting,
         onStart: { Task { await begin() } },
         onEnd: {
@@ -52,7 +53,8 @@ struct WalkDayView: View {
             await walk.end()
             dismiss()
           }
-        }
+        },
+        chips: { chips }
       )
       .padding(.bottom, 8)
     }
@@ -97,6 +99,25 @@ struct WalkDayView: View {
       lastStepAt = Date()
       walk.refreshActivity()
     }
+  }
+
+  /// The day as the walk has it now: a fix, an AI edit or an Undo rebuilds a running walk's stops.
+  private var shown: WalkDay { walk.isWalking(key: day.id) ? walk.day ?? day : day }
+
+  /// Fix my day for a trip walk with ticks; the chips themselves decide whether today is fixable.
+  @ViewBuilder private var chips: some View {
+    if let fixDay = Self.fixDay(for: day, ticks: ticks), let ticks, let host = ticks.fixHost, let trip = ticks.trip?() {
+      FixDayChips(trip: trip, day: fixDay, host: host)
+    }
+  }
+
+  /// The trip day a walk's chips are for: only a trip walk whose ticks carry a fix host and that
+  /// trip and day. No "today" check here: `FixDayGate.role` is the only one.
+  static func fixDay(for walk: WalkDay, ticks: WalkTicks?) -> Loci_Trip_TripDay? {
+    guard let ticks, ticks.fixHost != nil, let trip = ticks.trip?(), let dayID = walk.tripDayID,
+      walk.tripID == trip.id, ticks.tripID == trip.id, ticks.dayID == dayID
+    else { return nil }
+    return trip.days.first { $0.id == dayID }
   }
 
   private func tint(_ i: Int) -> Color {

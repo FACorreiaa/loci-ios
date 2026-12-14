@@ -764,11 +764,12 @@ extension LiveDayStore {
 
 extension FixDayHost {
   /// The live day's host: it reads the store's server trip when asked, so the fix's
-  /// base version is the one after `flushForFix`.
-  init(store: LiveDayStore) {
+  /// base version is the one after `flushForFix`. A walk passes its own day, so its fix goes
+  /// there even while the store shows another; nil is the day the store shows.
+  init(store: LiveDayStore, dayID: String? = nil) {
     self.init(
       tripID: store.queue.server.id,
-      dayID: store.dayID,
+      dayID: dayID ?? store.dayID,
       trip: { store.queue.server },
       isOffline: { store.isOffline },
       recentReading: { store.lastReading },

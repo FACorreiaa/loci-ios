@@ -100,6 +100,7 @@ extension TripEditModel {
   @ObservationIgnored private let tripChanged: @MainActor () -> Void
   @ObservationIgnored private let capture: @MainActor (AnalyticsEvent, [String: Any]) -> Void
   @ObservationIgnored private let reloadActivity: @MainActor (Loci_Trip_TripDraft) async -> Void
+  @ObservationIgnored private let rebuildWalk: @MainActor (Loci_Trip_TripDraft) async -> Void
 
   init(
     client: TripTrackingClient = .live,
@@ -109,7 +110,8 @@ extension TripEditModel {
     highlights: TripEditHighlights = .shared,
     tripChanged: @escaping @MainActor () -> Void = { AskLociController.shared.tripChanged() },
     capture: @escaping @MainActor (AnalyticsEvent, [String: Any]) -> Void = { Analytics.capture($0, $1) },
-    reloadActivity: @escaping @MainActor (Loci_Trip_TripDraft) async -> Void = { await TripDayActivityController.shared.reload(trip: $0) }
+    reloadActivity: @escaping @MainActor (Loci_Trip_TripDraft) async -> Void = { await TripDayActivityController.shared.reload(trip: $0) },
+    rebuildWalk: @escaping @MainActor (Loci_Trip_TripDraft) async -> Void = { await StopWalk.shared.rebuild(from: $0) }
   ) {
     self.client = client
     self.cache = cache
@@ -119,6 +121,7 @@ extension TripEditModel {
     self.tripChanged = tripChanged
     self.capture = capture
     self.reloadActivity = reloadActivity
+    self.rebuildWalk = rebuildWalk
   }
 
   func status(_ key: String) -> Status { statuses[key] ?? .idle }
@@ -145,6 +148,7 @@ extension TripEditModel {
     capture(.tripEditUndone, edit.analyticsCounts)
     try? await cache.put(restored, kind: .trip, id: edit.tripID)
     await reloadActivity(restored)
+    await rebuildWalk(restored)
     await TripListCache.refreshAll(using: client, cache: cache)
     changes.bump()
     tripChanged()
@@ -167,6 +171,7 @@ extension TripEditModel {
   private let capture: @MainActor (AnalyticsEvent, [String: Any]) -> Void
   private let celebrate: @MainActor (Loci_Trip_DayFinish, Int?) -> Void
   private let reloadActivity: @MainActor (Loci_Trip_TripDraft) async -> Void
+  private let rebuildWalk: @MainActor (Loci_Trip_TripDraft) async -> Void
   /// Edit keys already announced: a replay of the same request shows nothing again.
   private var announced: Set<String> = []
 
@@ -180,10 +185,12 @@ extension TripEditModel {
     tripChanged: @escaping @MainActor () -> Void = { AskLociController.shared.tripChanged() },
     capture: @escaping @MainActor (AnalyticsEvent, [String: Any]) -> Void = { Analytics.capture($0, $1) },
     celebrate: @escaping @MainActor (Loci_Trip_DayFinish, Int?) -> Void = { TripEditApplier.celebrateDefault($0, day: $1) },
-    reloadActivity: @escaping @MainActor (Loci_Trip_TripDraft) async -> Void = { await TripDayActivityController.shared.reload(trip: $0) }
+    reloadActivity: @escaping @MainActor (Loci_Trip_TripDraft) async -> Void = { await TripDayActivityController.shared.reload(trip: $0) },
+    rebuildWalk: @escaping @MainActor (Loci_Trip_TripDraft) async -> Void = { await StopWalk.shared.rebuild(from: $0) }
   ) {
     self.celebrate = celebrate
     self.reloadActivity = reloadActivity
+    self.rebuildWalk = rebuildWalk
     self.undo = undo
     self.client = client
     self.cache = cache
@@ -209,6 +216,8 @@ extension TripEditModel {
       try? await cache.put(trip, kind: .trip, id: edit.tripID)
       // Only a trip the cache took: an older replay must not wind the Lock Screen back.
       await reloadActivity(trip)
+      // Nor a running walk.
+      await rebuildWalk(trip)
     }
     // Checked and inserted with no await between, so two overlapping calls announce once.
     guard undo.status(edit.key) == .idle, announced.insert(edit.key).inserted else { return }

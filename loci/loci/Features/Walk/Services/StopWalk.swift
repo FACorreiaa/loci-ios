@@ -46,6 +46,9 @@ import UserNotifications
   /// A trip walk: stops walked away from without an answer. They stay open
   /// on the trip and are not offered again on this walk.
   private var leftOpen: Set<Int> = []
+  /// Each stop's status in the trip the walk was last rebuilt from (`rebuild(from:)`): a walk
+  /// with no ticks settles what that trip settled.
+  private var rebuilt: [String: LiveStopStatus] = [:]
   private var rule = ArrivalRule()
   /// The fix that reached the stop on offer, for its visit once it is Done.
   private var arrivalFix: CLLocation?
@@ -96,10 +99,15 @@ import UserNotifications
   var upcoming: Int? { Self.nextIndex(after: index, count: stops.count, settled: settled) }
 
   private var settled: Set<Int> {
-    guard let ticks else { return visited.union(skipped) }
+    guard let ticks else { return visited.union(skipped).union(settledByTrip) }
     // A stop the trip no longer has is settled too: there is nothing to walk to.
     let gone = Set(stops.indices.filter { ticks.status(stops[$0].id) == nil })
     return visited.union(skipped).union(leftOpen).union(gone)
+  }
+
+  /// The stops the last rebuilt trip had done or skipped.
+  private var settledByTrip: Set<Int> {
+    Set(stops.indices.filter { rebuilt[stops[$0].id] == .done || rebuilt[stops[$0].id] == .skipped })
   }
 
   private func indices(with status: LiveStopStatus, in ticks: WalkTicks) -> Set<Int> {
@@ -266,6 +274,7 @@ import UserNotifications
     reached = []
     passed = []
     leftOpen = []
+    rebuilt = [:]
     arrivalFix = nil
     rule.reset()
     origin = location?.coordinate
@@ -467,5 +476,57 @@ import UserNotifications
       routeEnd: navigator.leg?.coordinates.last,
       isDoubtful: ticks?.doubtful.contains(stop.id) ?? false
     )
+  }
+}
+
+// MARK: - Fix my day
+
+extension StopWalk {
+  /// The trip after an AI edit, a fix or an Undo (`TripEditApplier`). A walk running on one of its
+  /// days follows it: every stop keeps its state by id, and the stop being walked to stays the
+  /// target unless the trip took it out or settled it. A walk on another trip or day is left alone,
+  /// and a DONE tick never moves a walk by this path.
+  func rebuild(from trip: Loci_Trip_TripDraft) async {
+    guard phase == .walking || phase == .arrived, let old = day, old.tripID == trip.id, let dayID = old.tripDayID,
+      let tripDay = trip.days.first(where: { $0.id == dayID })
+    else { return }
+    let next = WalkDay.from(trip: trip, day: tripDay)
+    // Before the early return: a skip keeps every id, and still settles the stop.
+    rebuilt = Dictionary(tripDay.stops.map { ($0.id, LiveStopStatus($0.status)) }) { first, _ in first }
+    let currentID = stops.indices.contains(index) ? stops[index].id : nil
+    let position = currentID.flatMap { id in next.stops.firstIndex { $0.id == id } }
+    let isSkipped = currentID.map { rebuilt[$0] == .skipped || ticks?.status($0) == .skipped } ?? false
+    if next.stops.map(\.id) == stops.map(\.id), position != nil, !isSkipped { return }
+    // "Done?" for a stop the trip took out or skipped is no longer a question.
+    if let offered = offer, !next.stops.contains(where: { $0.id == offered }) || rebuilt[offered] == .skipped {
+      offer = nil
+      withdrawArrival(offered)
+    }
+    leftOpen = Self.remap(leftOpen, from: stops, to: next.stops)
+    reached = Self.remap(reached, from: stops, to: next.stops)
+    passed = Self.remap(passed, from: stops, to: next.stops)
+    day = next
+    // The target is chosen on the trip's word too: the day screen behind the ticks may not have
+    // read this trip yet (an Undo, an edit made elsewhere), and would call its new stops gone.
+    let settledNow = ticks == nil ? settled : visited.union(skipped).union(leftOpen).union(settledByTrip)
+    if let position, phase == .arrived || !settledNow.contains(position) {
+      index = position
+      if phase == .arrived {
+        await arrived()
+      }
+      refreshActivity(force: true)
+      return
+    }
+    guard let target = Self.nextIndex(after: -1, count: stops.count, settled: settledNow) else {
+      await finish()
+      return
+    }
+    await walk(to: target)
+  }
+
+  /// Positions in `old` moved to where the same stop sits in `new`; a stop `new` lacks is dropped.
+  nonisolated static func remap(_ indices: Set<Int>, from old: [WalkStop], to new: [WalkStop]) -> Set<Int> {
+    let position = Dictionary(new.enumerated().map { ($1.id, $0) }) { first, _ in first }
+    return Set(indices.compactMap { old.indices.contains($0) ? position[old[$0].id] : nil })
   }
 }

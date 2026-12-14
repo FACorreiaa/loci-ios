@@ -80,6 +80,7 @@ import Testing
     let captured = Captured()
     let celebrations = Celebrations()
     let reloads = Reloads()
+    let rebuilds = Reloads()
     let client: TripTrackingClient
     let undo: TripEditUndo
 
@@ -89,6 +90,7 @@ import Testing
       let calls = tripChangedCalls
       let captured = captured
       let reloads = reloads
+      let rebuilds = rebuilds
       undo = TripEditUndo(
         client: client,
         cache: cache,
@@ -97,7 +99,8 @@ import Testing
         highlights: highlights,
         tripChanged: { calls.count += 1 },
         capture: { captured.events.append(($0, $1)) },
-        reloadActivity: { reloads.trips.append($0) }
+        reloadActivity: { reloads.trips.append($0) },
+        rebuildWalk: { rebuilds.trips.append($0) }
       )
     }
 
@@ -107,6 +110,7 @@ import Testing
       let captured = captured
       let celebrations = celebrations
       let reloads = reloads
+      let rebuilds = rebuilds
       return TripEditApplier(
         undo: undo,
         client: client,
@@ -117,7 +121,8 @@ import Testing
         tripChanged: { calls.count += 1 },
         capture: { captured.events.append(($0, $1)) },
         celebrate: { celebrations.calls.append(($0, $1)) },
-        reloadActivity: { reloads.trips.append($0) }
+        reloadActivity: { reloads.trips.append($0) },
+        rebuildWalk: { rebuilds.trips.append($0) }
       )
     }
 
@@ -539,5 +544,32 @@ extension TripEditApplierTests {
     try? await harness.cache.put(TripEvents.trip(version: 5), kind: .trip, id: "t1")
     await harness.applier().applied(Self.edit())
     #expect(harness.reloads.trips.isEmpty)
+  }
+}
+
+// MARK: - A running walk follows the trip (Task 9)
+extension TripEditApplierTests {
+  @Test func anAppliedEditRebuildsTheWalk() async {
+    let harness = Harness()
+    await harness.applier().applied(Self.edit())
+    #expect(harness.rebuilds.trips.map(\.version) == [4])
+    #expect(harness.rebuilds.trips.first?.days.flatMap(\.stops).map(\.id) == ["s1", "s2"])
+    // An older replay leaves a walk where it is, as it leaves the Lock Screen.
+    let older = Harness()
+    try? await older.cache.put(TripEvents.trip(version: 5), kind: .trip, id: "t1")
+    await older.applier().applied(Self.edit())
+    #expect(older.rebuilds.trips.isEmpty)
+  }
+
+  @Test func undoRebuildsTheWalkWithTheRestoredTrip() async {
+    let harness = Harness()
+    await harness.applier().applied(Self.edit())
+    await harness.undo.undo(Self.edit())
+    #expect(harness.rebuilds.trips.map(\.version) == [4, 5])
+    #expect(harness.rebuilds.trips.last?.days.flatMap(\.stops).map(\.id) == ["s0"])
+    let refused = Harness()
+    await refused.server.failRestore(with: TripRPCError(code: .failedPrecondition, message: ""))
+    await refused.undo.undo(Self.edit())
+    #expect(refused.rebuilds.trips.isEmpty)
   }
 }
