@@ -31,6 +31,17 @@ struct TripLinkTests {
     #expect(PushRoute.tap(userInfo: push(origin: origin)) == .openLink(.trip(id: Self.trip, showsOverview: true)))
   }
 
+  /// Overview has no chips, so a suggestion's push drops a fix.
+  @Test func aTripChangePushGoesToOverviewAndDropsTheFix() {
+    let fix = push(origin: "trip_change", url: "https://lociai.fyi/trips/\(Self.trip)?swap=s9&fix=closed")
+    #expect(PushRoute.tap(userInfo: fix) == .openLink(.trip(id: Self.trip, swapStopID: "s9", showsOverview: true)))
+  }
+
+  @Test func aTripBriefKeepsItsFix() {
+    let brief = push(origin: "trip_brief", url: "https://lociai.fyi/trips/\(Self.trip)?swap=s9&fix=closed")
+    #expect(PushRoute.tap(userInfo: brief) == .openLink(.trip(id: Self.trip, swapStopID: "s9", fix: .closed)))
+  }
+
   @Test func aTripBriefOpensAsALinkToTheTripDoes() {
     let brief = push(origin: "trip_brief", category: "loci_brief")
     #expect(PushRoute.tap(userInfo: brief) == .openLink(.trip(id: Self.trip)))

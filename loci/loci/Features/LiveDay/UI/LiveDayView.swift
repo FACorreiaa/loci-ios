@@ -25,6 +25,8 @@ struct LiveDayView: View {
     var asksBestOrder = false
     /// The search's other places already on the map. Design previews only.
     var showsPlaces = false
+    /// A fix chosen by a link, for the chips.
+    var fix: FixPreselect?
   }
 
   /// A point held on the map, to add to the day once it has a name.
@@ -37,7 +39,7 @@ struct LiveDayView: View {
   let store: LiveDayStore
   /// Takes the traveller to the trip's Overview. Nil hides the offer.
   var onOverview: (() -> Void)?
-  /// A fix chosen by a link, for the chips. Filled in by Task 10.
+  /// A fix chosen by a link, for the chips.
   var fixPreselect: FixPreselect?
 
   @State private var location: LiveDayLocation
@@ -77,6 +79,7 @@ struct LiveDayView: View {
     _heldPoint = State(initialValue: initial.heldPoint)
     asksBestOrder = initial.asksBestOrder
     showsPlaces = initial.showsPlaces
+    fixPreselect = initial.fix
   }
 
   var body: some View {

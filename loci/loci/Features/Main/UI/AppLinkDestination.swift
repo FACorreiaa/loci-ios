@@ -8,8 +8,13 @@ struct AppLinkDestination: View {
 
   var body: some View {
     switch link {
-    case let .trip(id, swapStopID, showsOverview):
-      TripScreen(tripID: id, opensOn: showsOverview ? .overview : nil, swapStopID: swapStopID)
+    case let .trip(id, swapStopID, showsOverview, fix):
+      TripScreen(
+        tripID: id,
+        opensOn: showsOverview ? .overview : nil,
+        swapStopID: swapStopID,
+        fix: FixPreselect(link: fix, swapStopID: swapStopID)
+      )
         // A second link to the trip already open is a new page.
         .id(link)
     case .list(let id): ListDetailView(listID: id)

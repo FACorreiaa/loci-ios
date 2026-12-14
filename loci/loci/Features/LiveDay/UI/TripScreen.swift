@@ -67,13 +67,16 @@ struct TripScreen: View {
     opensOn tab: TripScreenModel.Tab? = nil,
     swapStopID: String? = nil,
     dayID: String? = nil,
+    fix: FixPreselect? = nil,
     environment: LiveDayEnvironment = .live,
     initial: LiveDayView.Initial = LiveDayView.Initial()
   ) {
     self.environment = environment
     self.initial = initial
     _model = State(
-      initialValue: TripScreenModel(tripID: tripID, opensOn: tab, swapStopID: swapStopID, dayID: dayID, environment: environment)
+      initialValue: TripScreenModel(
+        tripID: tripID, opensOn: tab, swapStopID: swapStopID, dayID: dayID, fix: fix, environment: environment
+      )
     )
   }
 
@@ -84,7 +87,7 @@ struct TripScreen: View {
         overview
       case .day:
         if let store = model.store {
-          LiveDayView(store: store, location: environment.location, initial: initial) { show(.overview) }
+          LiveDayView(store: store, location: environment.location, initial: initial(with: model.fix)) { show(.overview) }
         } else {
           loading
         }
@@ -116,6 +119,13 @@ struct TripScreen: View {
       .font(.lociCaption(13)).tint(Color.lociMutedInk)
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .background(Color.lociPaper.ignoresSafeArea())
+  }
+
+  /// The screen's opening state, with the fix a link chose once the model has decided to keep it.
+  private func initial(with fix: FixPreselect?) -> LiveDayView.Initial {
+    var opened = initial
+    opened.fix = fix
+    return opened
   }
 
   private func show(_ tab: TripScreenModel.Tab) {

@@ -1,9 +1,24 @@
 import Foundation
+import LociConnectProto
 import Testing
 
 @testable import loci
 
 struct AppLinkTests {
+  private func url(_ string: String) throws -> URL { try #require(URL(string: string)) }
+
+  @Test func fixLinksParse() throws {
+    #expect(AppLink(url: try url("loci://trips/t1?fix=rain")) == .trip(id: "t1", fix: .rain))
+    #expect(AppLink(url: try url("https://lociai.fyi/trips/t1?swap=s1&fix=closed")) == .trip(id: "t1", swapStopID: "s1", fix: .closed))
+    #expect(AppLink(url: try url("loci://trips/t1?fix=flood")) == .trip(id: "t1"))
+  }
+
+  @Test func aFixLinkMakesItsPreselect() {
+    #expect(FixPreselect(link: .rain, swapStopID: "s1") == FixPreselect(reason: .raining, stopID: nil))
+    #expect(FixPreselect(link: .closed, swapStopID: "s1") == FixPreselect(reason: .closed, stopID: "s1"))
+    #expect(FixPreselect(link: nil, swapStopID: "s1") == nil)
+  }
+
   @Test(arguments: [
     ("loci://lists/l1", AppLink.list(id: "l1")),
     ("loci://packs/lisbon-3-days", .pack(slug: "lisbon-3-days")),

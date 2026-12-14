@@ -47,6 +47,10 @@ import Testing
     answers: Result<Trip, APIError>? = nil,
     opensOn tab: TripScreenModel.Tab? = nil,
     dayID: String? = nil,
+    swapStopID: String? = nil,
+    fix: FixPreselect? = nil,
+    fixMyDay: @escaping @MainActor () -> Bool = { false },
+    fixWait: @escaping @MainActor (@MainActor () -> Bool) async -> Void = { _ in },
     suggestions: Int? = nil,
     synced: Synced? = nil,
     highlights: TripEditHighlights? = nil
@@ -73,7 +77,17 @@ import Testing
       suggestions: { _ in suggestions },
       syncLists: { old, new in if old.hasSavedAt != new.hasSavedAt { synced?.flips += 1 } }
     )
-    let model = TripScreenModel(tripID: trip.id, opensOn: tab, dayID: dayID, environment: environment, highlights: highlights ?? Self.noEdit())
+    let model = TripScreenModel(
+      tripID: trip.id,
+      opensOn: tab,
+      swapStopID: swapStopID,
+      dayID: dayID,
+      fix: fix,
+      fixMyDay: fixMyDay,
+      fixWait: fixWait,
+      environment: environment,
+      highlights: highlights ?? Self.noEdit()
+    )
     return Rig(model: model, server: server, marks: marks, loader: loader, cache: cache)
   }
 
@@ -373,6 +387,153 @@ import Testing
     await rig.model.load()
     #expect(rig.model.tab == .overview)
     #expect(rig.model.store != nil)
+  }
+}
+
+/// `?fix=` links: which side they open on, and that they only preselect.
+@MainActor @Suite(.serialized) struct TripScreenFixLinkTests {
+  private typealias Fixtures = LiveDayFixtures
+
+  private static let closed = FixPreselect(reason: .closed, stopID: "s1")
+
+  /// d1 is not today; d2 is, with a stop to name.
+  private func liveTrip(todayIsTravel: Bool = false, hasToday: Bool = true) throws -> Loci_Trip_TripDraft {
+    var today = Fixtures.day("d2", [Fixtures.stop("s1"), Fixtures.stop("s2")], number: 2)
+    today.travelDay = todayIsTravel
+    if hasToday {
+      today.date = Google_Protobuf_Timestamp(date: try #require(DayTimeline.utcMidnight(ofDayContaining: Date())))
+    } else {
+      today.date = Google_Protobuf_Timestamp(date: Date(timeIntervalSinceNow: 10 * 86_400))
+    }
+    return Fixtures.trip([Fixtures.day("d1", [Fixtures.stop("a")]), today])
+  }
+
+  private func model(
+    _ trip: Loci_Trip_TripDraft,
+    swap: String? = "s1",
+    fix: FixPreselect? = closed,
+    opensOn tab: TripScreenModel.Tab? = nil,
+    switchOn: @escaping @MainActor () -> Bool,
+    wait: @escaping @MainActor (@MainActor () -> Bool) async -> Void = { _ in },
+    loads: Loads = Loads()
+  ) -> TripScreenModel {
+    let suite = UserDefaults(suiteName: "trip-fix-\(UUID().uuidString)") ?? .standard
+    let server = FakeTripServer(trip)
+    let environment = LiveDayEnvironment(
+      loadTrip: { _ in
+        loads.count += 1
+        return trip
+      },
+      client: server.client,
+      marks: FakeMarks().client,
+      cache: RouteLegCache(directions: FakeDirections().closure, pacing: .init(limit: 10_000)),
+      preferences: OriginStore(defaults: suite),
+      outbox: StopMarkOutbox(defaults: suite),
+      ledger: StopVisitLedger(defaults: suite),
+      accountID: { "me" },
+      location: .fixed(.denied, access: .denied),
+      tripCache: nil
+    )
+    return TripScreenModel(
+      tripID: trip.id,
+      opensOn: tab,
+      swapStopID: swap,
+      fix: fix,
+      fixMyDay: switchOn,
+      fixWait: wait,
+      environment: environment,
+      highlights: TripEditHighlights(sleep: { try? await Task.sleep(for: $0) })
+    )
+  }
+
+  private final class Flag {
+    var on = false
+  }
+
+  private final class Loads: @unchecked Sendable {
+    var count = 0
+  }
+
+  @Test func aFixLinkOpensTodayWithThePickerAndSendsNothing() async throws {
+    let loads = Loads()
+    let model = model(try liveTrip(), switchOn: { true }, loads: loads)
+    #expect(model.tab == nil)
+    await model.load()
+    #expect(model.tab == .day)
+    #expect(model.store?.dayID == "d2")
+    #expect(model.swapStopID == nil)
+    #expect(model.fix == Self.closed)
+    #expect(loads.count == 1)  // the only call: there is no FixDay client to send with
+  }
+
+  @Test func withTheSwitchOffAFixLinkIsTodaysSwapLink() async throws {
+    let model = model(try liveTrip(), switchOn: { false })
+    await model.load()
+    #expect(model.tab == .overview)
+    #expect(model.swapStopID == "s1")
+    #expect(model.fix == nil)
+  }
+
+  @Test func theSwitchIsReadWhenTheFirstTripArrives() async throws {
+    let flag = Flag()
+    let model = model(try liveTrip(), switchOn: { flag.on })
+    flag.on = true
+    await model.load()
+    #expect(model.tab == .day)
+    #expect(model.store?.dayID == "d2")
+    #expect(model.fix == Self.closed)
+  }
+
+  @Test func aColdLaunchWaitsForTheCachedSwitchAndKeepsTheFix() async throws {
+    let flag = Flag()
+    let model = model(try liveTrip(), switchOn: { flag.on }, wait: { isOn in
+      #expect(!isOn())
+      flag.on = true  // the cached entitlement is applied within the bound
+    })
+    await model.load()
+    #expect(model.tab == .day)
+    #expect(model.fix == Self.closed)
+  }
+
+  @Test func theWaitEndsWhenTheSwitchComesOnAndAtTheBoundWhenItNeverDoes() async {
+    let flag = Flag()
+    let started = ContinuousClock.now
+    await TripScreenModel.waitForSwitch({ flag.on }, bound: .milliseconds(150), poll: .milliseconds(10))
+    #expect(ContinuousClock.now - started >= .milliseconds(150))
+    flag.on = true
+    let again = ContinuousClock.now
+    await TripScreenModel.waitForSwitch({ flag.on }, bound: .seconds(5), poll: .milliseconds(10))
+    #expect(ContinuousClock.now - again < .seconds(1))
+  }
+
+  @Test func aFixLinkWithNoDayTodayFallsBackToTheSwapPicker() async throws {
+    let model = model(try liveTrip(hasToday: false), switchOn: { true })
+    await model.load()
+    #expect(model.tab == .overview)
+    #expect(model.swapStopID == "s1")
+    #expect(model.fix == nil)
+  }
+
+  @Test func aTravelDayTodayFallsBackToTheSwapPicker() async throws {
+    let model = model(try liveTrip(todayIsTravel: true), switchOn: { true })
+    await model.load()
+    #expect(model.tab == .overview)
+    #expect(model.fix == nil)
+  }
+
+  @Test func aLinkThatNamesASideKeepsNoFix() async throws {
+    let model = model(try liveTrip(), swap: nil, opensOn: .overview, switchOn: { true })
+    #expect(model.fix == nil)
+    await model.load()
+    #expect(model.tab == .overview)
+  }
+
+  @Test func aRainLinkWithNoSwapOpensTodayToo() async throws {
+    let rain = FixPreselect(reason: .raining, stopID: nil)
+    let model = model(try liveTrip(), swap: nil, fix: rain, switchOn: { true })
+    await model.load()
+    #expect(model.tab == .day)
+    #expect(model.fix == rain)
   }
 }
 

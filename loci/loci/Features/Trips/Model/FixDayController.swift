@@ -61,6 +61,20 @@ nonisolated enum FixDayGate {
 nonisolated struct FixPreselect: Equatable, Sendable {
   let reason: Loci_Trip_FixReason
   let stopID: String?
+
+  /// A `?fix=` link's chip: `rain` is "It's raining", `closed` is "This is closed" on the stop the brief named.
+  init?(link: FixLinkReason?, swapStopID: String?) {
+    switch link {
+    case .rain: self.init(reason: .raining, stopID: nil)
+    case .closed: self.init(reason: .closed, stopID: swapStopID)
+    case nil: return nil
+    }
+  }
+
+  init(reason: Loci_Trip_FixReason, stopID: String?) {
+    self.reason = reason
+    self.stopID = stopID
+  }
 }
 
 /// The screen the chips sit on.
