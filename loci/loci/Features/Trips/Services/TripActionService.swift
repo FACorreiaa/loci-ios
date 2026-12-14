@@ -55,14 +55,24 @@ nonisolated struct ConnectTripActionService: TripActionService {
   private let client = Loci_Chat_ChatServiceClient(client: ConnectTransport.shared.protocolClient)
 
   func apply(proposalID: String, option: Int?, baseVersion: Int64) async throws(TripActionError) -> Loci_Chat_ApplyTripActionResponse {
+    let sent = Self.request(proposalID: proposalID, option: option, baseVersion: baseVersion)
+    let response = await withAuthRetry { await client.applyTripAction(request: sent, headers: [:]) }
+    if let message = response.message { return message }
+    throw TripActionError(response.error, fallback: "Couldn't make that change.")
+  }
+
+  static func request(
+    proposalID: String,
+    option: Int?,
+    baseVersion: Int64,
+    timezone: String = TimeZone.current.identifier
+  ) -> Loci_Chat_ApplyTripActionRequest {
     var request = Loci_Chat_ApplyTripActionRequest()
     request.proposalID = proposalID
     if let option { request.optionIndex = Int32(option) }
     request.baseVersion = baseVersion
-    let sent = request
-    let response = await withAuthRetry { await client.applyTripAction(request: sent, headers: [:]) }
-    if let message = response.message { return message }
-    throw TripActionError(response.error, fallback: "Couldn't make that change.")
+    request.timezone = timezone
+    return request
   }
 
   func dismiss(proposalID: String) async throws(TripActionError) {

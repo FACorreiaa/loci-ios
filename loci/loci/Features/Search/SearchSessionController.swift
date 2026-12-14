@@ -511,10 +511,15 @@ import UIKit
   }
 
   /// The same ChatRequest fields web sends (chatStream.ts), plus the resume pair on a reattach.
-  static func request(from envelope: SearchEnvelope, resuming: Bool) -> Loci_Chat_ChatRequest {
+  static func request(
+    from envelope: SearchEnvelope,
+    resuming: Bool,
+    timezone: String = TimeZone.current.identifier
+  ) -> Loci_Chat_ChatRequest {
     var request = Loci_Chat_ChatRequest()
     request.message = envelope.query
     request.requestID = envelope.requestId
+    request.timezone = timezone  // a fix reads "today" in the sender's zone
     if let sessionId = envelope.sessionId { request.sessionID = sessionId }
     if let cityName = envelope.cityName, !cityName.isEmpty { request.cityName = cityName }
     if let profileId = envelope.profileId { request.profileID = profileId }

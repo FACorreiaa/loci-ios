@@ -162,6 +162,15 @@ struct AskLociControllerTests {
     #expect(service.requests.first?.capabilities == [.tripEdit])
   }
 
+  @Test("a question carries the device time zone")
+  func aQuestionCarriesTheDeviceTimeZone() async {
+    let service = FakeAskLociService([.done(reason: .complete)])
+    let controller = AskLociController(service: service, speaker: FakeSpeaker(), context: nil, applied: { _ in })
+    controller.ask("Hi", voice: false)
+    await controller.waitForAnswer()
+    #expect(service.requests.first?.context.timezone == TimeZone.current.identifier)
+  }
+
   @Test("an applied edit is handed to the applier once")
   func anAppliedEditIsHandedToTheApplierOnce() async {
     let service = FakeAskLociService([.tripEdited(prior: 3, applied: 4), .done(reason: .complete)])
