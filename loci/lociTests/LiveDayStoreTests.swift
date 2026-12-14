@@ -836,6 +836,36 @@ extension LiveDayStoreTests {
     #expect(FixDayHost(store: rig.store).dayID == "d2")
   }
 
+  /// A walk hands its store the trip an edit, fix or Undo wrote elsewhere (fix round 1).
+  @Test func aWalksStoreAdoptsTheEditedTripAndKeepsItsUnsentTicks() async {
+    let rig = rig(trip())
+    await rig.store.mark(stopID: "a", .done)
+    await rig.marks.failAlways(down)
+    await rig.store.mark(stopID: "c", .done)
+    let ticks = WalkTicks(store: rig.store, dayID: "d1", accountID: "me")
+
+    // A version where b became b2 and a was opened again.
+    var edited = trip(["a", "b2", "c"])
+    edited.version = 2
+    ticks.adopt?(edited)
+    #expect(rig.store.queue.server.version == 2)
+    #expect(rig.store.status(ofStop: "b2") == .open)
+    #expect(rig.store.status(ofStop: "b") == nil)
+    #expect(rig.store.status(ofStop: "a") == .open)
+    #expect(rig.store.status(ofStop: "c") == .done)
+
+    // An older copy, or another trip, changes nothing.
+    var older = trip()
+    older.version = 1
+    rig.store.adoptEdited(older)
+    var other = trip(["x"])
+    other.id = "other"
+    other.version = 9
+    rig.store.adoptEdited(other)
+    #expect(rig.store.queue.server.version == 2)
+    #expect(rig.store.status(ofStop: "b2") == .open)
+  }
+
   @Test func theFixFlushSavesTheReorderAndSendsKeptTicks() async {
     let rig = rig(trip())
     // A drop waits for its save; then a tick fails and is kept.

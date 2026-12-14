@@ -47,7 +47,7 @@ import UserNotifications
   /// on the trip and are not offered again on this walk.
   private var leftOpen: Set<Int> = []
   /// Each stop's status in the trip the walk was last rebuilt from (`rebuild(from:)`): a walk
-  /// with no ticks settles what that trip settled.
+  /// with no ticks settles what that trip settled. A trip walk's ticks adopt the trip instead.
   private var rebuilt: [String: LiveStopStatus] = [:]
   private var rule = ArrivalRule()
   /// The fix that reached the stop on offer, for its visit once it is Done.
@@ -178,7 +178,12 @@ import UserNotifications
     withdrawArrival(offered)
     if done {
       await ticks?.mark(offered, .done)
-      fileVisit(stops[i])
+      // Looked up again: a rebuild during the tick may have moved the stop, or taken it out.
+      if let stop = stops.first(where: { $0.id == offered }) {
+        fileVisit(stop)
+      } else {
+        arrivalFix = nil
+      }
     } else {
       leftOpen.insert(i)
     }
@@ -248,13 +253,16 @@ import UserNotifications
       leftOpen.insert(i)
     }
     leftOpen.remove(target)
+    let stopID = stops[target].id
     if let ticks {
       // Walking to a stop is wanting to see it after all.
-      if ticks.status(stops[target].id) == .skipped { await ticks.mark(stops[target].id, .open) }
+      if ticks.status(stopID) == .skipped { await ticks.mark(stopID, .open) }
     } else {
       passed.remove(target)
     }
-    await walk(to: target)
+    // Found again by id: a rebuild during the tick may have moved the stop, or taken it out.
+    guard let chosen = stops.firstIndex(where: { $0.id == stopID }), phase != .idle, phase != .done else { return }
+    await walk(to: chosen)
   }
 
   /// Ends the walk. The last fix is kept: it is where the person is, and the
@@ -485,18 +493,27 @@ extension StopWalk {
   /// The trip after an AI edit, a fix or an Undo (`TripEditApplier`). A walk running on one of its
   /// days follows it: every stop keeps its state by id, and the stop being walked to stays the
   /// target unless the trip took it out or settled it. A walk on another trip or day is left alone,
-  /// and a DONE tick never moves a walk by this path.
+  /// and a DONE tick never moves a walk by this path. Arrived, the next stop is previewed again.
   func rebuild(from trip: Loci_Trip_TripDraft) async {
-    guard phase == .walking || phase == .arrived, let old = day, old.tripID == trip.id, let dayID = old.tripDayID,
-      let tripDay = trip.days.first(where: { $0.id == dayID })
-    else { return }
+    guard phase == .walking || phase == .arrived, let old = day, old.tripID == trip.id else { return }
+    // The day screen behind the ticks shows the trip first, so a stop it adds or puts back is
+    // not taken for gone, and one it skips is not offered next.
+    ticks?.adopt?(trip)
+    guard let dayID = old.tripDayID, let tripDay = trip.days.first(where: { $0.id == dayID }) else { return }
     let next = WalkDay.from(trip: trip, day: tripDay)
     // Before the early return: a skip keeps every id, and still settles the stop.
     rebuilt = Dictionary(tripDay.stops.map { ($0.id, LiveStopStatus($0.status)) }) { first, _ in first }
     let currentID = stops.indices.contains(index) ? stops[index].id : nil
     let position = currentID.flatMap { id in next.stops.firstIndex { $0.id == id } }
     let isSkipped = currentID.map { rebuilt[$0] == .skipped || ticks?.status($0) == .skipped } ?? false
-    if next.stops.map(\.id) == stops.map(\.id), position != nil, !isSkipped { return }
+    if next.stops.map(\.id) == stops.map(\.id), position != nil, !isSkipped {
+      // R16: a skip of the next stop keeps every id, and the preview must still move on.
+      if phase == .arrived {
+        await arrived()
+        refreshActivity(force: true)
+      }
+      return
+    }
     // "Done?" for a stop the trip took out or skipped is no longer a question.
     if let offered = offer, !next.stops.contains(where: { $0.id == offered }) || rebuilt[offered] == .skipped {
       offer = nil
@@ -506,10 +523,7 @@ extension StopWalk {
     reached = Self.remap(reached, from: stops, to: next.stops)
     passed = Self.remap(passed, from: stops, to: next.stops)
     day = next
-    // The target is chosen on the trip's word too: the day screen behind the ticks may not have
-    // read this trip yet (an Undo, an edit made elsewhere), and would call its new stops gone.
-    let settledNow = ticks == nil ? settled : visited.union(skipped).union(leftOpen).union(settledByTrip)
-    if let position, phase == .arrived || !settledNow.contains(position) {
+    if let position, phase == .arrived || !settled.contains(position) {
       index = position
       if phase == .arrived {
         await arrived()
@@ -517,7 +531,7 @@ extension StopWalk {
       refreshActivity(force: true)
       return
     }
-    guard let target = Self.nextIndex(after: -1, count: stops.count, settled: settledNow) else {
+    guard let target = Self.nextIndex(after: -1, count: stops.count, settled: settled) else {
       await finish()
       return
     }

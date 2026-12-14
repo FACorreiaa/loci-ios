@@ -24,6 +24,9 @@ struct WalkTicks {
   var trip: (() -> Loci_Trip_TripDraft)?
   /// Where the walk's chips send a fix: the walk's own day, whatever day the screen shows.
   var fixHost: FixDayHost?
+  /// The day screen shows a trip the walk was rebuilt from (an edit, a fix or an Undo made
+  /// elsewhere), so a stop it adds or puts back is not taken for gone.
+  var adopt: ((Loci_Trip_TripDraft) -> Void)?
 }
 
 extension WalkTicks {
@@ -38,5 +41,6 @@ extension WalkTicks {
     doubtful = DoubtfulPosition.stopIDs(in: store.trip)
     trip = { store.trip }
     fixHost = FixDayHost(store: store, dayID: dayID)
+    adopt = { store.adoptEdited($0) }
   }
 }

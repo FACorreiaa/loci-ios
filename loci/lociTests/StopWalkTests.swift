@@ -438,11 +438,25 @@ private func portoTrip(
 }
 
 /// The trip's ticks, read from a dictionary the test changes, as the day screen would keep them.
+/// Like the day screen's store, it shows a trip the walk was rebuilt from at once (`adopt`).
 @MainActor private final class Ticks {
   var statuses: [String: LiveStopStatus] = ["a": .open, "b": .open, "c": .open]
+  /// Runs once inside the next mark, while it is in flight.
+  var onMark: (() async -> Void)?
+  var adopted: [Loci_Trip_TripDraft] = []
 
   func ticks() -> WalkTicks {
-    WalkTicks(tripID: "t", dayID: "d", accountID: "u1", status: { self.statuses[$0] }, mark: { self.statuses[$0] = $1 })
+    var ticks = WalkTicks(tripID: "t", dayID: "d", accountID: "u1", status: { self.statuses[$0] }) { id, status in
+      self.statuses[id] = status
+      let hook = self.onMark
+      self.onMark = nil
+      await hook?()
+    }
+    ticks.adopt = { trip in
+      self.adopted.append(trip)
+      self.statuses = Dictionary(trip.days.flatMap(\.stops).map { ($0.id, LiveStopStatus($0.status)) }) { first, _ in first }
+    }
+    return ticks
   }
 }
 
@@ -457,6 +471,13 @@ private func portoTrip(
   }
 
   private func current(_ walk: StopWalk) -> String? { walk.stops.indices.contains(walk.index) ? walk.stops[walk.index].id : nil }
+
+  /// Two accurate fixes at the stop: a trip walk's arrival.
+  private func arrive(_ walk: StopWalk, at i: Int) async {
+    let c = walk.stops[i].coordinate
+    await walk.ingest(at(c.latitude, c.longitude))
+    await walk.ingest(at(c.latitude, c.longitude))
+  }
 
   @Test func aSkippedCurrentStopMovesTheWalkOn() async {
     let ticks = Ticks()
@@ -478,7 +499,6 @@ private func portoTrip(
     await walk.start(portoDay, from: origin, ticks: ticks.ticks())
     #expect(current(walk) == "b")
 
-    // The store behind the ticks has not seen b2 yet: the trip's word stands for it.
     await walk.rebuild(from: portoTrip(["a": .done], replacing: (old: "b", new: "b2")))
     #expect(current(walk) == "b2")
     #expect(walk.phase == .walking)
@@ -631,6 +651,111 @@ private func portoTrip(
     let without = WalkDay.from(trip: portoTrip(without: "b"), day: portoTrip(without: "b").days[0]).stops
     #expect(StopWalk.remap([0, 2], from: old, to: without) == [0, 1])
     #expect(StopWalk.remap([7], from: old, to: without).isEmpty)
+  }
+}
+
+// MARK: - Fix round 1: the store follows the walk, and a mark in flight
+
+extension StopWalkRebuildTests {
+  /// Arrived at b and answered, with c left: a fix elsewhere replaces c with c2.
+  @Test func aReplacedNextStopIsOfferedAndTheWalkGoesOn() async {
+    let ticks = Ticks()
+    ticks.statuses["a"] = .done
+    let walk = walk()
+    await walk.start(portoDay, from: origin, ticks: ticks.ticks())
+    await arrive(walk, at: 1)
+    await walk.answer(done: true)
+    #expect(walk.upcoming == 2)
+
+    await walk.rebuild(from: portoTrip(["a": .done, "b": .done], replacing: (old: "c", new: "c2")))
+    #expect(ticks.adopted.count == 1)
+    #expect(walk.phase == .arrived)
+    #expect(walk.upcoming == 2)
+    #expect(walk.stops[2].id == "c2")
+    #expect(walk.navigator.destination?.id == "c2")
+  }
+
+  /// Undo puts back the stop a fix replaced: it is the next stop again.
+  @Test func aStopAnUndoRestoresIsOffered() async {
+    let ticks = Ticks()
+    ticks.statuses["a"] = .done
+    let walk = walk()
+    await walk.start(portoDay, from: origin, ticks: ticks.ticks())
+    await arrive(walk, at: 1)
+    await walk.answer(done: true)
+    await walk.rebuild(from: portoTrip(["a": .done, "b": .done], replacing: (old: "c", new: "c2")))
+
+    await walk.rebuild(from: portoTrip(["a": .done, "b": .done]))
+    #expect(walk.phase == .arrived)
+    #expect(walk.upcoming == 2)
+    #expect(walk.stops[2].id == "c")
+    #expect(walk.navigator.destination?.id == "c")
+  }
+
+  /// A fix skips b while the walk heads for a; the ticks are never told by hand.
+  @Test func aStopTheFixSkippedIsNotWalkedTo() async {
+    let ticks = Ticks()
+    let walk = walk()
+    await walk.start(portoDay, from: origin, ticks: ticks.ticks())
+    await walk.rebuild(from: portoTrip(["b": .skipped]))
+    #expect(current(walk) == "a")
+
+    await arrive(walk, at: 0)
+    await walk.answer(done: true)
+    #expect(walk.upcoming == 2)
+  }
+
+  /// R16: arrived, and the next stop is skipped with every id the same: the preview moves on.
+  @Test func arrivedAndTheNextStopSkippedPreviewsTheOneAfter() async {
+    let ticks = Ticks()
+    let walk = walk()
+    await walk.start(portoDay, from: origin, ticks: ticks.ticks())
+    await arrive(walk, at: 0)
+    #expect(walk.upcoming == 1)
+    #expect(walk.navigator.destination?.name == "B")
+
+    await walk.rebuild(from: portoTrip(["b": .skipped]))
+    #expect(walk.phase == .arrived)
+    #expect(walk.upcoming == 2)
+    #expect(walk.navigator.destination?.name == "C")
+
+    // Nothing left after it: the stop on offer still holds the walk.
+    await walk.rebuild(from: portoTrip(["b": .skipped, "c": .skipped]))
+    #expect(walk.upcoming == nil)
+    #expect(walk.phase == .arrived)
+    #expect(walk.isOffered(0))
+  }
+
+  /// Done on c while a fix takes a out: the walk files c, never another stop or past the end.
+  @Test func aRebuildDuringADoneKeepsTheStopAnswered() async {
+    let ticks = Ticks()
+    ticks.statuses["a"] = .done
+    ticks.statuses["b"] = .done
+    let walk = walk()
+    await walk.start(portoDay, from: origin, ticks: ticks.ticks())
+    await arrive(walk, at: 2)
+    #expect(walk.isOffered(2))
+
+    ticks.onMark = { await walk.rebuild(from: portoTrip(["b": .done, "c": .done], without: "a")) }
+    await walk.answer(done: true)
+    #expect(walk.stops.map(\.id) == ["b", "c"])
+    #expect(ticks.statuses["c"] == .done)
+    #expect(walk.phase == .done)
+  }
+
+  /// A jump back to a skipped c while a fix takes a out: the walk heads for c where it now is.
+  @Test func aRebuildDuringAJumpWalksToTheStopChosen() async {
+    let ticks = Ticks()
+    ticks.statuses["c"] = .skipped
+    let walk = walk()
+    await walk.start(portoDay, from: origin, ticks: ticks.ticks())
+
+    ticks.onMark = { await walk.rebuild(from: portoTrip(["c": .open], without: "a")) }
+    await walk.jump(to: 2)
+    #expect(walk.stops.map(\.id) == ["b", "c"])
+    #expect(current(walk) == "c")
+    #expect(walk.phase == .walking)
+    #expect(walk.navigator.destination?.name == "C")
   }
 }
 

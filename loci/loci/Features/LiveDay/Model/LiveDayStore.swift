@@ -762,6 +762,20 @@ extension LiveDayStore {
   }
 }
 
+extension LiveDayStore {
+  /// A trip an edit, a fix or an Undo wrote, handed on by a walk on this trip: it shows here at
+  /// once, whether or not the screen is still open. A confirmed mark the newer trip disagrees with
+  /// gives way; unsent ticks stay on top, as after `reload`. An older copy or another trip is ignored.
+  func adoptEdited(_ trip: Trip) {
+    guard trip.id == queue.server.id, trip.version >= queue.server.version else { return }
+    let statuses = Dictionary(trip.days.flatMap(\.stops).map { ($0.id, LiveStopStatus($0.status)) }) { first, _ in first }
+    for (stopID, status) in confirmed where statuses[stopID] != status {
+      confirmed[stopID] = nil
+    }
+    queue.adopt(trip)
+  }
+}
+
 extension FixDayHost {
   /// The live day's host: it reads the store's server trip when asked, so the fix's
   /// base version is the one after `flushForFix`. A walk passes its own day, so its fix goes
