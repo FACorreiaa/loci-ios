@@ -64,6 +64,11 @@ import Testing
     var calls: [(finish: Loci_Trip_DayFinish, day: Int?)] = []
   }
 
+  /// The trips the Live Activity was told to reload from, in order.
+  @MainActor private final class Reloads {
+    var trips: [Loci_Trip_TripDraft] = []
+  }
+
   /// Every seam closed: a fake client, a temp-directory cache, a toast that never expires during the test.
   @MainActor private struct Harness {
     let server = Server()
@@ -74,6 +79,7 @@ import Testing
     let tripChangedCalls = Counter()
     let captured = Captured()
     let celebrations = Celebrations()
+    let reloads = Reloads()
     let client: TripTrackingClient
     let undo: TripEditUndo
 
@@ -82,6 +88,7 @@ import Testing
       client = Self.client(server, changes: changes)
       let calls = tripChangedCalls
       let captured = captured
+      let reloads = reloads
       undo = TripEditUndo(
         client: client,
         cache: cache,
@@ -89,7 +96,8 @@ import Testing
         changes: changes,
         highlights: highlights,
         tripChanged: { calls.count += 1 },
-        capture: { captured.events.append(($0, $1)) }
+        capture: { captured.events.append(($0, $1)) },
+        reloadActivity: { reloads.trips.append($0) }
       )
     }
 
@@ -98,6 +106,7 @@ import Testing
       let calls = tripChangedCalls
       let captured = captured
       let celebrations = celebrations
+      let reloads = reloads
       return TripEditApplier(
         undo: undo,
         client: client,
@@ -107,7 +116,8 @@ import Testing
         highlights: highlights,
         tripChanged: { calls.count += 1 },
         capture: { captured.events.append(($0, $1)) },
-        celebrate: { celebrations.calls.append(($0, $1)) }
+        celebrate: { celebrations.calls.append(($0, $1)) },
+        reloadActivity: { reloads.trips.append($0) }
       )
     }
 
@@ -499,5 +509,35 @@ import Testing
     await alarm.ring()  // the first edit's ten minutes
     for _ in 0..<50 { await Task.yield() }
     #expect(highlights.kind(tripID: "t1", stopID: "s2") == .added && highlights.version("t1") == 5)
+  }
+}
+
+// MARK: - The Live Activity follows the trip (Task 8)
+extension TripEditApplierTests {
+  @Test func anAppliedEditReloadsTheActivity() async {
+    let harness = Harness()
+    await harness.applier().applied(Self.edit())
+    #expect(harness.reloads.trips.map(\.version) == [4])
+    #expect(harness.reloads.trips.first?.days.flatMap(\.stops).map(\.id) == ["s1", "s2"])
+  }
+
+  @Test func undoReloadsTheActivityWithTheRestoredTrip() async {
+    let harness = Harness()
+    await harness.applier().applied(Self.edit())
+    await harness.undo.undo(Self.edit())
+    #expect(harness.reloads.trips.map(\.version) == [4, 5])
+    #expect(harness.reloads.trips.last?.days.flatMap(\.stops).map(\.id) == ["s0"])
+    // A refused restore changes nothing on the Lock Screen.
+    let refused = Harness()
+    await refused.server.failRestore(with: TripRPCError(code: .failedPrecondition, message: ""))
+    await refused.undo.undo(Self.edit())
+    #expect(refused.reloads.trips.isEmpty)
+  }
+
+  @Test func aReplayOlderThanTheCacheDoesNotReload() async {
+    let harness = Harness()
+    try? await harness.cache.put(TripEvents.trip(version: 5), kind: .trip, id: "t1")
+    await harness.applier().applied(Self.edit())
+    #expect(harness.reloads.trips.isEmpty)
   }
 }

@@ -103,6 +103,8 @@ import Testing
     var trip: Loci_Trip_TripDraft?
     var reloads = 0
     var invalidations = 0
+    /// The trips the Live Activity was told to reload from.
+    var reloadedActivity: [Loci_Trip_TripDraft] = []
     let cache = LocalCache(root: FileManager.default.temporaryDirectory.appending(path: "loci-editor-\(UUID().uuidString)"))
     var left = false
     /// What the server answers a reload with.
@@ -125,7 +127,8 @@ import Testing
       invalidateFiltered: { page.invalidations += 1 },
       toasts: page.toasts,
       changes: page.changes,
-      cache: page.cache
+      cache: page.cache,
+      reloadActivity: { page.reloadedActivity.append($0) }
     )
   }
 
@@ -152,7 +155,8 @@ import Testing
       invalidateFiltered: { page.invalidations += 1 },
       toasts: page.toasts,
       changes: page.changes,
-      cache: page.cache
+      cache: page.cache,
+      reloadActivity: { page.reloadedActivity.append($0) }
     )
     box.editor = editor
     return editor
@@ -540,5 +544,21 @@ import Testing
     highlights.clearIfEdited(tripID: "t1", shownVersion: 5)
     let scrollTarget = highlights.first("t1")
     #expect(highlights.kind(tripID: "t1", stopID: "s1") == nil && highlights.version("t1") == nil && scrollTarget == nil)
+  }
+}
+
+// MARK: - The Live Activity follows the trip (Task 8)
+extension TripEditorTrackingTests {
+  /// A skip or a fix keeps the trip a draft: no list flip, yet the Lock Screen must follow it.
+  @Test func syncListsReloadsTheActivityWithoutAListFlip() async {
+    let server = Server()
+    let page = Page(plain)
+    let editor = await viewLike(page, server)
+    var next = plain
+    next.version += 1
+    next.days[0].stops[0].status = .skipped
+    await editor.syncLists(from: plain, to: next)
+    #expect(page.reloadedActivity == [next])
+    #expect(await server.calls.isEmpty && page.changes.count < 1)
   }
 }

@@ -50,6 +50,17 @@ nonisolated enum DayTimeline {
     return slots
   }
 
+  /// The day as it is still to be walked: SKIPPED stops are left out before the
+  /// schedule is built, so indexes are dense, an untimed stop after a skipped
+  /// one takes its time, and each distance runs to the next stop kept.
+  static func activeSlots(
+    day: Loci_Trip_TripDay, legs: [Loci_Trip_TripLeg], dayStartMinute: Int? = nil, calendar: Calendar = .current
+  ) -> [TimelineSlot] {
+    var active = day
+    active.stops.removeAll { $0.status == .skipped }
+    return slots(day: active, legs: legs, dayStartMinute: dayStartMinute, calendar: calendar)
+  }
+
   /// The first non-travel day dated today in the phone's calendar.
   static func today(in trip: Loci_Trip_TripDraft, now: Date = Date(), calendar: Calendar = .current) -> Loci_Trip_TripDay? {
     trip.days.first { day in

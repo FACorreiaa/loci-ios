@@ -99,6 +99,7 @@ extension TripEditModel {
   @ObservationIgnored private let highlights: TripEditHighlights
   @ObservationIgnored private let tripChanged: @MainActor () -> Void
   @ObservationIgnored private let capture: @MainActor (AnalyticsEvent, [String: Any]) -> Void
+  @ObservationIgnored private let reloadActivity: @MainActor (Loci_Trip_TripDraft) async -> Void
 
   init(
     client: TripTrackingClient = .live,
@@ -107,7 +108,8 @@ extension TripEditModel {
     changes: TripListChanges = .shared,
     highlights: TripEditHighlights = .shared,
     tripChanged: @escaping @MainActor () -> Void = { AskLociController.shared.tripChanged() },
-    capture: @escaping @MainActor (AnalyticsEvent, [String: Any]) -> Void = { Analytics.capture($0, $1) }
+    capture: @escaping @MainActor (AnalyticsEvent, [String: Any]) -> Void = { Analytics.capture($0, $1) },
+    reloadActivity: @escaping @MainActor (Loci_Trip_TripDraft) async -> Void = { await TripDayActivityController.shared.reload(trip: $0) }
   ) {
     self.client = client
     self.cache = cache
@@ -116,6 +118,7 @@ extension TripEditModel {
     self.highlights = highlights
     self.tripChanged = tripChanged
     self.capture = capture
+    self.reloadActivity = reloadActivity
   }
 
   func status(_ key: String) -> Status { statuses[key] ?? .idle }
@@ -141,6 +144,7 @@ extension TripEditModel {
     statuses[edit.key] = .undone
     capture(.tripEditUndone, edit.analyticsCounts)
     try? await cache.put(restored, kind: .trip, id: edit.tripID)
+    await reloadActivity(restored)
     await TripListCache.refreshAll(using: client, cache: cache)
     changes.bump()
     tripChanged()
@@ -162,6 +166,7 @@ extension TripEditModel {
   private let tripChanged: @MainActor () -> Void
   private let capture: @MainActor (AnalyticsEvent, [String: Any]) -> Void
   private let celebrate: @MainActor (Loci_Trip_DayFinish, Int?) -> Void
+  private let reloadActivity: @MainActor (Loci_Trip_TripDraft) async -> Void
   /// Edit keys already announced: a replay of the same request shows nothing again.
   private var announced: Set<String> = []
 
@@ -174,9 +179,11 @@ extension TripEditModel {
     highlights: TripEditHighlights = .shared,
     tripChanged: @escaping @MainActor () -> Void = { AskLociController.shared.tripChanged() },
     capture: @escaping @MainActor (AnalyticsEvent, [String: Any]) -> Void = { Analytics.capture($0, $1) },
-    celebrate: @escaping @MainActor (Loci_Trip_DayFinish, Int?) -> Void = { TripEditApplier.celebrateDefault($0, day: $1) }
+    celebrate: @escaping @MainActor (Loci_Trip_DayFinish, Int?) -> Void = { TripEditApplier.celebrateDefault($0, day: $1) },
+    reloadActivity: @escaping @MainActor (Loci_Trip_TripDraft) async -> Void = { await TripDayActivityController.shared.reload(trip: $0) }
   ) {
     self.celebrate = celebrate
+    self.reloadActivity = reloadActivity
     self.undo = undo
     self.client = client
     self.cache = cache
@@ -200,6 +207,8 @@ extension TripEditModel {
     let cached = await cache.get(Loci_Trip_TripDraft.self, kind: .trip, id: edit.tripID)
     if cached.map({ trip.version >= $0.value.version }) ?? true {
       try? await cache.put(trip, kind: .trip, id: edit.tripID)
+      // Only a trip the cache took: an older replay must not wind the Lock Screen back.
+      await reloadActivity(trip)
     }
     // Checked and inserted with no await between, so two overlapping calls announce once.
     guard undo.status(edit.key) == .idle, announced.insert(edit.key).inserted else { return }

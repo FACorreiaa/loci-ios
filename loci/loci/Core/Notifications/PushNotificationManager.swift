@@ -107,9 +107,11 @@ import UserNotifications
     {
       // A slot-end reminder: the plan moves on to the stop it named, and the editor opens on that day.
       let index = userInfo["index"] as? Int ?? 0
+      // Nil in a reminder scheduled by an older build: the index alone decides.
+      let stopID = userInfo["stopId"] as? String
       Task {
         await TripDayActivityController.shared.refreshOrAdopt()
-        await TripDayActivityController.shared.advance(toReminder: index, tripId: tripId, dayId: dayId)
+        await TripDayActivityController.shared.advance(toReminder: index, stopID: stopID, tripId: tripId, dayId: dayId)
       }
       AppRouter.shared.open(.trip(id: tripId))
       completionHandler()
