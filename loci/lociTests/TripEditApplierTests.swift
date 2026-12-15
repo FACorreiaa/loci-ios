@@ -60,6 +60,15 @@ import Testing
     var events: [(event: AnalyticsEvent, properties: [String: Any])] = []
   }
 
+  @MainActor private final class Celebrations {
+    var calls: [(finish: Loci_Trip_DayFinish, day: Int?)] = []
+  }
+
+  /// The trips the Live Activity was told to reload from, in order.
+  @MainActor private final class Reloads {
+    var trips: [Loci_Trip_TripDraft] = []
+  }
+
   /// Every seam closed: a fake client, a temp-directory cache, a toast that never expires during the test.
   @MainActor private struct Harness {
     let server = Server()
@@ -69,6 +78,9 @@ import Testing
     let highlights = TripEditHighlights()
     let tripChangedCalls = Counter()
     let captured = Captured()
+    let celebrations = Celebrations()
+    let reloads = Reloads()
+    let rebuilds = Reloads()
     let client: TripTrackingClient
     let undo: TripEditUndo
 
@@ -77,6 +89,8 @@ import Testing
       client = Self.client(server, changes: changes)
       let calls = tripChangedCalls
       let captured = captured
+      let reloads = reloads
+      let rebuilds = rebuilds
       undo = TripEditUndo(
         client: client,
         cache: cache,
@@ -84,7 +98,9 @@ import Testing
         changes: changes,
         highlights: highlights,
         tripChanged: { calls.count += 1 },
-        capture: { captured.events.append(($0, $1)) }
+        capture: { captured.events.append(($0, $1)) },
+        reloadActivity: { reloads.trips.append($0) },
+        rebuildWalk: { rebuilds.trips.append($0) }
       )
     }
 
@@ -92,6 +108,9 @@ import Testing
     func applier() -> TripEditApplier {
       let calls = tripChangedCalls
       let captured = captured
+      let celebrations = celebrations
+      let reloads = reloads
+      let rebuilds = rebuilds
       return TripEditApplier(
         undo: undo,
         client: client,
@@ -100,7 +119,10 @@ import Testing
         changes: changes,
         highlights: highlights,
         tripChanged: { calls.count += 1 },
-        capture: { captured.events.append(($0, $1)) }
+        capture: { captured.events.append(($0, $1)) },
+        celebrate: { celebrations.calls.append(($0, $1)) },
+        reloadActivity: { reloads.trips.append($0) },
+        rebuildWalk: { rebuilds.trips.append($0) }
       )
     }
 
@@ -169,6 +191,80 @@ import Testing
       trip: withTrip ? trip : nil
     )
     return TripEditModel(payload, message: "", key: key)
+  }
+
+  /// A fix result as chat sends it: prior 3, applied 4, one skipped stop on day 2, and a finish.
+  private static func fixEdit(finish: Loci_Trip_DayFinish? = nil, key: String = "f1") -> TripEditModel {
+    let trip = TripEvents.trip(version: 4, stops: [("s1", "Cafe A Brasileira", 1), ("s2", "LX Factory", 2)])
+    var payload = TripEvents.payload(prior: 3, applied: 4, summary: "Fixed.", changed: ["s2"], trip: trip)
+    payload.changes = [FixDayModelTests.change(.skipped, stop: "s2", why: "Closed.")]
+    if let finish { payload.finish = finish }
+    return TripEditModel(payload, message: "", key: key)
+  }
+
+  private static func finish(points: Int32 = 0, day: Bool = false) -> Loci_Trip_DayFinish {
+    var finish = Loci_Trip_DayFinish()
+    finish.pointsAwarded = points
+    finish.dayFinished = day
+    return finish
+  }
+
+  @Test func staleUndoOfAFixShowsTheFixLine() async {
+    let harness = Harness()
+    await harness.server.failRestore(with: TripRPCError(code: .failedPrecondition, message: ""))
+    await harness.undo.undo(Self.fixEdit())
+    #expect(harness.toasts.current?.message == TripEditCopy.fixUndoStale)
+    let plain = Harness()
+    await plain.server.failRestore(with: TripRPCError(code: .failedPrecondition, message: ""))
+    await plain.undo.undo(Self.edit())
+    #expect(plain.toasts.current?.message == TripEditCopy.toastStale)
+  }
+
+  @Test func aFinishCelebratesOncePerEdit() async {
+    let harness = Harness()
+    let applier = harness.applier()
+    let edit = Self.fixEdit(finish: Self.finish(points: 10, day: true))
+    await applier.applied(edit)
+    await applier.applied(edit)
+    #expect(harness.celebrations.calls.count == 1)
+    #expect(harness.celebrations.calls.first?.day == 2)
+    #expect(harness.celebrations.calls.first?.finish.pointsAwarded == 10)
+  }
+
+  @Test func onlyAFinishWithSomethingToShowCelebrates() async {
+    var unlock = Loci_Achievement_Achievement()
+    unlock.title = "Badge"
+    var withUnlock = Self.finish()
+    withUnlock.unlocked = [unlock]
+    let cases: [(Loci_Trip_DayFinish?, Int)] = [
+      (nil, 0), (Self.finish(), 0), (Self.finish(points: 5), 1), (Self.finish(day: true), 1), (withUnlock, 1),
+    ]
+    for (index, item) in cases.enumerated() {
+      let harness = Harness()
+      await harness.applier().applied(Self.fixEdit(finish: item.0, key: "k\(index)"))
+      #expect(harness.celebrations.calls.count == item.1, "case \(index)")
+    }
+  }
+
+  @Test func aNilDayStillCelebratesPoints() async {
+    let harness = Harness()
+    let trip = TripEvents.trip(version: 4, stops: [("s1", "A", 1)])
+    var payload = TripEvents.payload(prior: 3, applied: 4, summary: "x", trip: trip)
+    payload.finish = Self.finish(points: 5)
+    await harness.applier().applied(TripEditModel(payload, message: "", key: "n1"))
+    #expect(harness.celebrations.calls.count == 1 && harness.celebrations.calls.first?.day == nil)
+  }
+
+  @Test func theDefaultCelebrationDrawsTheLabelledChip() {
+    let feedback = PointsFeedback()
+    TripEditApplier.celebrateDefault(Self.finish(points: 10, day: true), day: 2, on: feedback)
+    #expect(feedback.current?.points == 10 && feedback.current?.label == "Day 2 finished")
+    let other = PointsFeedback()
+    TripEditApplier.celebrateDefault(Self.finish(points: 10, day: true), day: nil, on: other)
+    #expect(other.current?.points == 10 && other.current?.label == TripEditCopy.fixSection)
+    let none = PointsFeedback()
+    TripEditApplier.celebrateDefault(Self.finish(points: 0, day: true), day: 2, on: none)
+    #expect(none.current == nil)
   }
 
   @Test func anAppliedEditWritesTheTripRefreshesAllThenBumpsAndOffersUndo() async {
@@ -418,5 +514,76 @@ import Testing
     await alarm.ring()  // the first edit's ten minutes
     for _ in 0..<50 { await Task.yield() }
     #expect(highlights.kind(tripID: "t1", stopID: "s2") == .added && highlights.version("t1") == 5)
+  }
+}
+
+// MARK: - The Live Activity follows the trip (Task 8)
+extension TripEditApplierTests {
+  @Test func anAppliedEditReloadsTheActivity() async {
+    let harness = Harness()
+    await harness.applier().applied(Self.edit())
+    #expect(harness.reloads.trips.map(\.version) == [4])
+    #expect(harness.reloads.trips.first?.days.flatMap(\.stops).map(\.id) == ["s1", "s2"])
+  }
+
+  @Test func undoReloadsTheActivityWithTheRestoredTrip() async {
+    let harness = Harness()
+    await harness.applier().applied(Self.edit())
+    await harness.undo.undo(Self.edit())
+    #expect(harness.reloads.trips.map(\.version) == [4, 5])
+    #expect(harness.reloads.trips.last?.days.flatMap(\.stops).map(\.id) == ["s0"])
+    // A refused restore changes nothing on the Lock Screen.
+    let refused = Harness()
+    await refused.server.failRestore(with: TripRPCError(code: .failedPrecondition, message: ""))
+    await refused.undo.undo(Self.edit())
+    #expect(refused.reloads.trips.isEmpty)
+  }
+
+  @Test func aReplayOlderThanTheCacheDoesNotReload() async {
+    let harness = Harness()
+    try? await harness.cache.put(TripEvents.trip(version: 5), kind: .trip, id: "t1")
+    await harness.applier().applied(Self.edit())
+    #expect(harness.reloads.trips.isEmpty)
+  }
+}
+
+// MARK: - A running walk follows the trip (Task 9)
+extension TripEditApplierTests {
+  @Test func anAppliedEditRebuildsTheWalk() async {
+    let harness = Harness()
+    await harness.applier().applied(Self.edit())
+    #expect(harness.rebuilds.trips.map(\.version) == [4])
+    #expect(harness.rebuilds.trips.first?.days.flatMap(\.stops).map(\.id) == ["s1", "s2"])
+    // An older replay leaves a walk where it is, as it leaves the Lock Screen.
+    let older = Harness()
+    try? await older.cache.put(TripEvents.trip(version: 5), kind: .trip, id: "t1")
+    await older.applier().applied(Self.edit())
+    #expect(older.rebuilds.trips.isEmpty)
+  }
+
+  @Test func undoRebuildsTheWalkWithTheRestoredTrip() async {
+    let harness = Harness()
+    await harness.applier().applied(Self.edit())
+    await harness.undo.undo(Self.edit())
+    #expect(harness.rebuilds.trips.map(\.version) == [4, 5])
+    #expect(harness.rebuilds.trips.last?.days.flatMap(\.stops).map(\.id) == ["s0"])
+    let refused = Harness()
+    await refused.server.failRestore(with: TripRPCError(code: .failedPrecondition, message: ""))
+    await refused.undo.undo(Self.edit())
+    #expect(refused.rebuilds.trips.isEmpty)
+  }
+
+  /// Final review 4: the one write an applied edit and a confirmed Ask Loci card share.
+  @Test func aWrittenTripIsCachedAndFollowedUnlessTheCacheIsNewer() async {
+    let harness = Harness()
+    let trip = TripEvents.trip(version: 4)
+    #expect(await harness.applier().write(trip))
+    #expect(await harness.cachedVersion() == 4)
+    #expect(harness.reloads.trips.map(\.version) == [4] && harness.rebuilds.trips.map(\.version) == [4])
+    let older = Harness()
+    try? await older.cache.put(TripEvents.trip(version: 5), kind: .trip, id: "t1")
+    #expect(await !older.applier().write(trip))
+    #expect(await older.cachedVersion() == 5)
+    #expect(older.reloads.trips.isEmpty && older.rebuilds.trips.isEmpty)
   }
 }

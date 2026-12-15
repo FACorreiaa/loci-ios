@@ -13,13 +13,44 @@ import Observation
   /// How `current` was obtained; nil until the first refresh for a user.
   private(set) var loaded: Loaded<Loci_Entitlement_V1_Entitlements>?
   private(set) var userID: String?
+  /// True once this user's plan is known, from the phone's copy or the server.
+  private(set) var hasAnswer = false
+  /// Set when a fix came back Unimplemented: the server no longer offers it
+  /// whatever the cached copy says. Only a fresh answer, a sign-out or an
+  /// account switch lifts it.
+  private var held = false
+  private var lastAttempt: Date?
+
+  static let minRefreshInterval: TimeInterval = 300
+
+  /// Fix my day is on only while the server says so and no refusal holds it off.
+  var fixMyDay: Bool { current.fixMyDay && !held }
 
   private let cache: LocalCache
   private let fetch: @Sendable () async throws -> Loci_Entitlement_V1_Entitlements
+  private let now: () -> Date
 
-  init(cache: LocalCache = .shared, fetch: @escaping @Sendable () async throws -> Loci_Entitlement_V1_Entitlements = EntitlementsAPI.fetchProto) {
+  init(
+    cache: LocalCache = .shared,
+    fetch: @escaping @Sendable () async throws -> Loci_Entitlement_V1_Entitlements = EntitlementsAPI.fetchProto,
+    now: @escaping () -> Date = Date.init
+  ) {
     self.cache = cache
     self.fetch = fetch
+    self.now = now
+  }
+
+  /// A fix answered Unimplemented: switch it off until the next fresh answer.
+  func noteFixMyDayUnavailable() {
+    held = true
+  }
+
+  /// Restore and foreground: at most one refresh per `minRefreshInterval` per user.
+  func refreshIfStale(userID: String?) async {
+    guard let userID, !userID.isEmpty else { return }
+    if self.userID == userID, let lastAttempt, now().timeIntervalSince(lastAttempt) < Self.minRefreshInterval { return }
+    lastAttempt = now()
+    await refresh(userID: userID)
   }
 
   /// Copy first, then the server. Without a user there is nothing to ask for.
@@ -32,6 +63,8 @@ import Observation
       self.userID = userID
       current = .free
       loaded = nil
+      held = false
+      hasAnswer = false
     }
     let fetch = fetch
     let result = await cacheThrough(
@@ -43,11 +76,16 @@ import Observation
         // A sign-out or account switch while this was loading wins.
         guard let self, self.userID == userID else { return }
         self.current = Entitlements(copy.value)
+        self.hasAnswer = true
       }
     ) { try await fetch() }
     guard self.userID == userID else { return }
     loaded = result
-    if let value = result.value { current = Entitlements(value) }
+    if case .fresh = result { held = false }
+    if let value = result.value {
+      current = Entitlements(value)
+      hasAnswer = true
+    }
   }
 
   /// After a free-limit refusal the counters are stale: ask again.
@@ -60,5 +98,8 @@ import Observation
     userID = nil
     current = .free
     loaded = nil
+    held = false
+    hasAnswer = false
+    lastAttempt = nil
   }
 }

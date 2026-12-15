@@ -54,6 +54,8 @@ nonisolated enum TripEditorGate {
   private let toasts: ActionToastCenter
   private let changes: TripListChanges
   private let cache: LocalCache
+  private let reloadActivity: @MainActor (Loci_Trip_TripDraft) async -> Void
+  private let rebuildWalk: @MainActor (Loci_Trip_TripDraft) async -> Void
 
   init(
     client: TripTrackingClient = .live,
@@ -63,7 +65,9 @@ nonisolated enum TripEditorGate {
     invalidateFiltered: (() async -> Void)? = nil,
     toasts: ActionToastCenter = .shared,
     changes: TripListChanges = .shared,
-    cache: LocalCache = .shared
+    cache: LocalCache = .shared,
+    reloadActivity: @escaping @MainActor (Loci_Trip_TripDraft) async -> Void = { await TripDayActivityController.shared.reload(trip: $0) },
+    rebuildWalk: @escaping @MainActor (Loci_Trip_TripDraft) async -> Void = { await StopWalk.shared.rebuild(from: $0) }
   ) {
     self.client = client
     self.current = current
@@ -73,6 +77,8 @@ nonisolated enum TripEditorGate {
     self.toasts = toasts
     self.changes = changes
     self.cache = cache
+    self.reloadActivity = reloadActivity
+    self.rebuildWalk = rebuildWalk
   }
 
   func rename(to title: String) async -> Outcome {
@@ -88,8 +94,12 @@ nonisolated enum TripEditorGate {
   /// a draft on any edit, so a `hasSavedAt` change moves the trip between
   /// lists: the filtered caches go, "all" is refreshed, then the signal bumps,
   /// once. `touchesLists` forces it for a change the lists show with no flip
-  /// (a history restore).
-  func syncLists(from old: Loci_Trip_TripDraft?, to new: Loci_Trip_TripDraft, touchesLists: Bool = false) async {
+  /// (a history restore). The Live Activity and a running walk follow every
+  /// trip, flip or not, as they do after an applied AI edit. `rebuildsWalk` is false for the
+  /// live day's own trips (`LiveDayEnvironment.liveDaySync`): the walk is bound to that store.
+  func syncLists(from old: Loci_Trip_TripDraft?, to new: Loci_Trip_TripDraft, touchesLists: Bool = false, rebuildsWalk: Bool = true) async {
+    await reloadActivity(new)
+    if rebuildsWalk { await rebuildWalk(new) }
     let flipped = old.map { $0.hasSavedAt != new.hasSavedAt } ?? false
     guard flipped || touchesLists else { return }
     if flipped {

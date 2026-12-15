@@ -21,11 +21,23 @@ nonisolated enum TripProposalsAPI {
 
   /// Sends a stop edit to the trip's owner. Co-planners only.
   static func propose(tripID: String, baseVersion: Int64, action: Loci_Chat_TripAction) async throws -> Loci_Chat_ActionProposal {
+    let request = request(tripID: tripID, baseVersion: baseVersion, action: action)
+    return try await rpc("Couldn't send that suggestion.", request) { await client.proposeTripChange(request: $0, headers: [:]) }
+  }
+
+  /// Every suggestion names the sender's zone, so a fix reads "today" there.
+  static func request(
+    tripID: String,
+    baseVersion: Int64,
+    action: Loci_Chat_TripAction,
+    timezone: String = TimeZone.current.identifier
+  ) -> Loci_Chat_ProposeTripChangeRequest {
     var request = Loci_Chat_ProposeTripChangeRequest()
     request.tripID = tripID
     request.baseVersion = baseVersion
     request.action = action
-    return try await rpc("Couldn't send that suggestion.", request) { await client.proposeTripChange(request: $0, headers: [:]) }
+    request.timezone = timezone
+    return request
   }
 
   /// 1 for 👍, -1 for 👎, 0 takes the reaction back.

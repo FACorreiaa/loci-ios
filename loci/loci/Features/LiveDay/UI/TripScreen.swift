@@ -45,8 +45,18 @@ nonisolated struct LiveDayEnvironment: Sendable {
       return try await rpc("Could not load the trip.", request) { await TripAPI.client.getTrip(request: $0, headers: [:]) }
     },
     suggestions: { id in try? await TripProposalsAPI.list(tripID: id).count },
-    syncLists: { old, new in await TripEditorActions(current: { new }, adopt: { _ in }, reload: {}).syncLists(from: old, to: new) }
+    syncLists: liveDaySync { new in TripEditorActions(current: { new }, adopt: { _ in }, reload: {}) }
   )
+
+  /// The live day's own server trips (its ticks, saves and reloads), for `syncLists`: the lists
+  /// and the Lock Screen follow them, a walk does not. The walk is bound to this store, and a tick
+  /// does not bump the version, so handing a tick's trip back through `adoptEdited` could wind a
+  /// later tick back and the two would loop. Edits made elsewhere still reach the walk.
+  static func liveDaySync(
+    _ editor: @escaping @MainActor @Sendable (Trip) -> TripEditorActions
+  ) -> @MainActor @Sendable (_ old: Trip, _ new: Trip) async -> Void {
+    { old, new in await editor(new).syncLists(from: old, to: new, rebuildsWalk: false) }
+  }
 }
 
 /// A trip: its day on the map, or its Overview.
@@ -67,13 +77,16 @@ struct TripScreen: View {
     opensOn tab: TripScreenModel.Tab? = nil,
     swapStopID: String? = nil,
     dayID: String? = nil,
+    fix: FixPreselect? = nil,
     environment: LiveDayEnvironment = .live,
     initial: LiveDayView.Initial = LiveDayView.Initial()
   ) {
     self.environment = environment
     self.initial = initial
     _model = State(
-      initialValue: TripScreenModel(tripID: tripID, opensOn: tab, swapStopID: swapStopID, dayID: dayID, environment: environment)
+      initialValue: TripScreenModel(
+        tripID: tripID, opensOn: tab, swapStopID: swapStopID, dayID: dayID, fix: fix, environment: environment
+      )
     )
   }
 
@@ -84,7 +97,9 @@ struct TripScreen: View {
         overview
       case .day:
         if let store = model.store {
-          LiveDayView(store: store, location: environment.location, initial: initial) { show(.overview) }
+          LiveDayView(store: store, location: environment.location, initial: initial(with: model.fix), onFixFollowed: { model.fixFollowed() }) {
+            show(.overview)
+          }
         } else {
           loading
         }
@@ -116,6 +131,13 @@ struct TripScreen: View {
       .font(.lociCaption(13)).tint(Color.lociMutedInk)
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .background(Color.lociPaper.ignoresSafeArea())
+  }
+
+  /// The screen's opening state, with the fix a link chose once the model has decided to keep it.
+  private func initial(with fix: FixPreselect?) -> LiveDayView.Initial {
+    var opened = initial
+    opened.fix = fix
+    return opened
   }
 
   private func show(_ tab: TripScreenModel.Tab) {

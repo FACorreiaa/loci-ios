@@ -32,6 +32,19 @@ nonisolated struct TripEditModel: Equatable, Sendable {
   let appliedVersion: Int64
   /// Nil for a co-planner, whose change goes to the owner as a suggestion.
   let trip: Loci_Trip_TripDraft?
+  /// One line per Fix my day change: the server's `why`, never rebuilt from minutes.
+  let fixLines: [FixLine]
+  let finish: Loci_Trip_DayFinish?
+  /// This edit is a Fix my day result (it has changes or a finish).
+  let isFix: Bool
+  /// The day the finish belongs to; nil when unknown.
+  let finishDayNumber: Int?
+
+  struct FixLine: Equatable, Sendable, Identifiable {
+    let id: String
+    let why: String
+    let hoursUnverified: Bool
+  }
 
   var canUndo: Bool { state == .applied && !awaitsOwner && trip != nil }
 
@@ -63,6 +76,41 @@ nonisolated struct TripEditModel: Equatable, Sendable {
     let addedIDs = Set(addedStops.map(\.id))
     added = addedStops
     changed = payload.changedStopIds.filter { !addedIDs.contains($0) }.compactMap { held[$0] }
+    fixLines = Self.lines(payload.changes)
+    finish = payload.hasFinish ? payload.finish : nil
+    isFix = !payload.changes.isEmpty || payload.hasFinish
+    // The web rule: the first change that is neither a move nor a replacement.
+    let anchor = payload.changes.first { $0.kind != .movedDay && $0.kind != .replaced }
+    finishDayNumber = anchor.flatMap { held[$0.stopID]?.dayNumber }
+  }
+
+  /// A Fix my day result, as the edit card shows it.
+  init(fix response: Loci_Trip_FixDayResponse, tripID: String, dayID: String, key: String) {
+    self.key = key
+    self.tripID = tripID
+    trip = response.hasTrip ? response.trip : nil
+    tripTitle = trip.flatMap { $0.title.isEmpty ? nil : $0.title }
+    summary = response.summary
+    unresolved = []
+    awaitsOwner = false
+    priorVersion = response.priorVersion
+    appliedVersion = response.appliedVersion
+    state = !response.nothingToDo && response.priorVersion != response.appliedVersion ? .applied : .unchanged
+    var held: [String: Stop] = [:]
+    for day in trip?.days ?? [] {
+      for stop in day.stops { held[stop.id] = Stop(id: stop.id, name: stop.name, dayNumber: Int(day.dayNumber)) }
+    }
+    let replaced = response.changes.filter { $0.kind == .replaced }
+    added = replaced.compactMap { held[$0.newStopID] }
+    changed = response.changes.filter { $0.kind != .replaced }.compactMap { held[$0.stopID] }
+    fixLines = Self.lines(response.changes)
+    finish = response.hasFinish ? response.finish : nil
+    isFix = true
+    finishDayNumber = trip?.days.first { $0.id == dayID }.map { Int($0.dayNumber) }
+  }
+
+  private static func lines(_ changes: [Loci_Trip_FixChange]) -> [FixLine] {
+    changes.map { FixLine(id: "\($0.stopID):\($0.kind.rawValue)", why: $0.why, hoursUnverified: $0.hoursUnverified) }
   }
 }
 
@@ -171,6 +219,34 @@ nonisolated enum TripEditCopy {
   static let undoFailed = "Couldn't undo. Try again."
   static let toastUndone = "Change undone"
   static let toastStale = "This trip has changed since. Use History on the trip to go back."
+
+  // Fix my day (design section 4, verbatim; shared with web).
+  static let fixSection = "Fix my day"
+  static let fixRunningLate = "Running late"
+  static let fixRaining = "Raining"
+  static let fixClosed = "This is closed"
+  static let fixCutOne = "Cut one"
+  static let suggestFix = "Suggest a fix"
+  static let closedPickerTitle = "Which stop is closed?"
+  static let closedPickerConfirm = "Fix it"
+  static let fixWorking = "Fixing your day…"
+  static let fixUndoStale = "This trip has changed since. Re-open the skipped stops on the day, or use History to go back."
+  static let hoursNotVerified = "hours not verified"
+  static let fixOffline = "Fix my day needs a connection."
+  static let fixProposalSent = "Sent to the trip's planner."
+  static let fixConflict = "This trip changed. Try again."
+  static let fixFailed = "Couldn't fix the day. Nothing was changed."
+  static let fixNotToday = "Fix my day only works on today's plan."
+  static let fixUnavailable = "Fix my day isn't available right now."
+  static let dismiss = "Dismiss"
+
+  static func dayFinished(_ number: Int) -> String { "Day \(number) finished" }
+
+  /// The chip's label: "Day n finished" only when the day finished and n is known.
+  static func finishLabel(_ finish: Loci_Trip_DayFinish, day: Int?) -> String {
+    guard finish.dayFinished, let day else { return fixSection }
+    return dayFinished(day)
+  }
 
   /// A stop row's accessibility value while its ring shows.
   static let addedByLoci = "Added by Loci"

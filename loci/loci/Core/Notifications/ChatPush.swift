@@ -137,9 +137,10 @@ nonisolated enum PushRoute: Equatable {
 
   /// A suggestion, an applied one or a comment on a trip planned together
   /// (server `push.BuildTripPayload`, `BuildTripCommentPayload`) is in the
-  /// trip's Overview; the link is the trip's plain one.
+  /// trip's Overview; the link is the trip's plain one, so a fix is dropped
+  /// (Overview has no chips to preselect).
   private static func tripLink(_ link: AppLink, origin: String?) -> AppLink {
-    guard case let .trip(id, swapStopID, _) = link, origin == "trip_change" || origin == "trip_comment" else { return link }
+    guard case let .trip(id, swapStopID, _, _) = link, origin == "trip_change" || origin == "trip_comment" else { return link }
     return .trip(id: id, swapStopID: swapStopID, showsOverview: true)
   }
 

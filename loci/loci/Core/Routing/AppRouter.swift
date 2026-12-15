@@ -107,6 +107,13 @@ public nonisolated struct SessionLink: Sendable, Equatable, Hashable {
   }
 }
 
+/// Why a trip brief offers to fix today: the only two values the server sends
+/// (`tripbrief/build.go`). Any other `?fix=` value is no fix.
+public nonisolated enum FixLinkReason: String, Sendable, Hashable {
+  case rain
+  case closed
+}
+
 /// A signed-in page to open from a link: web's `/lists/:id`, `/packs/:slug`,
 /// `/trips/:id`, `/recents`, `/contribute`, and the social pages — `/t/:code`
 /// (a shared trip), `/invite/:code`, `/u/:username`, `/friends` and
@@ -118,8 +125,9 @@ public nonisolated enum AppLink: Sendable, Equatable, Hashable {
   case pack(slug: String)
   /// `/trips/<id>`; `?swap=<stop>` (a trip brief that saw a closed stop) opens
   /// the swap picker on that stop. `?view=overview`, web's own, opens on
-  /// Overview rather than the day.
-  case trip(id: String, swapStopID: String? = nil, showsOverview: Bool = false)
+  /// Overview rather than the day. `?fix=rain|closed` opens today with that Fix
+  /// my day chip chosen; a link never sends a fix.
+  case trip(id: String, swapStopID: String? = nil, showsOverview: Bool = false, fix: FixLinkReason? = nil)
   case recents
   case contribute
   case sharedTrip(code: String)
@@ -194,7 +202,8 @@ public nonisolated enum AppLink: Sendable, Equatable, Hashable {
     case ("packs", 2): self = .pack(slug: segments[1])
     case ("trips", 2):
       let showsOverview = Self.query("view", in: url) == "overview"
-      self = .trip(id: segments[1], swapStopID: Self.query("swap", in: url), showsOverview: showsOverview)
+      let fix = Self.query("fix", in: url).flatMap(FixLinkReason.init(rawValue:))
+      self = .trip(id: segments[1], swapStopID: Self.query("swap", in: url), showsOverview: showsOverview, fix: fix)
     case ("recents", 1): self = .recents
     case ("contribute", 1): self = .contribute
     case ("t", 2): self = .sharedTrip(code: segments[1])

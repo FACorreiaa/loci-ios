@@ -2,8 +2,8 @@ import LociConnectProto
 import SwiftUI
 
 /// The card under the map: where you're walking to, where you are, or the
-/// day's tally.
-struct WalkDayCard: View {
+/// day's tally. A trip walk's Fix my day chips sit above the controls while it runs.
+struct WalkDayCard<Chips: View>: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   let walk: StopWalk
   let withoutLocation: Int
@@ -11,9 +11,11 @@ struct WalkDayCard: View {
   let isStarting: Bool
   let onStart: () -> Void
   let onEnd: () -> Void
+  @ViewBuilder let chips: () -> Chips
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
+      if walk.phase == .walking || walk.phase == .arrived { chips() }
       switch walk.phase {
       case .idle where isStarting:
         HStack {
@@ -142,5 +144,12 @@ struct WalkDayCard: View {
       Spacer()
       Button("Done", action: onEnd).buttonStyle(.borderedProminent).tint(.lociForest)
     }
+  }
+}
+
+extension WalkDayCard where Chips == EmptyView {
+  /// A card with no chips: a walk of an itinerary search, or one opened from the editor.
+  init(walk: StopWalk, withoutLocation: Int, isStarting: Bool, onStart: @escaping () -> Void, onEnd: @escaping () -> Void) {
+    self.init(walk: walk, withoutLocation: withoutLocation, isStarting: isStarting, onStart: onStart, onEnd: onEnd) { EmptyView() }
   }
 }

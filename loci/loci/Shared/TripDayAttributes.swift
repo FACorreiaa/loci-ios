@@ -21,6 +21,10 @@ public nonisolated struct TripDayAttributes: ActivityAttributes {
     public var nextName: String?
     public var nextDistanceMeters: Double?
     public var stopsDone: Int
+    /// The stops the day has now (skipped ones left out). Nil in a state written
+    /// before it existed: the synthesized `Codable` decodes a missing key as nil,
+    /// and the text falls back to the activity's `stopCount`.
+    public var stopTotal: Int?
 
     public init(
       phase: Phase,
@@ -29,7 +33,8 @@ public nonisolated struct TripDayAttributes: ActivityAttributes {
       slotEnd: Date,
       nextName: String? = nil,
       nextDistanceMeters: Double? = nil,
-      stopsDone: Int
+      stopsDone: Int,
+      stopTotal: Int? = nil
     ) {
       self.phase = phase
       self.currentIndex = currentIndex
@@ -38,6 +43,7 @@ public nonisolated struct TripDayAttributes: ActivityAttributes {
       self.nextName = nextName
       self.nextDistanceMeters = nextDistanceMeters
       self.stopsDone = stopsDone
+      self.stopTotal = stopTotal
     }
   }
 
@@ -65,5 +71,6 @@ public nonisolated extension TripDayAttributes.ContentState {
     return "Next: \(nextName) · \(distance)"
   }
 
-  func progressText(of stopCount: Int) -> String { "\(stopsDone)/\(stopCount)" }
+  /// "2/5". `stopCount` is the count the activity started with; the state's own total wins.
+  func progressText(of stopCount: Int) -> String { "\(stopsDone)/\(stopTotal ?? stopCount)" }
 }

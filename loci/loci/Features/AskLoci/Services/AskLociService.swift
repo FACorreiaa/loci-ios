@@ -89,13 +89,22 @@ nonisolated struct ConnectAskLociService: AskLociService {
   }
 
   func confirm(proposalID: String, option: Int?) async throws(TripActionError) -> Loci_Assistant_ConfirmActionResponse {
-    var request = Loci_Assistant_ConfirmActionRequest()
-    request.proposalID = proposalID
-    if let option { request.optionIndex = Int32(option) }
-    let sent = request
+    let sent = Self.confirmRequest(proposalID: proposalID, option: option)
     let response = await withAuthRetry { await client.confirmAction(request: sent, headers: [:]) }
     if let message = response.message { return message }
     throw TripActionError(response.error, fallback: "Couldn't make that change.")
+  }
+
+  static func confirmRequest(
+    proposalID: String,
+    option: Int?,
+    timezone: String = TimeZone.current.identifier
+  ) -> Loci_Assistant_ConfirmActionRequest {
+    var request = Loci_Assistant_ConfirmActionRequest()
+    request.proposalID = proposalID
+    if let option { request.optionIndex = Int32(option) }
+    request.timezone = timezone
+    return request
   }
 
   func dismiss(proposalID: String) async throws(TripActionError) {

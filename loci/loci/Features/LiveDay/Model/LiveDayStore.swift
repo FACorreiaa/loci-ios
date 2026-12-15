@@ -729,3 +729,68 @@ import SwiftProtobuf
     preferences.save(LiveDayPreference(origin: chosenOrigin, mode: mode), tripID: queue.server.id, dayID: dayID, now: now())
   }
 }
+
+extension LiveDayStore {
+  /// The phone's last reading, which a fix may use when it is young enough.
+  var lastReading: CLLocation? { phone }
+}
+
+// MARK: Fix my day
+extension LiveDayStore {
+  /// Before a fix: pending reorder saves land (they move the version the fix is based on), then
+  /// kept ticks go out, through `flushTicks`' own account guard.
+  func flushForFix() async {
+    await queue.flush()
+    await flushTicks()
+  }
+
+  /// A fix came back. The stops it changed give way: a kept tick on one is dropped and its
+  /// confirmed mark cleared, so the trip's status shows. Every other stop's marks stay. A trip
+  /// of another id is ignored.
+  func adoptFix(_ trip: Loci_Trip_TripDraft, changed: Set<String>) async {
+    guard trip.id == queue.server.id else { return }
+    for mark in outbox.marks(accountID: accountID(), tripID: trip.id, now: now()) where changed.contains(mark.stopID) {
+      outbox.remove(mark)
+    }
+    for stopID in changed {
+      if let mark = unsent[stopID] { outbox.remove(mark) }
+      unsent[stopID] = nil
+      confirmed[stopID] = nil
+    }
+    queue.adopt(trip)
+    scheduleRoute()
+  }
+}
+
+extension LiveDayStore {
+  /// A trip an edit, a fix or an Undo wrote, handed on by a walk on this trip: it shows here at
+  /// once, whether or not the screen is still open. A confirmed mark the newer trip disagrees with
+  /// gives way; unsent ticks stay on top, as after `reload`, unless the trip's own status is newer
+  /// than the tick. An older copy or another trip is ignored.
+  func adoptEdited(_ trip: Trip) {
+    guard trip.id == queue.server.id, trip.version >= queue.server.version else { return }
+    let statuses = Dictionary(trip.days.flatMap(\.stops).map { ($0.id, LiveStopStatus($0.status)) }) { first, _ in first }
+    for (stopID, status) in confirmed where statuses[stopID] != status {
+      confirmed[stopID] = nil
+    }
+    queue.adopt(trip)
+    dropOlderTicks()
+  }
+}
+
+extension FixDayHost {
+  /// The live day's host: it reads the store's server trip when asked, so the fix's
+  /// base version is the one after `flushForFix`. A walk passes its own day, so its fix goes
+  /// there even while the store shows another; nil is the day the store shows.
+  init(store: LiveDayStore, dayID: String? = nil) {
+    self.init(
+      tripID: store.queue.server.id,
+      dayID: dayID ?? store.dayID,
+      trip: { store.queue.server },
+      isOffline: { store.isOffline },
+      recentReading: { store.lastReading },
+      flush: { await store.flushForFix() },
+      adopt: { next, changed in await store.adoptFix(next, changed: changed) }
+    )
+  }
+}

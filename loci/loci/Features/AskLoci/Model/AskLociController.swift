@@ -37,15 +37,19 @@ final class AskLociController {
   @ObservationIgnored private var coordinate: CLLocationCoordinate2D?
   /// Writes an applied edit into the app. Outside the reducer, which stays pure.
   @ObservationIgnored private let applied: @MainActor (TripEditModel) async -> Void
+  /// Writes the trip a confirmed card returned, as an applied edit's is written.
+  @ObservationIgnored private let wroteTrip: @MainActor (Loci_Trip_TripDraft) async -> Void
 
   init(
     service: AskLociService = ConnectAskLociService(),
     speaker: AskLociSpeaking = AskLociSpeaker(),
     dictation: DictationController = DictationController(stopsOnSilence: true),
     context: (@MainActor () -> Loci_Assistant_ClientContext)? = nil,
-    applied: @escaping @MainActor (TripEditModel) async -> Void = { await TripEditApplier.live.applied($0) }
+    applied: @escaping @MainActor (TripEditModel) async -> Void = { await TripEditApplier.live.applied($0) },
+    wroteTrip: @escaping @MainActor (Loci_Trip_TripDraft) async -> Void = { await TripEditApplier.live.write($0) }
   ) {
     self.applied = applied
+    self.wroteTrip = wroteTrip
     self.service = service
     self.speaker = speaker
     self.dictation = dictation
@@ -203,9 +207,12 @@ final class AskLociController {
     do {
       let response = try await service.confirm(proposalID: id, option: option)
       cardStates[id] = .applied
-      changes += 1
       let fallback = isReplacePlan(card: id, turn: turnID) ? TripEditCopy.planReplaced : "Done."
       update(turnID) { $0.settleCard(id, note: response.confirmation.isEmpty ? fallback : response.confirmation) }
+      // As an applied edit: the trip goes into the cache, and the Lock Screen and a walk follow,
+      // before `changes` makes the screens on show read it again.
+      if response.hasTrip { await wroteTrip(response.trip) }
+      changes += 1
     } catch {
       cardStates[id] = error.kind == .limit ? .limited(error.message) : .failed(error.userMessage)
     }

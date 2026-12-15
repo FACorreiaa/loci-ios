@@ -103,6 +103,10 @@ import Testing
     var trip: Loci_Trip_TripDraft?
     var reloads = 0
     var invalidations = 0
+    /// The trips the Live Activity was told to reload from.
+    var reloadedActivity: [Loci_Trip_TripDraft] = []
+    /// The trips a running walk was told to rebuild from.
+    var rebuiltWalk: [Loci_Trip_TripDraft] = []
     let cache = LocalCache(root: FileManager.default.temporaryDirectory.appending(path: "loci-editor-\(UUID().uuidString)"))
     var left = false
     /// What the server answers a reload with.
@@ -125,7 +129,9 @@ import Testing
       invalidateFiltered: { page.invalidations += 1 },
       toasts: page.toasts,
       changes: page.changes,
-      cache: page.cache
+      cache: page.cache,
+      reloadActivity: { page.reloadedActivity.append($0) },
+      rebuildWalk: { page.rebuiltWalk.append($0) }
     )
   }
 
@@ -152,7 +158,9 @@ import Testing
       invalidateFiltered: { page.invalidations += 1 },
       toasts: page.toasts,
       changes: page.changes,
-      cache: page.cache
+      cache: page.cache,
+      reloadActivity: { page.reloadedActivity.append($0) },
+      rebuildWalk: { page.rebuiltWalk.append($0) }
     )
     box.editor = editor
     return editor
@@ -540,5 +548,51 @@ import Testing
     highlights.clearIfEdited(tripID: "t1", shownVersion: 5)
     let scrollTarget = highlights.first("t1")
     #expect(highlights.kind(tripID: "t1", stopID: "s1") == nil && highlights.version("t1") == nil && scrollTarget == nil)
+  }
+}
+
+// MARK: - The Live Activity follows the trip (Task 8)
+extension TripEditorTrackingTests {
+  /// A skip or a fix keeps the trip a draft: no list flip, yet the Lock Screen must follow it.
+  @Test func syncListsReloadsTheActivityWithoutAListFlip() async {
+    let server = Server()
+    let page = Page(plain)
+    let editor = await viewLike(page, server)
+    var next = plain
+    next.version += 1
+    next.days[0].stops[0].status = .skipped
+    await editor.syncLists(from: plain, to: next)
+    #expect(page.reloadedActivity == [next])
+    #expect(await server.calls.isEmpty && page.changes.count < 1)
+  }
+
+  /// Final review 4: every trip write moves a running walk with the Lock Screen, flip or not.
+  @Test func syncListsRebuildsTheWalkBesideTheActivity() async {
+    let server = Server()
+    let page = Page(plain)
+    let editor = await viewLike(page, server)
+    var next = plain
+    next.version += 1
+    next.days[0].stops[0].status = .skipped
+    await editor.syncLists(from: plain, to: next)
+    #expect(page.rebuiltWalk == [next])
+    #expect(page.reloadedActivity == page.rebuiltWalk)
+  }
+
+  /// Follow-up to item 4: the live day's own trips never go back to the walk bound to that store.
+  /// A tick does not bump the version, so handing it back through `adoptEdited` wound a second
+  /// tick back and the two looped. The lists and the Lock Screen still follow; editor callers still rebuild.
+  @Test func theLiveDaysOwnTripsNeverRebuildTheWalk() async {
+    let server = Server()
+    let page = Page(plain)
+    let editor = actions(page, tracking(server))
+    let sync = LiveDayEnvironment.liveDaySync { _ in editor }
+    var ticked = plain
+    ticked.days[0].stops[0].status = .done
+    await sync(plain, ticked)
+    #expect(page.reloadedActivity == [ticked])
+    #expect(page.rebuiltWalk.isEmpty)
+    await editor.syncLists(from: plain, to: ticked)
+    #expect(page.rebuiltWalk == [ticked])
   }
 }

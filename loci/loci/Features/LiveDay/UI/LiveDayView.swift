@@ -25,6 +25,8 @@ struct LiveDayView: View {
     var asksBestOrder = false
     /// The search's other places already on the map. Design previews only.
     var showsPlaces = false
+    /// A fix chosen by a link, for the chips.
+    var fix: FixPreselect?
   }
 
   /// A point held on the map, to add to the day once it has a name.
@@ -37,6 +39,10 @@ struct LiveDayView: View {
   let store: LiveDayStore
   /// Takes the traveller to the trip's Overview. Nil hides the offer.
   var onOverview: (() -> Void)?
+  /// A fix chosen by a link, for the chips.
+  var fixPreselect: FixPreselect?
+  /// The chips took that link.
+  var onFixFollowed: (() -> Void)?
 
   @State private var location: LiveDayLocation
   @State private var detent: LiveSheetDetent
@@ -64,8 +70,15 @@ struct LiveDayView: View {
     var id: String { rawValue }
   }
 
-  init(store: LiveDayStore, location: LiveDayLocationClient = .live, initial: Initial = Initial(), onOverview: (() -> Void)? = nil) {
+  init(
+    store: LiveDayStore,
+    location: LiveDayLocationClient = .live,
+    initial: Initial = Initial(),
+    onFixFollowed: (() -> Void)? = nil,
+    onOverview: (() -> Void)? = nil
+  ) {
     self.store = store
+    self.onFixFollowed = onFixFollowed
     self.onOverview = onOverview
     bareMap = initial.bareMap
     _location = State(initialValue: LiveDayLocation(client: location))
@@ -75,6 +88,7 @@ struct LiveDayView: View {
     _heldPoint = State(initialValue: initial.heldPoint)
     asksBestOrder = initial.asksBestOrder
     showsPlaces = initial.showsPlaces
+    fixPreselect = initial.fix
   }
 
   var body: some View {
@@ -101,7 +115,9 @@ struct LiveDayView: View {
           detent: $detent,
           container: max(proxy.size.height, 0),
           onRestingHeight: { panelHeight = $0 },
-          actions: sheetActions
+          actions: sheetActions,
+          fixPreselect: fixPreselect,
+          onFixFollowed: onFixFollowed
         )
       }
       .overlay(alignment: .top) { topBar(room: proxy.size.height - panelHeight) }

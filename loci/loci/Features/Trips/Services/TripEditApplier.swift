@@ -99,6 +99,8 @@ extension TripEditModel {
   @ObservationIgnored private let highlights: TripEditHighlights
   @ObservationIgnored private let tripChanged: @MainActor () -> Void
   @ObservationIgnored private let capture: @MainActor (AnalyticsEvent, [String: Any]) -> Void
+  @ObservationIgnored private let reloadActivity: @MainActor (Loci_Trip_TripDraft) async -> Void
+  @ObservationIgnored private let rebuildWalk: @MainActor (Loci_Trip_TripDraft) async -> Void
 
   init(
     client: TripTrackingClient = .live,
@@ -107,7 +109,9 @@ extension TripEditModel {
     changes: TripListChanges = .shared,
     highlights: TripEditHighlights = .shared,
     tripChanged: @escaping @MainActor () -> Void = { AskLociController.shared.tripChanged() },
-    capture: @escaping @MainActor (AnalyticsEvent, [String: Any]) -> Void = { Analytics.capture($0, $1) }
+    capture: @escaping @MainActor (AnalyticsEvent, [String: Any]) -> Void = { Analytics.capture($0, $1) },
+    reloadActivity: @escaping @MainActor (Loci_Trip_TripDraft) async -> Void = { await TripDayActivityController.shared.reload(trip: $0) },
+    rebuildWalk: @escaping @MainActor (Loci_Trip_TripDraft) async -> Void = { await StopWalk.shared.rebuild(from: $0) }
   ) {
     self.client = client
     self.cache = cache
@@ -116,6 +120,8 @@ extension TripEditModel {
     self.highlights = highlights
     self.tripChanged = tripChanged
     self.capture = capture
+    self.reloadActivity = reloadActivity
+    self.rebuildWalk = rebuildWalk
   }
 
   func status(_ key: String) -> Status { statuses[key] ?? .idle }
@@ -132,7 +138,7 @@ extension TripEditModel {
       // Ruling 8: the code decides, never the message.
       if error.isVersionConflict {
         statuses[edit.key] = .stale
-        toasts.show(TripEditCopy.toastStale)
+        toasts.show(edit.isFix ? TripEditCopy.fixUndoStale : TripEditCopy.toastStale)
       } else {
         statuses[edit.key] = .failed
       }
@@ -141,6 +147,8 @@ extension TripEditModel {
     statuses[edit.key] = .undone
     capture(.tripEditUndone, edit.analyticsCounts)
     try? await cache.put(restored, kind: .trip, id: edit.tripID)
+    await reloadActivity(restored)
+    await rebuildWalk(restored)
     await TripListCache.refreshAll(using: client, cache: cache)
     changes.bump()
     tripChanged()
@@ -161,6 +169,9 @@ extension TripEditModel {
   private let highlights: TripEditHighlights
   private let tripChanged: @MainActor () -> Void
   private let capture: @MainActor (AnalyticsEvent, [String: Any]) -> Void
+  private let celebrate: @MainActor (Loci_Trip_DayFinish, Int?) -> Void
+  private let reloadActivity: @MainActor (Loci_Trip_TripDraft) async -> Void
+  private let rebuildWalk: @MainActor (Loci_Trip_TripDraft) async -> Void
   /// Edit keys already announced: a replay of the same request shows nothing again.
   private var announced: Set<String> = []
 
@@ -172,8 +183,14 @@ extension TripEditModel {
     changes: TripListChanges = .shared,
     highlights: TripEditHighlights = .shared,
     tripChanged: @escaping @MainActor () -> Void = { AskLociController.shared.tripChanged() },
-    capture: @escaping @MainActor (AnalyticsEvent, [String: Any]) -> Void = { Analytics.capture($0, $1) }
+    capture: @escaping @MainActor (AnalyticsEvent, [String: Any]) -> Void = { Analytics.capture($0, $1) },
+    celebrate: @escaping @MainActor (Loci_Trip_DayFinish, Int?) -> Void = { TripEditApplier.celebrateDefault($0, day: $1) },
+    reloadActivity: @escaping @MainActor (Loci_Trip_TripDraft) async -> Void = { await TripDayActivityController.shared.reload(trip: $0) },
+    rebuildWalk: @escaping @MainActor (Loci_Trip_TripDraft) async -> Void = { await StopWalk.shared.rebuild(from: $0) }
   ) {
+    self.celebrate = celebrate
+    self.reloadActivity = reloadActivity
+    self.rebuildWalk = rebuildWalk
     self.undo = undo
     self.client = client
     self.cache = cache
@@ -184,17 +201,37 @@ extension TripEditModel {
     self.capture = capture
   }
 
+  /// The points chip, then any badge. With 0 points `show` draws no chip, but `unlocked` still shows a badge.
+  static func celebrateDefault(_ finish: Loci_Trip_DayFinish, day: Int?, on feedback: PointsFeedback = .shared) {
+    feedback.show(points: Int(finish.pointsAwarded), label: TripEditCopy.finishLabel(finish, day: day))
+    feedback.unlocked(finish.unlocked)
+  }
+
+  /// A trip a write returned: the cache takes it unless it holds a newer copy, and only
+  /// then do the Lock Screen and a running walk follow it. True when the cache took it.
+  /// `tripID` is the edit's, when it has one; else the trip's own.
+  @discardableResult func write(_ trip: Loci_Trip_TripDraft, tripID: String? = nil) async -> Bool {
+    let id = tripID ?? trip.id
+    let cached = await cache.get(Loci_Trip_TripDraft.self, kind: .trip, id: id)
+    guard cached.map({ trip.version >= $0.value.version }) ?? true else { return false }
+    try? await cache.put(trip, kind: .trip, id: id)
+    await reloadActivity(trip)
+    await rebuildWalk(trip)
+    return true
+  }
+
   func applied(_ edit: TripEditModel) async {
     guard edit.state == .applied, let trip = edit.trip else { return }
     // Ruling 3: a replay carries the trip as it is now on the server (edit.go), which a later write here may
     // still be ahead of; never overwrite a newer copy. After Undo or a hand edit its stops can differ from the card's.
-    let cached = await cache.get(Loci_Trip_TripDraft.self, kind: .trip, id: edit.tripID)
-    if cached.map({ trip.version >= $0.value.version }) ?? true {
-      try? await cache.put(trip, kind: .trip, id: edit.tripID)
-    }
+    // Only a trip the cache took moves the Lock Screen and a walk: an older replay must not wind them back.
+    await write(trip, tripID: edit.tripID)
     // Checked and inserted with no await between, so two overlapping calls announce once.
     guard undo.status(edit.key) == .idle, announced.insert(edit.key).inserted else { return }
     capture(.tripEditApplied, edit.analyticsCounts)
+    if let finish = edit.finish, finish.dayFinished || finish.pointsAwarded > 0 || !finish.unlocked.isEmpty {
+      celebrate(finish, edit.finishDayNumber)
+    }
     // As `TripEditorActions.syncLists`: "all" first, then the signal.
     await TripListCache.refreshAll(using: client, cache: cache)
     changes.bump()

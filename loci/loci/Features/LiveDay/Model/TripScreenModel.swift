@@ -25,6 +25,9 @@ import Observation
   private(set) var swapStopID: String?
   /// Suggestions waiting on the trip, which only Overview shows.
   private(set) var suggestions = 0
+  /// The Fix my day chip a link chose. Kept only when the first trip has a
+  /// today the chips are offered on and the switch is on; nothing here sends a fix.
+  private(set) var fix: FixPreselect?
 
   /// Overview tells the lists about its own edits.
   @ObservationIgnored private var isFromOverview = false
@@ -34,12 +37,20 @@ import Observation
   /// one spent travelling, starts on Overview like any other.
   @ObservationIgnored private let dayID: String?
   @ObservationIgnored private let highlights: TripEditHighlights
+  @ObservationIgnored private let fixMyDay: @MainActor () -> Bool
+  @ObservationIgnored private let fixWait: @MainActor (@MainActor () -> Bool) async -> Void
+  /// Whether the switch already has an answer (cached or fresh): then there is nothing to wait for.
+  @ObservationIgnored private let switchKnown: @MainActor () -> Bool
 
   init(
     tripID: String,
     opensOn tab: Tab? = nil,
     swapStopID: String? = nil,
     dayID: String? = nil,
+    fix: FixPreselect? = nil,
+    fixMyDay: @escaping @MainActor () -> Bool = { EntitlementsStore.shared.fixMyDay },
+    fixWait: @escaping @MainActor (@MainActor () -> Bool) async -> Void = { await TripScreenModel.waitForSwitch($0) },
+    switchKnown: @escaping @MainActor () -> Bool = { EntitlementsStore.shared.hasAnswer },
     environment: LiveDayEnvironment,
     highlights: TripEditHighlights = .shared
   ) {
@@ -48,8 +59,26 @@ import Observation
     self.swapStopID = swapStopID
     self.dayID = dayID
     self.environment = environment
-    // A brief's "swap this stop" opens the picker, which lives in Overview.
-    self.tab = swapStopID == nil ? tab : .overview
+    self.fixMyDay = fixMyDay
+    self.fixWait = fixWait
+    self.switchKnown = switchKnown
+    // Overview has no chips, so a link that names a side keeps no fix.
+    self.fix = tab == nil ? fix : nil
+    // A brief's "swap this stop" opens the picker, which lives in Overview. A fix
+    // link waits for the first trip to say whether it opens today instead.
+    self.tab = swapStopID == nil || self.fix != nil ? tab : .overview
+  }
+
+  /// A cold launch makes this screen before the cached plan is applied: wait
+  /// for the switch, but never past `bound`.
+  static func waitForSwitch(
+    _ isOn: @MainActor () -> Bool, bound: Duration = .seconds(1), poll: Duration = .milliseconds(25)
+  ) async {
+    let clock = ContinuousClock()
+    let deadline = clock.now.advanced(by: bound)
+    while !isOn(), clock.now < deadline, !Task.isCancelled {
+      try? await Task.sleep(for: poll)
+    }
   }
 
   /// What the Day's other tab is called: how much waits there, when something does.
@@ -67,6 +96,8 @@ import Observation
   /// The phone's copy first, then the server's on top of it.
   func load() async {
     guard store == nil else { return }
+    // Only before the first answer: a cached or fresh plan already says whether the switch is on.
+    if fix != nil, !switchKnown() { await fixWait(fixMyDay) }
     if let cache = environment.tripCache {
       let loaded = await cacheThrough(Trip.self, kind: .trip, id: tripID, cache: cache, onCached: { self.adopt($0.value) }) {
         try await self.environment.loadTrip(self.tripID)
@@ -96,6 +127,7 @@ import Observation
       store.queue.adopt(trip)
       return
     }
+    let fixDay = fixToday(in: trip)
     var opening = LiveDayFormat.opening(for: trip)
     // A trip that opens on Overview still has a Day to switch to, if it has days.
     var shown = trip.days.min { $0.dayNumber < $1.dayNumber }?.id
@@ -106,10 +138,25 @@ import Observation
     } else if case .day(let id) = opening {
       shown = id
     }
+    if let fixDay { shown = fixDay.id }
     if let shown { makeStore(trip, dayID: shown) }
-    if tab == nil {
-      tab = opening == .overview || store == nil || opensOnAnEdit(trip, opening: opening, isDayNamed: named != nil) ? .overview : .day
+    if fixDay != nil, tab == nil {
+      // The chips preselect on today's Day. The picker is theirs now.
+      swapStopID = nil
+      tab = .day
+    } else if tab == nil {
+      // No fix, or none that can run: the link is today's swap link.
+      fix = nil
+      let startsOnOverview = opening == .overview || store == nil || opensOnAnEdit(trip, opening: opening, isDayNamed: named != nil)
+      tab = swapStopID != nil || startsOnOverview ? .overview : .day
     }
+  }
+
+  /// Today's day when a fix link can open it: the switch is on and the chips
+  /// are offered on it. The chips' own rule, so routing and chips agree.
+  private func fixToday(in trip: Trip) -> Loci_Trip_TripDay? {
+    guard fix != nil, tab == nil, fixMyDay() else { return nil }
+    return trip.days.first { FixDayGate.role(trip: trip, day: $0, switchOn: true) != nil }
   }
 
   /// An AI edit's stops are ringed on Overview, which scrolls to the first:
@@ -180,6 +227,12 @@ import Observation
 
   // MARK: Day and Overview
 
+  /// The chips took the link: it is spent. A new mount of the chips (another
+  /// day and back) must not preselect it or open the picker again.
+  func fixFollowed() {
+    fix = nil
+  }
+
   /// Going to Overview, the order still waiting is saved first. Coming back,
   /// the Day reads the trip again as it appears (`LiveDayStore.start`).
   func show(_ next: Tab) async {
@@ -187,6 +240,8 @@ import Observation
     if next == .overview { await store?.leave() }
     // The swap picker opens once; coming back to Overview must not reopen it.
     if tab == .overview { swapStopID = nil }
+    // Nor does a fix link, coming back to the Day.
+    if tab == .day { fix = nil }
     tab = next == .day && store == nil ? .overview : next
     if next == .day { await countSuggestions() }
   }
