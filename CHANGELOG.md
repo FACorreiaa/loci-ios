@@ -12,6 +12,7 @@ the second version on (fastlane skips it for the first).
 - Trips open on the day: a map with the route, ticks, drag to reorder, and a start you choose (#130)
 - Walk a trip day from its ticks; Loci asks "Done?" on arrival and never ticks by itself (#131)
 - Lock a stop, Best order, and hold the map to add a point (#133)
+- Fix my day: Running late, Raining, This is closed and Cut one re-plan the rest of today, with Undo (#135)
 - Trip day map: "Food & sights" shows the other places your search found; add one where it costs the least walking, or start the day at a hotel
 - Add to trip shows how much walking a place adds to each day, and puts it in the best spot
 - AI trip edits: add places by chat, with Undo, Search instead and highlighted stops; edits show in Recents

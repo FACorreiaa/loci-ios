@@ -5,6 +5,9 @@ Your trip is now a map you can walk
 • Walk the day stop by stop. When you get somewhere, Loci asks if you're done. Nothing is ticked off until you say so.
 • Food & sights shows other places your search found near the day, and how much walking each one adds.
 
+Fix my day
+• Running late, raining, a place closed, or too much planned? Tap a chip on today's day and Loci re-plans the rest of it, with Undo.
+
 Change a trip by asking
 • Ask Loci to add places to a saved trip. It changes the trip itself, and you can undo it.
 
