@@ -211,8 +211,8 @@ holds copies.
   loci-client `design/mascot-motion.json`, `mascot-motion.fixtures.json` and
   `mascot-rig.json`, plus `Mascot.usdz` (built by loci-client
   `tools/brand/mascot_3d.py`). `scripts/sync-mascot-motion.sh` copies them;
-  `scripts/mascot-motion-guard.sh` fails CI on drift (CI reads loci-client
-  with the `LOCI_CLIENT_READ_TOKEN` secret).
+  `scripts/mascot-motion-guard.sh` fails CI on drift (CI reads the public
+  loci-client with the workflow's own token).
 - `MascotMotion.swift` is the pure driver; `lociTests/MascotMotionTests.swift`
   runs the same fixture cases as the web's `mascot-motion.test.ts`.
 - `Mascot3DView.swift`: a `RealityView` with `content.camera = .virtual` (no
