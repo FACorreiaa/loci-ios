@@ -1,14 +1,16 @@
 import LociConnectProto
 import SwiftUI
 
-/// MCP and agents (web: settings tab "connections", and the /mcp guide).
-/// Four cards, as on web: agent keys, model provider, Telegram, outbound MCP servers.
+/// Connect your AI assistant (web: settings tab "connections", and the /mcp guide).
+/// What it can do first, then four cards, as on web: agent keys, model
+/// provider, Telegram, outbound MCP servers.
 struct ConnectionsView: View {
   /// Bumped when a key is made outside the Agents list, so the list reloads.
   @State private var keysRevision = 0
 
   var body: some View {
     List {
+      AssistantExamplesSection()
       Section {
         LabeledContent("MCP endpoint") {
           Text(ConnectTransport.shared.mcpEndpoint.absoluteString).font(.lociCoord(12)).textSelection(.enabled)
@@ -22,7 +24,55 @@ struct ConnectionsView: View {
       TelegramSection()
       OutboundConnectionsSection()
     }
-    .settingsStyle("MCP and agents")
+    .settingsStyle(AssistantCopy.title)
+  }
+}
+
+// MARK: - What can it do?
+
+/// How Settings names and sells this screen, in one place. No product name and
+/// no assistant's name in any of it: App Store copy stays generic, and a rename
+/// does not have to find these.
+nonisolated enum AssistantCopy {
+  /// The Settings row.
+  static let label = "Connect your AI assistant"
+  /// One line on what you get, under the row.
+  static let subtitle = "Ask your AI assistant about your trips and saved places."
+  /// The screen's title. Shorter than the row, so it fits an inline bar.
+  static let title = "AI assistants"
+
+  /// Questions a connected assistant can answer, phrased the way people ask.
+  /// Each one is served by a real tool in loci-connect-server
+  /// `internal/mcp/tools_*.go`; check that list before adding one. All three
+  /// need only a Read key, and none needs Pro.
+  static let examples = [
+    // search_pois (query "rooftop bars" around a point the assistant resolves)
+    "Find rooftop bars near Alfama in Lisbon.",
+    // list_itineraries, then get_itinerary
+    "What's on day 2 of my Porto itinerary?",
+    // list_user_lists, then get_list
+    "Which places are in my Lisbon food list?",
+  ]
+}
+
+/// Shown whether or not the server answers, so the screen always says what it
+/// is for before how to set it up.
+struct AssistantExamplesSection: View {
+  var body: some View {
+    Section {
+      VStack(alignment: .leading, spacing: 8) {
+        Text("Once connected, ask it things like:").font(.lociCaption()).foregroundStyle(Color.lociMutedInk)
+        ForEach(AssistantCopy.examples, id: \.self) { example in
+          Text("“\(example)”")
+        }
+      }
+      .padding(.vertical, 2)
+      Link(destination: AppConfig.mcpGuideURL) {
+        Label("Learn more", systemImage: "arrow.up.right.square")
+      }
+    } header: {
+      Text("What can it do?")
+    }
   }
 }
 
