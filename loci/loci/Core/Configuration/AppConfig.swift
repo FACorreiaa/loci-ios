@@ -22,6 +22,10 @@ public nonisolated struct AppConfig: Sendable {
   /// Invite to the #loci channel of the shared Discord server. Never expires; same URL as web.
   public static let discordInviteURL = URL(string: "https://discord.gg/xjqCUrFFb")!
 
+  /// The public guide to connecting an AI assistant over MCP (web `/mcp`). Not
+  /// in the app's Universal Links paths, so it opens in the browser.
+  public static let mcpGuideURL = URL(string: "https://lociai.fyi/mcp")!
+
   /// The App Store's write-a-review page, once there is an ID.
   public var writeReviewURL: URL? {
     appStoreID.isEmpty ? nil : URL(string: "https://apps.apple.com/app/id\(appStoreID)?action=write-review")

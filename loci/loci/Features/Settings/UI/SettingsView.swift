@@ -28,7 +28,17 @@ struct SettingsView: View {
       }
 
       Section("Connections") {
-        NavigationLink(value: SettingsRoute.connections) { Label("MCP and agents", systemImage: "point.3.connected.trianglepath.dotted") }
+        NavigationLink(value: SettingsRoute.connections) {
+          Label {
+            VStack(alignment: .leading, spacing: 2) {
+              Text(AssistantCopy.label)
+              Text(AssistantCopy.subtitle).font(.lociCaption()).foregroundStyle(Color.lociMutedInk)
+            }
+          } icon: {
+            Image(systemName: "point.3.connected.trianglepath.dotted")
+          }
+        }
+        .accessibilityIdentifier("settings.assistant")
         NavigationLink(value: SettingsRoute.calendars) { Label("Calendars", systemImage: "calendar") }
       }
 
