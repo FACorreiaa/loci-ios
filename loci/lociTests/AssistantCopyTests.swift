@@ -26,6 +26,6 @@ struct AssistantCopyTests {
   }
 
   @Test func guideIsThePublicMcpPage() {
-    #expect(AppConfig.mcpGuideURL.absoluteString == "https://lociai.fyi/mcp")
+    #expect(AppConfig.mcpGuideURL.absoluteString == "https://lociai.fyi/mcp?from=app")
   }
 }
