@@ -8,6 +8,7 @@ the second version on (fastlane skips it for the first).
 
 ### Settings
 - Connect your AI assistant: a message to send an assistant that can add Loci itself, with Copy and "Send setup to my computer"; the key goes only into the assistant's secure prompt
+- A key made from Connect your AI assistant is shown with the message to send and no setup prompt, so the key itself is never offered for pasting into a chat
 
 ## 1.4
 

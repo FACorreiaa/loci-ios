@@ -48,3 +48,37 @@ struct AssistantSetupTests {
     #expect(McpKeysSection.clientKinds.contains { $0.value == AssistantSetup.keyKind })
   }
 }
+
+/// Which blocks the key-shown-once screen offers: a key made from "Connect
+/// your AI assistant" never gets the setup, whose every block inlines the key.
+struct IssuedKeyExtrasTests {
+  private static let message =
+    "Create a custom connector named Loci. It is a remote MCP server using streamable HTTP at https://api.lociai.fyi/mcp. "
+    + "It needs the header \"Authorization: Bearer <key>\". Ask me for the key through your secure credential prompt, not in this chat."
+
+  private func assistant() throws -> AssistantSetup {
+    var instructions = Loci_Apikey_SetupInstructions()
+    instructions.prompt = Self.message
+    return try #require(AssistantSetup(instructions: instructions))
+  }
+
+  @Test func anAssistantKeyGetsTheMessageAndNoSetup() throws {
+    let assistant = try assistant()
+    let extras = IssuedKeyExtras(assistant: assistant, createdKind: AssistantSetup.keyKind, hasSetup: true)
+    #expect(extras == .assistant(message: Self.message))
+    #expect(extras != .setup)
+    if case .assistant(let message) = extras { #expect(!message.contains("loci_sk_")) }
+  }
+
+  @Test func anOrdinaryKeyKeepsItsSetup() {
+    #expect(IssuedKeyExtras(assistant: nil, createdKind: "other", hasSetup: true) == .setup)
+    #expect(IssuedKeyExtras(assistant: nil, createdKind: "claude_code", hasSetup: true) == .setup)
+    #expect(IssuedKeyExtras(assistant: nil, createdKind: "codex", hasSetup: false) == .empty)
+  }
+
+  /// Opened from the assistant block but switched to another agent in the
+  /// sheet: an ordinary key for that agent, with its setup.
+  @Test func choosingAnotherAgentInTheSheetMakesAnOrdinaryKey() throws {
+    #expect(IssuedKeyExtras(assistant: try assistant(), createdKind: "claude_code", hasSetup: true) == .setup)
+  }
+}
