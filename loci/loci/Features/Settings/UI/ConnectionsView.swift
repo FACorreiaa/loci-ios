@@ -4,6 +4,9 @@ import SwiftUI
 /// MCP and agents (web: settings tab "connections", and the /mcp guide).
 /// Four cards, as on web: agent keys, model provider, Telegram, outbound MCP servers.
 struct ConnectionsView: View {
+  /// Bumped when a key is made outside the Agents list, so the list reloads.
+  @State private var keysRevision = 0
+
   var body: some View {
     List {
       Section {
@@ -13,12 +16,117 @@ struct ConnectionsView: View {
       } footer: {
         Text("Give an agent a key below and it can search places and plan trips with your Loci account.")
       }
-      McpKeysSection()
+      AssistantSetupSection { keysRevision += 1 }
+      McpKeysSection(revision: keysRevision)
       ModelProviderSection()
       TelegramSection()
       OutboundConnectionsSection()
     }
     .settingsStyle("MCP and agents")
+  }
+}
+
+// MARK: - Connect your AI assistant
+
+/// The message an assistant needs to add Loci by itself (web: the "Connect
+/// Muse" card). ApiKeyService.GetSetupInstructions with the setup-only kind
+/// "muse", which the server answers with the message in `prompt`.
+///
+/// The message never carries a key: the user enters the key only in the
+/// assistant's secure credential prompt. So a response that does contain one
+/// is refused here rather than offered for copying and sharing.
+nonisolated struct AssistantSetup: Equatable, Sendable {
+  /// Not a client kind: nothing stores it, and the key is made as "other".
+  static let setupKind = "muse"
+  /// The kind the key for an assistant is created with.
+  static let keyKind = "other"
+
+  let message: String
+
+  init?(instructions: Loci_Apikey_SetupInstructions) {
+    let text = instructions.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !text.isEmpty, !text.contains("loci_sk_"), !text.contains("PASTE_YOUR_KEY_HERE") else { return nil }
+    message = text
+  }
+
+  /// What "Send setup to my computer" shares: the message and nothing else.
+  var shareText: String { message }
+}
+
+/// What the key-shown-once screen offers under the key.
+///
+/// `setup`: the agent's config, environment line and setup prompt, each with
+/// the real key inlined. `assistant`: the message and the safety line instead,
+/// for a key made from "Connect your AI assistant" — the assistant asks for
+/// the key through its secure credential prompt, and a setup prompt holding
+/// the key is exactly what must not be pasted into a chat.
+nonisolated enum IssuedKeyExtras: Equatable, Sendable {
+  case setup
+  case assistant(message: String)
+  case empty
+
+  /// - Parameters:
+  ///   - assistant: set when the sheet was opened from "Connect your AI assistant".
+  ///   - createdKind: the kind the key was created as. Choosing another agent in
+  ///     the sheet makes an ordinary key for that agent.
+  ///   - hasSetup: whether the server sent setup with the key.
+  init(assistant: AssistantSetup?, createdKind: String, hasSetup: Bool) {
+    if let assistant, createdKind == AssistantSetup.keyKind {
+      self = .assistant(message: assistant.message)
+    } else {
+      self = hasSetup ? .setup : .empty
+    }
+  }
+}
+
+/// Generic on purpose: the headline names no assistant, and Muse appears only
+/// as an example in a step. Hidden when the server has no message (an API older
+/// than the "muse" setup entry).
+struct AssistantSetupSection: View {
+  /// Called when a key was created from this section.
+  var onKeyCreated: () -> Void = {}
+
+  @State private var setup: AssistantSetup?
+  @State private var isCreating = false
+
+  var body: some View {
+    if let setup {
+      Section {
+        Text("Some assistants can add Loci themselves. Send yours this message, then give it a key when it asks.")
+        VStack(alignment: .leading, spacing: 6) {
+          Text("1. Create a key").font(.headline)
+          Text("Choose Other MCP client and copy the key.").font(.lociCaption()).foregroundStyle(Color.lociMutedInk)
+        }
+        Button("Create a key", systemImage: "key") { isCreating = true }
+        VStack(alignment: .leading, spacing: 6) {
+          Text("2. Send this to your assistant, such as Muse").font(.headline)
+          Text(setup.message).font(.lociCoord(12)).textSelection(.enabled)
+        }
+        Button("Copy message", systemImage: "doc.on.doc") { UIPasteboard.general.string = setup.message }
+        ShareLink("Send setup to my computer", item: setup.shareText)
+        VStack(alignment: .leading, spacing: 6) {
+          Text("3. Enter the key when it asks").font(.headline)
+          Text("Enter the key only in the secure prompt your assistant opens, never in the chat.")
+            .font(.lociCaption()).foregroundStyle(Color.lociMutedInk)
+        }
+      } header: {
+        Text("Connect your AI assistant")
+      } footer: {
+        Text("Paste your key only into your assistant's secure credential prompt, never into a chat.")
+      }
+      .sheet(isPresented: $isCreating) { CreateKeySheet(initialKind: AssistantSetup.keyKind, assistant: setup) { _ in onKeyCreated() } }
+    } else {
+      Color.clear.frame(height: 0).listRowBackground(Color.clear).task { await load() }
+    }
+  }
+
+  private func load() async {
+    var request = Loci_Apikey_GetSetupInstructionsRequest()
+    request.clientKind = AssistantSetup.setupKind
+    do {
+      let response = try await rpc("", request) { await SettingsClients.apiKeys.getSetupInstructions(request: $0, headers: [:]) }
+      setup = AssistantSetup(instructions: response.instructions)
+    } catch { setup = nil }
   }
 }
 
@@ -34,6 +142,9 @@ struct McpKeysSection: View {
   ]
 
   static func label(for kind: String) -> String { clientKinds.first { $0.value == kind }?.label ?? "Other MCP client" }
+
+  /// Changes when a key was created elsewhere on the page; the list reloads.
+  var revision = 0
 
   @State private var keys: [Loci_Apikey_ApiKey] = []
   @State private var isCreating = false
@@ -74,7 +185,7 @@ struct McpKeysSection: View {
       Button("Revoke key", role: .destructive) { Task { await revoke(key.id) } }
     }
     .errorAlert($error)
-    .task { await load() }
+    .task(id: revision) { await load() }
   }
 
   private func load() async {
@@ -105,16 +216,30 @@ struct CreateKeySheet: View {
 
   @Environment(\.dismiss) private var dismiss
   @State private var name = ""
-  @State private var clientKind = "claude_code"
+  @State private var clientKind: String
   @State private var scopes: Set<String> = ["read"]
   @State private var isSaving = false
   @State private var error: String?
   /// Set once the key exists; the sheet then shows it in place of the form.
   @State private var issued: Loci_Apikey_CreateApiKeyResponse?
+  /// Decided with the request that made the key, so the screen cannot change under it.
+  @State private var extras: IssuedKeyExtras = .empty
+  /// Set when opened from "Connect your AI assistant".
+  private let assistant: AssistantSetup?
+
+  init(
+    initialKind: String = "claude_code",
+    assistant: AssistantSetup? = nil,
+    onIssued: @escaping (Loci_Apikey_CreateApiKeyResponse) -> Void
+  ) {
+    self.onIssued = onIssued
+    self.assistant = assistant
+    _clientKind = State(initialValue: initialKind)
+  }
 
   var body: some View {
     if let issued {
-      IssuedKeyView(issued: issued)
+      IssuedKeyView(issued: issued, extras: extras)
     } else {
       form
     }
@@ -161,15 +286,19 @@ struct CreateKeySheet: View {
     request.scopes = Self.scopes.map(\.value).filter(scopes.contains)
     do {
       let response = try await rpc("Could not create the key.", request) { await SettingsClients.apiKeys.createApiKey(request: $0, headers: [:]) }
+      extras = IssuedKeyExtras(assistant: assistant, createdKind: request.clientKind, hasSetup: response.hasSetup)
       issued = response
       onIssued(response)
     } catch { self.error = error.userMessage }
   }
 }
 
-/// The plaintext key, shown once, with the setup snippet for that agent.
+/// The plaintext key, shown once, with the setup snippet for that agent — or,
+/// for a key made from "Connect your AI assistant", the message and the safety
+/// line and no setup, since every setup block inlines the key.
 struct IssuedKeyView: View {
   let issued: Loci_Apikey_CreateApiKeyResponse
+  var extras: IssuedKeyExtras = .setup
   @Environment(\.dismiss) private var dismiss
 
   var body: some View {
@@ -183,7 +312,21 @@ struct IssuedKeyView: View {
         } footer: {
           Text("This is the only time Loci shows the whole key. Store it in your agent now.")
         }
-        if issued.hasSetup { SetupBlocks(instructions: issued.setup) }
+        switch extras {
+        case .setup:
+          if issued.hasSetup { SetupBlocks(instructions: issued.setup) }
+        case .assistant(let message):
+          Section {
+            Text(message).font(.lociCoord(12)).textSelection(.enabled)
+            Button("Copy message", systemImage: "doc.on.doc") { UIPasteboard.general.string = message }
+          } header: {
+            Text("Now send this to your assistant")
+          } footer: {
+            Text("Paste your key only into your assistant's secure credential prompt, never into a chat.")
+          }
+        case .empty:
+          EmptyView()
+        }
       }
       .navigationTitle("Key for \(McpKeysSection.label(for: issued.apiKey.clientKind))").navigationBarTitleDisplayMode(.inline)
       .toolbar { Button("Done") { dismiss() } }
@@ -216,7 +359,7 @@ struct SetupInstructionsView: View {
 }
 
 /// The server-built snippets (web: SetupBlocks.tsx): the config, the safer
-/// variant, the export line and a prompt to try.
+/// variant, the export line and the setup prompt to paste into the agent.
 struct SetupBlocks: View {
   let instructions: Loci_Apikey_SetupInstructions
 
@@ -226,7 +369,7 @@ struct SetupBlocks: View {
     if !instructions.safe.isEmpty {
       block(instructions.safeLabel.isEmpty ? "Keep the key out of the file" : instructions.safeLabel, instructions.safe, note: instructions.safeNote)
     }
-    if !instructions.prompt.isEmpty { block("Try asking", instructions.prompt) }
+    if !instructions.prompt.isEmpty { block("Setup prompt", instructions.prompt) }
   }
 
   private func block(_ title: String, _ text: String, note: String = "") -> some View {

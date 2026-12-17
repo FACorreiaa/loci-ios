@@ -77,7 +77,9 @@ Plan: [`docs/superpowers/plans/2026-09-25-ios-parity-pass3.md`](../superpowers/p
 | 8 | Auth edges: change email, reset password by link (`ValidateSession` not needed) | `auth.*` (3) | `36-auth-edges.md` | 2026-10-01 |
 | 9 | Web: AASA paths for share, confirm-email, reset-password | — | loci-client | |
 
-Web-only by design, never on iOS: `payment.*` and `bundle.CreateBundleCheckout` (Stripe; iOS must use StoreKit), `statistics.*`, `ai_poi.*`, `custom_auth.getOauthURL/oauthCallback`, API keys / MCP.
+Web-only by design, never on iOS: `payment.*` and `bundle.CreateBundleCheckout` (Stripe; iOS must use StoreKit), `statistics.*`, `ai_poi.*`, `custom_auth.getOauthURL/oauthCallback`.
+
+API keys and MCP are on iOS: Settings › MCP and agents creates, lists and revokes keys, shows the setup per agent, and has the generic "Connect your AI assistant" block (`03-settings.md`).
 
 ### How to re-run the RPC audit
 From `~/Work/production/apps/Loci`, with `loci-connect-proto` and `loci-ios` fetched:
