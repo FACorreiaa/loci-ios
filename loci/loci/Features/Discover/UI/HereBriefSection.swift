@@ -24,15 +24,17 @@ final class HereBriefModel {
     return place.locality.isEmpty ? place.region : place.locality
   }
 
-  var hasAnything: Bool {
+  var hasAnything: Bool { hasAnything(weather: true) }
+
+  /// Without weather (the place hero already shows it), only alerts and news count.
+  func hasAnything(weather: Bool) -> Bool {
     guard let b = brief else { return false }
-    return !(b.weather.isEmpty && b.alerts.isEmpty && b.local.isEmpty && b.disruption.isEmpty && b.whatsOn.isEmpty)
+    return !((!weather || b.weather.isEmpty) && b.alerts.isEmpty && b.local.isEmpty && b.disruption.isEmpty && b.whatsOn.isEmpty)
   }
 
   func load() async {
-    let status = CLLocationManager().authorizationStatus
-    guard status == .authorizedWhenInUse || status == .authorizedAlways else { return }
-    guard let coord = try? await CurrentLocation.fetch(timeout: .seconds(8)) else { return }
+    // Shared with the place hero, which loads at the same moment.
+    guard let coord = await SharedFix.shared.coordinate() else { return }
     var req = Loci_Localcontext_GetHereBriefRequest()
     req.latitude = (coord.latitude * 100).rounded() / 100
     req.longitude = (coord.longitude * 100).rounded() / 100
@@ -52,10 +54,13 @@ final class HereBriefModel {
 
 struct HereBriefSection: View {
   let model: HereBriefModel
+  /// Off when the place hero is about where the traveller stands: the
+  /// weather is said once, there. Alerts stay.
+  var weather = true
   @Environment(\.openURL) private var openURL
 
   var body: some View {
-    if model.hasAnything, let brief = model.brief {
+    if model.hasAnything(weather: weather), let brief = model.brief {
       VStack(alignment: .leading, spacing: 16) {
         Text(model.placeName.isEmpty ? "Here now" : "Here now · \(model.placeName)")
           .font(.lociHeadline())
@@ -76,7 +81,7 @@ struct HereBriefSection: View {
   }
 
   @ViewBuilder private func today(_ brief: Loci_Localcontext_HereBrief) -> some View {
-    if let t = brief.weather.first {
+    if weather, let t = brief.weather.first {
       HStack(alignment: .firstTextBaseline, spacing: 8) {
         Text("\(Int(t.highC.rounded()))° / \(Int(t.lowC.rounded()))°").font(.lociBody()).monospacedDigit().foregroundStyle(Color.lociInk)
         Text(brief.weatherIsEstimated ? "\(t.condition) · estimated" : t.condition)

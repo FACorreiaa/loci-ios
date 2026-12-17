@@ -27,6 +27,8 @@ struct DiscoverView: View {
   /// The page did not load: no empty-section copy, a way to try again instead.
   @State private var loadFailed = false
   @State private var here = HereBriefModel()
+  /// The place hero above everything (web: PlaceHero); off on an old server.
+  @State private var place = PlaceBriefModel()
   @State private var linked: AppLink?
   /// A trip covering today puts the day first, ahead of the prompt box.
   @State private var today: TodayFirst?
@@ -38,16 +40,18 @@ struct DiscoverView: View {
     NavigationStack(path: $path) {
       ScrollView {
         VStack(alignment: .leading, spacing: 24) {
+          placeHero
           if let today {
             TodayFirstSection(today: today)
-            HereBriefSection(model: here)
+            HereBriefSection(model: here, weather: hereWeather)
             hero
           } else {
             hero
             if let continueTrip { ContinueTripRow(pick: continueTrip) }
             if page?.recentDiscoveries.isEmpty ?? loadFailed { examplesSection }
-            HereBriefSection(model: here)
+            HereBriefSection(model: here, weather: hereWeather)
           }
+          placeDetails
           InSeasonBand(seed: $composerSeed)
           quickCategoriesSection
           if let page {
@@ -64,19 +68,34 @@ struct DiscoverView: View {
             SkeletonCards()
           }
         }.padding(LociTheme.defaultPadding)
-      }.background { Color.lociPaper.ignoresSafeArea() }.navigationTitle("Discover").appRouteDestinations().refreshable {
+      }.background { Color.lociPaper.ignoresSafeArea() }.navigationTitle("Discover")
+      // The hero carries the place's name; a large title would push it down.
+      .navigationBarTitleDisplayMode(place.showsHero ? .inline : .automatic).appRouteDestinations().refreshable {
         async let brief: Void = here.load()
+        async let hero: Void = loadPlace()
         async let trips: Void = loadTrips()
         await load()
         await brief
+        await hero
         await trips
+        await place.reloadForTrips(today: today, continueTrip: continueTrip)
       }.task {
+        // The phone's trips first, so the hero can pick a trip city at once.
+        await loadToday()
         async let brief: Void = here.load()
+        async let hero: Void = loadPlace()
         async let trips: Void = loadTrips()
         if page == nil { await load() }
         await brief
+        await hero
         await trips
-      }.onChange(of: TripListChanges.shared.count) { Task { await loadToday() } }.errorAlert($error).navigationDestination(item: $linked) {
+        await place.reloadForTrips(today: today, continueTrip: continueTrip)
+      }.onChange(of: TripListChanges.shared.count) {
+        Task {
+          await loadToday()
+          await place.reloadForTrips(today: today, continueTrip: continueTrip)
+        }
+      }.errorAlert($error).navigationDestination(item: $linked) {
         AppLinkDestination(link: $0)
       }.onAppear(perform: openPending).onChange(of: router.pendingLink) { openPending() }
     }
@@ -97,10 +116,43 @@ struct DiscoverView: View {
 
   // MARK: - Sections
 
+  /// With the hero up the weather is said once, there, when both are about
+  /// where the traveller stands.
+  private var hereWeather: Bool { !(place.showsHero && place.source.isDevice) }
+
+  /// The place, full bleed over the screen margins.
+  @ViewBuilder private var placeHero: some View {
+    if place.showsHero, let brief = place.brief {
+      TimelineView(.everyMinute) { context in
+        PlaceHeroSection(model: place, brief: brief, now: context.date)
+      }
+      .padding(.horizontal, -LociTheme.defaultPadding)
+      .padding(.top, -LociTheme.defaultPadding)
+    } else if place.needsPlace, !place.isOff {
+      PlaceLocateBand(busy: place.isLocating) {
+        Task { await place.locate(today: today, continueTrip: continueTrip) }
+      }
+    }
+  }
+
+  /// The days ahead, the sights and the food, under the search box.
+  @ViewBuilder private var placeDetails: some View {
+    if place.showsHero, let brief = place.brief {
+      TimelineView(.everyMinute) { context in
+        ForecastRow(model: place, brief: brief, now: context.date) { composerSeed = $0 }
+      }
+      PlaceHighlightsSection(city: brief.city.name, highlights: place.highlights, from: place.deviceFix)
+      if !brief.city.name.isEmpty { LocalFoodsSection(city: brief.city.name) }
+    }
+  }
+
   private var hero: some View {
     VStack(alignment: .leading, spacing: 12) {
-      Text("Where to next?").font(.lociDisplay(30)).foregroundStyle(Color.lociInk).accessibilityAddTraits(.isHeader)
-      if !here.placeName.isEmpty { Text(here.placeName).font(.lociCaption(13)).foregroundStyle(Color.lociForest) }
+      // The place hero names the place; without it, the question leads.
+      if !place.showsHero {
+        Text("Where to next?").font(.lociDisplay(30)).foregroundStyle(Color.lociInk).accessibilityAddTraits(.isHeader)
+        if !here.placeName.isEmpty { Text(here.placeName).font(.lociCaption(13)).foregroundStyle(Color.lociForest) }
+      }
       TextField("City (optional)", text: $city).font(.lociBody()).textContentType(.addressCity).padding(.horizontal, 14).padding(.vertical, 10)
         .background(Color.lociCard, in: RoundedRectangle(cornerRadius: LociTheme.cornerRadius, style: .continuous)).overlay {
           RoundedRectangle(cornerRadius: LociTheme.cornerRadius, style: .continuous).stroke(Color.lociBorder)
@@ -120,7 +172,8 @@ struct DiscoverView: View {
         }
       }.font(.lociCaption(13)).buttonStyle(.bordered).tint(.lociForest)
       packsEntry
-      gastronomyEntry
+      // The hero's "What … eats" covers local food.
+      if !place.showsHero { gastronomyEntry }
       boardsEntry
     }
   }
@@ -290,6 +343,8 @@ struct DiscoverView: View {
 
   /// The cached band at once, then the server's "all" (Home keeps it fresh).
   private func loadTrips() async { await HomeTripBand.load { show($0) } }
+
+  private func loadPlace() async { await place.load(today: today, continueTrip: continueTrip) }
 
   private func show(_ band: HomeTripBand) {
     today = band.today

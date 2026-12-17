@@ -114,7 +114,7 @@ private struct WeatherChip: View {
   var body: some View {
     VStack(spacing: 3) {
       Text(day.hasDate ? day.date.date.formatted(.dateTime.weekday(.abbreviated)) : "—").lociCoordStyle(10)
-      Image(systemName: Self.symbol(for: day.condition)).foregroundStyle(Color.lociForest)
+      Image(systemName: WeatherSymbol.name(for: day.condition)).foregroundStyle(Color.lociForest)
       Text("\(Int(day.highC.rounded()))° / \(Int(day.lowC.rounded()))°").font(.lociCaption(12)).foregroundStyle(Color.lociInk)
       if day.precipProb >= 0.3 {
         Text("\(Int((day.precipProb * 100).rounded()))% rain").font(.lociCaption(10)).foregroundStyle(Color.lociMutedInk)
@@ -124,18 +124,6 @@ private struct WeatherChip: View {
     .padding(.vertical, 8)
     .background(Color.lociMuted, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     .accessibilityElement(children: .combine)
-  }
-
-  static func symbol(for condition: String) -> String {
-    switch condition.lowercased() {
-    case let c where c.contains("thunder"): "cloud.bolt.rain"
-    case let c where c.contains("snow"): "cloud.snow"
-    case let c where c.contains("rain") || c.contains("drizzle") || c.contains("shower"): "cloud.rain"
-    case let c where c.contains("fog") || c.contains("mist"): "cloud.fog"
-    case let c where c.contains("cloud") || c.contains("overcast"): "cloud"
-    case let c where c.contains("part"): "cloud.sun"
-    default: "sun.max"
-    }
   }
 }
 
@@ -172,5 +160,20 @@ nonisolated enum FxLine {
     var line = "1 \(first.base) = \(first.rate.formatted(.number.precision(.fractionLength(2)))) \(first.quote)"
     if first.hasAsOf { line += " · as of \(first.asOf.date.formatted(.dateTime.day().month(.abbreviated)))" }
     return line
+  }
+}
+
+/// An SF Symbol for a weather condition's words ("Light rain", "Storm").
+nonisolated enum WeatherSymbol {
+  static func name(for condition: String) -> String {
+    switch condition.lowercased() {
+    case let c where c.contains("thunder") || c.contains("storm"): "cloud.bolt.rain"
+    case let c where c.contains("snow"): "cloud.snow"
+    case let c where c.contains("rain") || c.contains("drizzle") || c.contains("shower"): "cloud.rain"
+    case let c where c.contains("fog") || c.contains("mist"): "cloud.fog"
+    case let c where c.contains("cloud") || c.contains("overcast"): "cloud"
+    case let c where c.contains("part"): "cloud.sun"
+    default: "sun.max"
+    }
   }
 }
