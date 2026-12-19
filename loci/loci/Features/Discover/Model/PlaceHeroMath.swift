@@ -175,6 +175,15 @@ nonisolated enum PlaceHeroMath {
     return "\(distance) \(compass)"
   }
 
+  /// Whether the hero's credit row says "Estimated weather". The flag describes
+  /// the days: a stub forecast, or days the fallback forecast while WeatherKit
+  /// is credited for the current conditions. Only WeatherKit sends `current`,
+  /// so with a temperature on show the label would wrongly cover it; the days
+  /// say "estimated" beside their own heading instead. Web: `heroSaysEstimated`.
+  static func heroSaysEstimated(_ brief: Loci_Localcontext_PlaceBrief) -> Bool {
+    brief.weatherIsEstimated && !brief.hasCurrent
+  }
+
   /// "Photo: Jane Doe, CC BY-SA 4.0 (blurred)".
   static func photoCredit(author: String, licence: String, modified: Bool) -> String {
     "Photo: \(author), \(licence)\(modified ? " (blurred)" : "")"

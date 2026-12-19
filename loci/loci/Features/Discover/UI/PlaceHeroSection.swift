@@ -150,7 +150,7 @@ struct PlaceHeroSection: View {
         }
       }
       if !typeSize.isAccessibilitySize { Spacer(minLength: 0) }
-      if brief.weatherIsEstimated { Text("Estimated weather") }
+      if PlaceHeroMath.heroSaysEstimated(brief) { Text("Estimated weather") }
       attribution
     }
     .font(.lociCaption(11))
