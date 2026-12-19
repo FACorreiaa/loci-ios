@@ -108,6 +108,18 @@ struct PlaceHeroMathTests {
     #expect(PlaceHeroMath.coordinates(latitude: 38.7223, longitude: -9.1393) == "38.72° N 9.14° W")
   }
 
+  @Test func heroSaysEstimatedOnlyWithoutACurrentTemperature() {
+    var stub = Loci_Localcontext_PlaceBrief()
+    stub.weatherIsEstimated = true
+    #expect(PlaceHeroMath.heroSaysEstimated(stub))
+
+    var borrowed = stub
+    borrowed.current.tempC = 14
+    #expect(!PlaceHeroMath.heroSaysEstimated(borrowed))
+
+    #expect(!PlaceHeroMath.heroSaysEstimated(Loci_Localcontext_PlaceBrief()))
+  }
+
   @Test func commonsThumbnails() {
     let original = "https://upload.wikimedia.org/wikipedia/commons/b/b6/Alfama-CCBY.jpg?utm_source=x"
     #expect(PlaceHeroMath.commonsThumb(original, width: 500) == "https://upload.wikimedia.org/wikipedia/commons/thumb/b/b6/Alfama-CCBY.jpg/500px-Alfama-CCBY.jpg")
