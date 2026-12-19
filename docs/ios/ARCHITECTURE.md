@@ -887,7 +887,8 @@ Google's mark; no browsing before sign-in.
 ### Discover
 
 Mirrors `/discover`. RPCs: `DiscoverService.GetDiscoverPage`, `GetTrending{limit: 8}`
-(for the band), `LocalContextService.GetHereBrief`, and `StreamChat` without a
+(for the band), `LocalContextService.GetHereBrief`, `GetPlaceBrief` and
+`GetPlaceHighlights` (the place hero, below), and `StreamChat` without a
 profile. Tables in [`04-discover.md`](04-discover.md) and
 [`10-in-season.md`](10-in-season.md).
 
@@ -905,25 +906,71 @@ load concurrently:
 ```
 
 **Here brief.** `HereBriefModel` only loads when location is already
-authorised; Discover never raises the prompt (Nearby owns it). Coordinates are
-rounded to two decimals before they leave the phone:
+authorised; Discover never raises the prompt on load. Coordinates are rounded
+to two decimals before they leave the phone. The fix comes from `SharedFix`,
+which the place hero uses too, so opening Discover runs one location fetch,
+not two:
 
 ```swift
-// loci/loci/Features/Discover/UI/HereBriefSection.swift:22
+// loci/loci/Features/Discover/UI/HereBriefSection.swift
   func load() async {
-    let status = CLLocationManager().authorizationStatus
-    guard status == .authorizedWhenInUse || status == .authorizedAlways else { return }
-    guard let coord = try? await CurrentLocation.fetch(timeout: .seconds(8)) else { return }
+    // Shared with the place hero, which loads at the same moment.
+    guard let coord = await SharedFix.shared.coordinate() else { return }
     var req = Loci_Localcontext_GetHereBriefRequest()
     req.latitude = (coord.latitude * 100).rounded() / 100
     req.longitude = (coord.longitude * 100).rounded() / 100
-    let res = await SettingsClients.localContext.getHereBrief(request: req, headers: [:])
-    if let message = res.message { brief = message }
+    ...
   }
 ```
 
 Note this call bypasses `rpc` (no retry, errors dropped); the section simply
 stays hidden.
+
+**Place hero** (loci-client #154 phase 6; web shipped it first, see the
+client's `DESIGN.md`, "Place hero"). Discover opens on the place it is about,
+full bleed, with the search box beneath it. RPCs, all on proto v5.63.0:
+
+| Call | Sent as | Notes |
+|---|---|---|
+| `LocalContextService.GetPlaceBrief` | `device` (2 dp), else `city_id` (UUID only) or `city_name`, plus `country_code` (two letters only) and `device_time_zone` | `PlaceBrief`: city, current?, up to 16 days, attribution, photo?, estimated |
+| `LocalContextService.GetPlaceHighlights` | `city_id` from the brief, limit 8 | skipped when the brief has no `city.id` |
+| `GastronomyService.GetCityGastronomy` | `city_name`, `cached_only: true` | `NotFound` = not written yet: "See what {city} eats" asks without `cached_only` |
+
+*Which place* (`PlaceSource.pick`, pure and tested): the device, only when
+permission is already granted; today's trip day city, then that trip's; an
+upcoming trip (`ContinueTrip.kind == .upcoming`, never a trip kept from the
+past); the profile city, fetched only when every earlier tier missed. With
+none, `PlaceLocateBand` offers "Use my location", the one tap that may raise
+the permission prompt. There is no stand-in city.
+
+*Errors.* The place calls go through `withAuthRetry`, not `rpc`, because `rpc`
+folds `Unimplemented` into a message. `PlaceCall` keeps the outcome:
+`Unimplemented` means the server's switch is off, so Discover keeps its old
+layout and the cached copy is deleted; any other failure keeps the phone's
+copy, and with none the hero stays out.
+
+*Cache and staleness.* `LocalCache` kind `placeBrief`, keyed by
+`PlaceSource.key`, paints the last brief for that place at once. A cached
+"now" older than three hours is not shown; days are read in `city.time_zone`
+and yesterday is dropped, so a stale copy never calls yesterday "Today". Every
+load bumps a generation counter and an older answer never lands over a newer
+one (`.task`, pull to refresh and the trip-change hook all load).
+
+*Title font.* `SofiaSansExtraCondensed-Title.ttf` (PostScript name
+`SofiaSansExtraCondensed-ExtraBold`, OFL, 14 KB) is a subset made with:
+
+```sh
+pyftsubset sofia-sans-extra-condensed-latin-800-normal.woff \
+  --unicodes="U+0020-003A,U+0041-005A,U+00B7,U+00C0-00D6,U+00D8-00DE,U+2013,U+2019" \
+  --layout-features=kern --name-IDs='*' --output-file=out.ttf
+# then re-save with fontTools and flavor=None: pyftsubset keeps the WOFF flavour
+```
+
+`PlaceHeroMath.fitsTitleFont` must list the same ranges. Any missing glyph
+(ŁÓDŹ) sets the whole title in Outfit 700, so one title never mixes faces.
+
+*Design preview.* `-designPreview placeHero`, `placeHeroLodz` or
+`placeHeroNone` shows the top of Discover on fixtures with no session.
 
 **In-season marquee.** `InSeason.items` merges the curated month table
 (`SeasonalPicks`) with trending cities exactly as web's `buildInSeasonItems`.

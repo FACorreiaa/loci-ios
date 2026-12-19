@@ -10,9 +10,12 @@ import LociConnectProto
 nonisolated enum GastronomyAPI {
   private static let client = Loci_Gastronomy_GastronomyServiceClient(client: ConnectTransport.shared.protocolClient)
 
-  static func city(named name: String) async throws -> Loci_Gastronomy_CityGastronomy {
+  /// `cachedOnly` answers from the server's cache alone: a city nobody has
+  /// asked about yet is `APIError.notFound`, with no model call behind it.
+  static func city(named name: String, cachedOnly: Bool = false) async throws -> Loci_Gastronomy_CityGastronomy {
     var request = Loci_Gastronomy_GetCityGastronomyRequest()
     request.cityName = name
+    request.cachedOnly = cachedOnly
     let response = try await rpc("Could not load this city's food.", request) { await client.getCityGastronomy(request: $0, headers: [:]) }
     return response.gastronomy
   }

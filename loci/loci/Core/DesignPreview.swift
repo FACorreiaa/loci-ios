@@ -59,6 +59,8 @@ enum DesignPreview: String {
   case youHub
   case youHubPro, youHubFree
   case goScoreGood, goScoreMaybe, driveCost
+  /// Discover's place hero: Lisbon (production's answer), Łódź (estimated, no photo, Outfit title), no place.
+  case placeHero, placeHeroLodz, placeHeroNone
   case changeEmail, resetPassword, confirmEmail
   case sharedPlace, sharedList, sharedItinerary
   /// Recents' feed with a day of each kind: chats, searches, a kept trip, favourites, Load more.
@@ -223,6 +225,9 @@ enum DesignPreview: String {
     case .goScoreGood: GoScorePreview.card(verdict: "go", score: 81)
     case .goScoreMaybe: GoScorePreview.card(verdict: "maybe", score: 54, estimated: true)
     case .driveCost: GoScorePreview.driveCost()
+    case .placeHero: PlaceHeroPreview(place: .lisbon)
+    case .placeHeroLodz: PlaceHeroPreview(place: .lodz)
+    case .placeHeroNone: PlaceHeroPreview(place: .noPlace)
     case .changeEmail: NavigationStack { ChangeEmailView() }
     case .resetPassword: ResetPasswordView(token: "preview-token")
     case .confirmEmail: ConfirmEmailView(token: "preview-token")
