@@ -83,6 +83,7 @@ Mine, for iOS:
 - A city whose leftovers all lack a position has nothing to walk: the screen says `Done for now in {city}` with the existing "Skipping N stops with no location" line, and offers the next city.
 - My trips and Saved learn of ticks when the trip screen goes away, not on every tick: one `ListTrips` per visit.
 - No iOS link parses `?view=left`; a web link to the walk opens the trip (see Follow-up).
+- (owner) The Home band's Pick up row opens the trip on Overview; only the header's button starts the walk.
 - No new analytics events.
 
 ### Where the design is wrong or silent against the code (90f124b)
@@ -96,16 +97,16 @@ Mine, for iOS:
 | Read the finish flags at `LiveDayView.swift:~496` | `LiveDayFeedback` watches `store.lastMark`: `sendKept` confirms in a loop so only the last answer is seen (`LiveDayStore.swift:603-611`); the modifier is not mounted under a walk pushed from Overview; `PointsFeedback.show` drops 0 points (`PointsFeedback.swift:28-30`) | Task 4: the store calls `celebrate` once per answer; `PointsFeedback.say` for a chip with no points |
 | Stamp and heal from the trip in hand | `ReorderQueue.noteStatus` (`:212-226`) writes a tick with no `completedAt`, `finishedAt` or `fromHistory` | Task 5: a finishing answer re-reads the trip; the heal runs only after a fresh read; `noteStatus` clears `fromHistory` |
 | Switch "following the `fix_my_day` wiring" | `EntitlementsStore.held` is one Bool for Fix my day (`EntitlementsStore.swift:21`) | Task 1: a second hold, so one feature's Unimplemented never switches the other off |
-| Leftovers "mode of the day screen" end states | The Walk has no list to tick from: a stop is ticked on arrival ("Done?") or from the Lock Screen; a walk ends with stops left open (`leftOpen`); stops with no coordinate are left out (`WalkDay.withoutLocation`); `StopWalk.start` goes idle on an empty day | Task 10: the end reads `All seen in …` only when every leftover of the city is done, else `Done for now in …`; an empty session shows `Nothing left to see` and never starts a walk. (owner: Q5) |
+| Leftovers "mode of the day screen" end states | The Walk has no list to tick from: a stop is ticked on arrival ("Done?") or from the Lock Screen; a walk ends with stops left open (`leftOpen`); stops with no coordinate are left out (`WalkDay.withoutLocation`); `StopWalk.start` goes idle on an empty day | Task 10: the end reads `All seen in …` only when every leftover of the city is done, else `Done for now in …`; an empty session shows `Nothing left to see` and never starts a walk. (owner: keep the Walk as it is) |
 | `WalkDayView` takes a ready day | It fetches the fix itself in `begin()`, but the city choice and the order need the fix first | Task 9: `LeftoverWalk.open` reads the fix, chooses, orders, then hands `WalkDayView` the day |
 | Card line on `TripRowLabel` | One `HStack` of city, days and date (`TripRowActions.swift:46-63`) | Task 6: its own mono line under it, as the web card does |
 | "Earned here" uses the achievement label | `AchievementText.label` gives `Trailhead · Silver` (`AchievementText.swift:43-45`) | Task 2: `earnedLine` joins title and tier with a space |
-| "Seen before" on done rows; "Been here" suffix on stop rows | Overview's `StopRow` draws no tick state at all | Task 11: one mono note line under the name. (owner: Q2) |
+| "Seen before" on done rows; "Been here" suffix on stop rows | Overview's `StopRow` draws no tick state at all | Task 11: one mono note line under the name. (owner: the full note) |
 | Lists show progress | `syncLists` refreshes "all" only on a kept/draft flip (`TripEditorGate.swift:100-110`) | Task 5: `TripScreenModel.left()` refreshes once after ticks |
 
 ## Review Focus
 
-1. **A Pick up that should not open the walk.** The switch is off or not yet answered at a cold launch, a call answers `Unimplemented`, the reader is not the owner, or the trip has no days. Expected: no walk and no error; the trip opens as it does today, and a Pick up route waits for the switch (at most 1 s) instead of opening the wrong side (Task 10).
+1. **A Pick up that should not open the walk.** The switch is off or not yet answered at a cold launch, a call answers `Unimplemented`, the reader is not the owner, or the trip has no days. Expected: no button, no walk and no error; a cut-off leftovers walk is not brought back; and the Home band never starts a walk or GPS: its row opens the trip on Overview (Tasks 6 and 10).
 2. **The trip is read again or edited while the walk runs.** A tick's re-read, a fix, an AI edit. Expected: the list keeps its stops and order; a stop marked done elsewhere is settled, not removed; a stop that left the trip is passed over, and when it was the one being walked to the walk moves on instead of navigating to nowhere (Task 9).
 3. **Offline, a slow or failed order, or a killed app.** Expected: offline opens in trip order with no call; a tick is kept and later sent with its stop's real day id and its `marked_at`, never `left:…`, including a Done tapped on the Lock Screen after the app was killed (Tasks 4 and 9).
 4. **A finish that pays nothing, or one answered in a flush of kept ticks.** Points off, a trip finished only from history, three kept ticks sent together. Expected: `Trip finished` / `Day 2 finished` show with no "+0", each answer is celebrated, and each finish is said once (Task 4).
@@ -245,7 +246,7 @@ enum TripProgressCopy { /* every string in Global Constraints → Copy, as stati
 - `progressLine`: nil with `seen == 0`; the "last walked" half only when `lastWalkedAt` is set.
 - `stamp` tail: `open > 0` gives `1 new stop` / `N new stops`; else `skipped > 0` gives `N left`; else none.
 - `finishOnLine`: `finishedOn` is `YYYY-MM-DD`, read by its parts at noon UTC and formatted in UTC; anything else gives nil.
-- `stopNote` (owner: Q2 — the default below shows `Walked` and `Skipped`; if the owner picks option (a), those two cases answer nil):
+- `stopNote` (owner: the full note on every row):
   - done: `Seen before` when `isOwner && stop.fromHistory`, else `Walked`;
   - skipped: `Skipped`, plus ` · Been here · Mar 2026` when `isOwner` and `seenAt` is set;
   - open: the Been here label when `isOwner` and `seenAt` is set, else nil.
@@ -685,7 +686,7 @@ git commit -m "feat(trip-progress): the progress calls, the finish heal and list
 - Modify: `Features/Trips/UI/TripRowActions.swift:46-63` (`TripRowLabel`)
 - Modify: `Features/Discover/Model/ContinueTrip.swift`, `Features/Discover/Model/HomeTripBand.swift`, `Features/Discover/UI/ContinueTripRow.swift`
 - Modify: `Core/Routing/AppRoute.swift` (`.trip`)
-- Test: `lociTests/ContinueTripTests.swift`; create `lociTests/TripCardLineTests.swift`
+- Test: `lociTests/ContinueTripTests.swift`; create `lociTests/TripCardLineTests.swift`; `lociTests/TripScreenModelTests.swift`
 
 **Interfaces:**
 - Consumes: `TripProgressText.cardLine`, `TripProgress`, `TripProgressCopy` (Task 2).
@@ -693,12 +694,13 @@ git commit -m "feat(trip-progress): the progress calls, the finish heal and list
   - `TripRowLabel.progressOn: Bool` (default `EntitlementsStore.shared.tripProgress`) and `static func progressLine(_ trip: Loci_Trip_TripDraft, progressOn: Bool, now: Date, timeZone: TimeZone) -> String?`.
   - `ContinueTrip.Kind.pickUp`; `ContinueTrip.pick(trips:now:calendar:progress: Bool = false)`; `ContinueTrip.left: Int` (open + skipped).
   - `HomeTripBand.init(trips:now:calendar:progress:)`, with `cached` and `load` passing `EntitlementsStore.shared.tripProgress`.
-  - `AppRoute.trip(id: String, dayID: String? = nil, pickUp: Bool = false)`. Task 10 makes `pickUp` open the walk; until then `TripScreen` ignores it.
+  - `AppRoute.trip(id: String, dayID: String? = nil, showsOverview: Bool = false)`, which builds `TripScreen(tripID: id, opensOn: showsOverview ? .overview : nil, dayID: dayID)`.
+  - `ContinueTripRow.route(for pick: ContinueTrip) -> AppRoute` (static): `.trip(id:, showsOverview: true)` for `.pickUp`, `.trip(id:)` otherwise.
 
 **Rules:**
 - The card line is one more `lociCoordStyle(10)` line under the city/days/date row, for owner and member trips alike, only with the switch on.
 - `pick`: an upcoming trip still wins. Else, with `progress`: among own kept trips (`hasSavedAt && !hasOwner`) with no `finishedAt`, `walked > 0` and `left > 0`, the one whose latest walked tick (`done && !fromHistory`, by `statusAt`) is newest, ties by `updatedAt`; kind `.pickUp`. Else the latest kept, as today.
-- `ContinueTripRow` for `.pickUp`: kicker `Pick up where you left off`, the title, then a mono `5 left` line; VoiceOver reads all three as one. (owner: Q3 — default: the whole row is `NavigationLink(value: AppRoute.trip(id:, pickUp: true))`, as the web band's one link goes to the walk. Option (b) keeps `pickUp: false` so it opens the trip, where the header's button starts the walk.)
+- `ContinueTripRow` for `.pickUp`: kicker `Pick up where you left off`, the title, then a mono `5 left` line; VoiceOver reads all three as one. (owner) The row opens the trip on its Overview tab, where the header's `Pick up where you left off` button starts the walk. The band itself never starts the walk or GPS, and the trip must land on Overview, not Day 1: the row is `NavigationLink(value: Self.route(for: pick))`.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -713,6 +715,19 @@ git commit -m "feat(trip-progress): the progress calls, the finish heal and list
 @Test func ticksFromHistoryAloneDoNotCount() throws { /* only fromHistory done stops → .latestKept */ }
 @Test func aSharedTripOrADraftNeverTakesIt() throws { /* hasOwner; no savedAt */ }
 @Test func withTheSwitchOffTheBandIsAsBefore() throws { /* progress: false → .latestKept */ }
+@Test func thePickUpRowOpensTheTripOnOverviewAndNeverTheWalk() {      // owner
+  #expect(ContinueTripRow.route(for: pickUpPick) == .trip(id: "walked-mar9", showsOverview: true))
+  #expect(ContinueTripRow.route(for: upcomingPick) == .trip(id: "soon"))
+  #expect(ContinueTripRow.route(for: latestKeptPick) == .trip(id: "newer"))
+}
+// TripScreenModelTests (@MainActor)
+@Test func aTripOpenedFromTheBandLandsOnOverviewNotDayOne() async {    // owner
+  // a past trip whose opening rule says Day 1 (LiveDayFormat.opening == .day)
+  let model = TripScreenModel(tripID: trip.id, opensOn: .overview, environment: environment)
+  await model.load()
+  #expect(model.tab == .overview);  #expect(model.leftovers == nil, "nothing starts the walk")
+  #expect(model.store != nil, "the Day is still one tab away")
+}
 // TripCardLineTests
 @Test func theCardLineFollowsTheSwitch() {
   #expect(TripRowLabel.progressLine(sevenOfTwelve, progressOn: true, now: now, timeZone: utc) == "7 of 12 seen")
@@ -722,7 +737,7 @@ git commit -m "feat(trip-progress): the progress calls, the finish heal and list
 ```
 
 - [ ] **Step 2: Run both suites to verify they fail.**
-- [ ] **Step 3: Implement.** Update every `case let .trip(id, dayID)` match for the new value (`grep -rn "\.trip(" loci/loci`).
+- [ ] **Step 3: Implement.** Update every `case let .trip(id, dayID)` match for the new value. `model.leftovers` in the last test exists from Task 10; until then leave that one `#expect` out and add it in Task 10 Step 1 (`grep -rn "\.trip(" loci/loci`).
 - [ ] **Step 4: Run both suites.** Expected: PASS. Run lint.
 - [ ] **Step 5: Commit**
 
@@ -831,7 +846,7 @@ struct TripStampLine: View { init(text: String, onHero: Bool = false) }
 ```
 
 **Rules:**
-- (owner: Q1 — default: the header sits in Overview only, as its own `Section` straight after `TripHero`, clear row background. With this default a past or undated trip still opens on Day 1 of the Day tab, and Pick up is one tab away; Home's band and the route's `pickUp` are the direct ways in. Option (b) adds the same view as the first row of the Day sheet; option (c) also makes a trip that is not live today and has leftovers open on Overview.)
+- (owner) The header sits in Overview only, as its own `Section` straight after `TripHero`, clear row background. A past or undated trip still opens on Day 1 of the Day tab; Home's band opens such a trip on Overview (Task 6), so the button is in front of the reader there.
 - With the switch off the model is empty and the section is not drawn.
 - Under way (no `finishedAt`): `line`, and the button `Pick up where you left off` when `offersPickUp`.
 - Finished: the stamp text in `TripStampLine`, then the tail and a `Pick up` text button on the same row when `offersPickUp`; no `line`.
@@ -1056,16 +1071,15 @@ git commit -m "feat(trip-progress): the leftovers walk session: city, order once
 - Modify: `Features/Walk/UI/WalkDayView.swift`, `Features/Walk/UI/WalkDayCard.swift`, `Features/Walk/UI/WalkStopList.swift`
 - Modify: `Features/Walk/Services/WalkSessionStore.swift` (`WalkResume.leftCity`)
 - Modify: `Features/LiveDay/Model/TripScreenModel.swift` (`leftovers`, `pickUp`, `load`), `Features/LiveDay/UI/TripScreen.swift` (init, the destination, `LiveDayEnvironment.leftoverFix`)
-- Modify: `Core/Routing/AppRoute.swift:49`
+- (`Core/Routing/AppRoute.swift` is not touched here: Task 6 made its one change)
 - Modify: `Features/LiveDay/UI/LiveDayPreview.swift` (a `leftovers` variant), `Core/DesignPreview.swift` if the variant needs a case
 - Test: `lociTests/TripScreenModelTests.swift`; create `lociTests/LeftoverCardTests.swift`; create `lociUITests/PickUpUITests.swift`
 
 **Interfaces:**
-- Consumes: `LeftoverWalk` (Task 9); `TripOverviewLive.onPickUp` (Task 7); `AppRoute.trip(…, pickUp:)` (Task 6); `TripProgressText.stamp`, `TripProgressCopy` (Task 2).
+- Consumes: `LeftoverWalk` (Task 9); `TripOverviewLive.onPickUp` (Task 7); `TripProgressText.stamp`, `TripProgressCopy` (Task 2).
 - Produces:
   - `struct LeftoverRoute: Identifiable, Hashable { var city: String?; var id: String }`.
-  - `TripScreenModel.leftovers: LeftoverRoute?` (settable, for the binding), `func pickUp(city: String? = nil)`. Its init gains `pickUp: Bool = false` and two seams for tests: `progressWait: @escaping @MainActor (@MainActor () -> Bool) async -> Void = { await TripScreenModel.waitForSwitch($0) }` (given `environment.tripProgress`, not the Fix my day switch) and `resumeLeftCity: @escaping @MainActor (String) -> String? = { WalkResume.leftCity(toResumeIn: $0) }`.
-  - `TripScreen.init` gains `pickUp: Bool = false`; `AppRoute.trip` passes it.
+  - `TripScreenModel.leftovers: LeftoverRoute?` (settable, for the binding), `func pickUp(city: String? = nil)`. Its init gains one seam for tests: `resumeLeftCity: @escaping @MainActor (String) -> String? = { WalkResume.leftCity(toResumeIn: $0) }`. No route opens the walk: the only callers of `pickUp` are the header's button and the resume.
   - `LiveDayEnvironment.leftoverFix: @Sendable () async -> CLLocationCoordinate2D?`, default `{ try? await CurrentLocation.fetch() }`.
   - `WalkResume.leftCity(toResumeIn tripID: String, walk:sessions:accountID:) -> String?`: the city key when the cut-off walk of this trip was a leftovers walk.
   - `LeftoversWalkView(store: LiveDayStore, city: String?, fix:)`.
@@ -1073,7 +1087,7 @@ git commit -m "feat(trip-progress): the leftovers walk session: city, order once
   - `WalkDayView.init` gains `leftovers: LeftoverWalk? = nil`, `onCity: ((String) -> Void)? = nil` and `from: CLLocationCoordinate2D? = nil` (when set, `begin()` starts from it and does not fetch again); `WalkDayCard` gains `leftovers: LeftoverCard? = nil` and `onNext: ((LeftoverCity) -> Void)? = nil`; `WalkStopList` gains `note: (String) -> String? = { _ in nil }`.
 
 **Rules:**
-- **Opening.** `model.pickUp(city:)` sets `leftovers` only when there is a store, the reader is the owner and the switch is on. A route with `pickUp: true` waits for the switch before the first trip, as a fix link does (`progressWait`, at most 1 s, only when `!switchKnown()`), then calls `pickUp()` after the store is made; when it cannot open, the trip opens as any link does. `overviewLive.onPickUp` is `{ self.pickUp() }` under the same three conditions, else nil.
+- **Opening.** `model.pickUp(city:)` sets `leftovers` only when there is a store, the reader is the owner and the switch is on. `overviewLive.onPickUp` is `{ self.pickUp() }` under the same three conditions, else nil. (owner) Nothing else opens the walk: not a route, not the Home band.
 - **Resume.** In `load()`, once the store exists: `if let key = resumeLeftCity(tripID) { pickUp(city: key) }`. `LiveDayView.resumeWalk` is unchanged: it already finds no day for a `left:` id.
 - **The destination** is on `TripScreen`, once, for both tabs: `.navigationDestination(item: $model.leftovers) { LeftoversWalkView(store:, city: $0.city, fix: environment.leftoverFix) }`.
 - **`LeftoversWalkView`** holds one `LeftoverWalk` in `@State` and calls `open(city:)` in `.task` once.
@@ -1082,33 +1096,35 @@ git commit -m "feat(trip-progress): the leftovers walk session: city, order once
   - `.ready(day)`: `WalkDayView(day: day, ticks: walk.ticks, leftovers: walk, onCity: { key in Task { await walk.open(city: key) } }, from: walk.startFix).id(day.id)`, so another city is a new walk (`StopWalk.start` ends the one before).
   - `.ready` and `walk.isUnwalkable`: no `WalkDayView` (its card would offer a "Start walking" that does nothing). `LociEmptyState` titled `Done for now in {city}` with the existing line "Skipping N stops with no location" as its message, and under it the `N left in {city}` button when another city has leftovers. `accessibilityIdentifier("left-unwalkable")`.
 - **`WalkDayView` with `leftovers`:**
-  - (owner: Q4 — default: the city switcher is a capsule over the top of the map, built like `LiveDaySwitcher`, one button per city reading `Lisbon 4`, the walked city selected; drawn only when `leftovers.cities.count >= 2`. Option (b) is a toolbar `Menu`; option (c) puts it in the Stops sheet's header.) `accessibilityIdentifier("left-city-<key>")`.
+  - (my call) The city switcher is a capsule over the top of the map, built like `LiveDaySwitcher`, one button per city reading `Lisbon 4`, the walked city selected; drawn only when `leftovers.cities.count >= 2`. Not asked of the owner. `accessibilityIdentifier("left-city-<key>")`.
   - The card's chips slot shows the count `5 left` (`leftovers.leftCount`) in `lociCoordStyle(10)` in place of Fix my day chips.
   - `WalkStopList(walk:, note: { leftovers.isComeBack($0) ? TripProgressCopy.skippedLastTime : nil })`: the note replaces the empty status text of a row.
 - **`WalkDayCard` with `leftovers`:** the arrived card's second button reads `Not now` instead of `Skip`; the done card's title is `endTitle` (falling back to `Day walked`), and under it either a bordered button `3 left in Porto` calling `onNext`, or, with no `next` and a `stamp`, `TripStampLine(text: stamp)`.
 - **`LeftoverCard`:** `stamp` is `TripProgressText.stamp(trip, TripProgress(trip), …)?.text` only when that progress is `everyStop`; `endTitle` and `next` come from `walk.end(walkIsOver:)`.
-- (owner: Q5 — default: ticks in this walk happen as in every Walk, on arrival or from the Lock Screen, and stops with no position are left out under the existing "Skipping N stops with no location" line, so such a city ends `Done for now in …`. Option (b) adds Done and Not now swipe actions to the Stops sheet's rows on this walk, and lists unplaced leftovers there.)
+- (owner: keep as is) Ticks in this walk happen as in every Walk, on arrival or from the Lock Screen, and stops with no position are left out under the existing "Skipping N stops with no location" line, so such a city ends `Done for now in …`.
 
 - [ ] **Step 1: Write the failing tests**
 
 ```swift
 // TripScreenModelTests                                              Review Focus 1
-@Test func pickUpOpensTheWalkForTheOwnerWithTheSwitchOn() async {
-  await model(pickUp: true).load();  #expect(model.leftovers != nil);  #expect(model.overviewLive?.onPickUp != nil)
+@Test func theHeadersButtonOpensTheWalkForTheOwnerWithTheSwitchOn() async {
+  await model.load();  #expect(model.leftovers == nil, "loading opens no walk")
+  try #require(model.overviewLive?.onPickUp)()
+  #expect(model.leftovers != nil);  #expect(model.leftovers?.city == nil)
 }
-@Test func pickUpOpensNothingWithTheSwitchOffForAMemberOrWithNoDays() async {
-  for m in [model(pickUp: true, switchOn: false), memberModel(pickUp: true), noDaysModel(pickUp: true)] {
-    await m.load();  #expect(m.leftovers == nil);  #expect(m.overviewLive?.onPickUp == nil);  #expect(m.tab != nil)
+@Test func noButtonAndNoWalkWithTheSwitchOffForAMemberOrWithNoDays() async {
+  for m in [model(switchOn: false), memberModel(), noDaysModel()] {
+    await m.load();  m.pickUp()
+    #expect(m.leftovers == nil);  #expect(m.overviewLive?.onPickUp == nil);  #expect(m.tab != nil)
   }
 }
-@Test func aPickUpLinkWaitsForTheSwitchAtAColdLaunch() async {
-  // switchKnown false; the wait closure flips the switch on
-  await model.load();  #expect(waits == 1);  #expect(model.leftovers != nil)
+@Test func aCutOffLeftoversWalkIsNotBroughtBackWithTheSwitchOff() async {
+  // resumeLeftCity answers "porto"; switch off
+  await model(switchOn: false).load();  #expect(model.leftovers == nil)
 }
-@Test func aSwitchThatAnswersOffAfterTheWaitOpensTheTripPlainly() async { /* waits == 1, leftovers nil, tab set */ }
 @Test func aCutOffLeftoversWalkReopensOnItsCity() async {
   sessions.save(WalkSession(accountID: "u-1", tripID: trip.id, dayID: "left:porto", startedAt: now, touchedAt: now))
-  await model.load();  #expect(model.leftovers?.city == "porto")
+  await model.load();  #expect(model.leftovers?.city == "porto")       // through the resumeLeftCity seam
 }
 @Test func aCutOffDayWalkIsNotALeftoversWalk() {
   #expect(WalkResume.leftCity(toResumeIn: trip.id, walk: idleWalk, sessions: withDay("d1"), accountID: "u-1") == nil)
@@ -1284,12 +1300,12 @@ git commit -m "feat(trip-progress): the Finished stamp on shared trips and the r
 grep -rn "tripProgress\|progressOn" loci/loci --include="*.swift" | grep -v "^loci/loci/Core/Entitlements"
 ```
 
-Expected: every new surface (the card line, the band's Pick up, the header, `onPickUp` and the route's `pickUp`, the resume, Been here and its line, the stop note, the finish chips, the heal, the list refresh, the shared stamp, the recap line) reads the switch through one of these. A surface not on the list is a bug: gate it and add its "switch off" test to the task that owns it. The three always-on changes are the ones Global Constraints names.
+Expected: every new surface (the card line, the band's Pick up, the header, `onPickUp`, the resume, Been here and its line, the stop note, the finish chips, the heal, the list refresh, the shared stamp, the recap line) reads the switch through one of these. A surface not on the list is a bug: gate it and add its "switch off" test to the task that owns it. The three always-on changes are the ones Global Constraints names.
 
 - [ ] **Step 5: Audit positions.** `grep -rn "leftoverFix\|chooseCity\|orderPlan" loci/loci --include="*.swift"`: no result sits next to a `Logger`, `print` or `Analytics.capture`.
 - [ ] **Step 6: Write the owner's device checklist into the PR description** (not run by an agent; it needs the server switch on and a phone):
   1. Tick across two days, leave, reopen: the header reads `N of M seen · last walked …`; My trips and Saved show the line.
-  2. Pick up from the header and from Home: only open and skipped stops of one city, the skipped ones marked `skipped last time`; `Not now` on one sends nothing.
+  2. Home's band opens the trip on Overview and starts no walk; Pick up from the header there: only open and skipped stops of one city, the skipped ones marked `skipped last time`; `Not now` on one sends nothing.
   3. Airplane mode in the walk: Done on arrival is kept; back online it syncs, and the Day tab did not jump to another day.
   4. Lock Screen Done after killing the app: the stop is done on its own day.
   5. Finish the trip: one chip, then the stamp; `Earned here` opens Achievements.
@@ -1308,5 +1324,5 @@ git commit -m "docs(changelog): trip progress on iOS"
 ## Follow-up (not in this plan)
 
 - **The stamp on `/share` and `/j` equivalents** (`AppLink.shared(code:)`, `AppLink.tripInvite(code:)`): they wait for the same proto and server change the web's do (P4). `TripStampLine` takes only a text built from `finishedAt`, `everyStop` and `visits`, so they adopt it with no rework.
-- **`?view=left` links.** `AppLink` reads `view=overview` only (`AppRouter.swift:203-206`). Reading `view=left` into `AppRoute.trip(pickUp: true)` is two lines once the owner wants web links to open the walk on iOS.
+- **`?view=left` links.** `AppLink` reads `view=overview` only (`AppRouter.swift:203-206`). Not built: the owner's answer for the Home band is that only the header's button starts the walk, so a link that did would need its own decision.
 - **Old bookmarks** (`SavedItineraryView`, `SavedView.swift:294`) have no trip or stop ids and stay as they are until loci-connect-api #196.
