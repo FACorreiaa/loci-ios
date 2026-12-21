@@ -137,7 +137,7 @@ import Testing
     #expect(store.answers.dietaryNeeds == ["none"])
     await store.next()
     #expect(store.isDone)
-    #expect(service.updates.first?.dietaryNeeds == [])
+    #expect(service.updates.first?.dietaryNeeds.isEmpty == true)
     #expect(service.updates.first?.preferredVibes == ["romantic"])
     #expect(service.updates.first?.interestIds == ["int-hist"])
   }
