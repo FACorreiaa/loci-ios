@@ -150,6 +150,9 @@ import Observation
     // server has no trip progress.
     guard fresh != nil, environment.tripProgress() else { return }
     fresh = nil
+    // The trip has moved on since that answer: a day it calls done may have a
+    // new stop, and a stamp cannot be taken back.
+    if let server = store?.queue.server, server.version > trip.version { return }
     guard let points = await finishHeal.heal(trip) else { return }
     TickCelebration.finish(tripFinished: true, everyStop: false, points: points, tripTitle: trip.title, feedback: feedback)
     await store?.reload()
