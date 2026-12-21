@@ -637,6 +637,12 @@ extension TripScreenModelTests {
     return kept(Fixtures.trip([first, second]))
   }
 
+  /// As `TripScreen` does when it appears.
+  private func appear(_ model: TripScreenModel) async {
+    await model.load()
+    await model.loadProgress()
+  }
+
   @Test func aTickIsCelebratedWithTheSwitchAsItIsAtThatTick() async throws {
     let fakes = ProgressFakes()
     fakes.switchOn = false
@@ -696,7 +702,7 @@ extension TripScreenModelTests {
     trip.days[0].stops[0].status = .done
     let rig = await rig(trip, cached: trip, progress: fakes)
     await rig.loader.gate.hold()
-    let loading = Task { await rig.model.load() }
+    let loading = Task { await appear(rig.model) }
     await rig.loader.gate.arrived(1)
     let store = try #require(rig.model.store)
     await store.mark(stopID: "b", .done)
@@ -712,45 +718,66 @@ extension TripScreenModelTests {
   @Test func aTripReadFromTheServerAllDoneButUnstampedHealsOnce() async {
     let fakes = ProgressFakes()
     let rig = await rig(allDoneUnstamped, progress: fakes)
-    await rig.model.load()
+    await appear(rig.model)
     #expect(fakes.reads == 1)
     #expect(fakes.completeDayCalls == ["d1", "d2"])
     #expect(fakes.feedback.current?.label == TripProgressCopy.tripFinished)
     #expect(fakes.feedback.current?.points == 30)
     #expect(await rig.server.log == ["get"])
-    await rig.model.load()
+    await appear(rig.model)
     #expect(fakes.completeDayCalls.count == 2)
   }
 
   @Test func withNoCopyKeptOnlyAnAnsweredReadHeals() async {
     let answered = ProgressFakes()
     answered.keepsNoCopy = true
-    await rig(allDoneUnstamped, progress: answered).model.load()
+    await appear(await rig(allDoneUnstamped, progress: answered).model)
     #expect(answered.completeDayCalls.count == 2)
     let failed = ProgressFakes()
     failed.keepsNoCopy = true
-    await rig(allDoneUnstamped, answers: .failure(.network("offline")), progress: failed).model.load()
+    await appear(await rig(allDoneUnstamped, answers: .failure(.network("offline")), progress: failed).model)
     #expect(failed.reads == 0 && failed.completeDayCalls.isEmpty)
   }
 
   @Test func aStaleCopyAMemberAndTheSwitchOffHealNothing() async {
     let trip = allDoneUnstamped
     let stale = ProgressFakes()
-    await rig(trip, cached: trip, answers: .failure(.network("offline")), progress: stale).model.load()
+    await appear(await rig(trip, cached: trip, answers: .failure(.network("offline")), progress: stale).model)
     var shared = trip
     shared.owner = Loci_Social_PublicUser()
     let member = ProgressFakes()
-    await rig(shared, progress: member).model.load()
+    await appear(await rig(shared, progress: member).model)
     let off = ProgressFakes()
     off.switchOn = false
-    await rig(trip, progress: off).model.load()
+    await appear(await rig(trip, progress: off).model)
     for fakes in [stale, member, off] { #expect(fakes.reads == 0 && fakes.completeDayCalls.isEmpty) }
+  }
+
+  @Test func aScreenCoveredWhileItReadsPicksUpWhereItLeftOffUnlessTicked() async throws {
+    let fakes = ProgressFakes()
+    let rig = await rig(allDoneUnstamped, progress: fakes)
+    await rig.model.load()
+    #expect(fakes.reads == 0)
+    let covered = Task { await rig.model.loadProgress() }
+    covered.cancel()
+    await covered.value
+    #expect(fakes.completeDayCalls.isEmpty)
+    await appear(rig.model)
+    #expect(fakes.completeDayCalls == ["d1", "d2"])
+
+    // A stop reopened since the trip was read: that answer is not healed.
+    let ticked = ProgressFakes()
+    let other = await self.rig(allDoneUnstamped, progress: ticked)
+    await other.model.load()
+    await other.model.store?.mark(stopID: "a", .open)
+    await appear(other.model)
+    #expect(ticked.completeDayCalls.isEmpty)
   }
 
   @Test func aServerWithoutTripProgressIsNotAskedToHeal() async {
     let fakes = ProgressFakes()
     fakes.isUnimplemented = true
-    await rig(allDoneUnstamped, progress: fakes).model.load()
+    await appear(await rig(allDoneUnstamped, progress: fakes).model)
     #expect(fakes.reads == 1 && fakes.completeDayCalls.isEmpty)
   }
 

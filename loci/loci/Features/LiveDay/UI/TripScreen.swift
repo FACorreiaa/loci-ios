@@ -122,7 +122,10 @@ struct TripScreen: View {
         TripTabPicker(model: model) { show($0) }
       }
     }
-    .task { await model.load() }
+    .task {
+      await model.load()
+      await model.loadProgress()
+    }
     .onDisappear { Task { await model.left() } }
     // A card confirmed in Ask Loci changed the trip under this screen.
     .onChange(of: AskLociController.shared.changes) { Task { await model.store?.reload() } }
