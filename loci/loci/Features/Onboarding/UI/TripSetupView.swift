@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// The first-run questionnaire (web: routes/trip-setup.tsx): budget, pace,
-/// getting around, interests. Four screens, one profile, Skip on every one.
+/// getting around, interests, then food & feel (dietary needs and vibes, both
+/// optional). Five screens, one profile, Skip on every one.
 /// `onFinish` runs after a successful save or a skip, never after a failed save.
 ///
 /// Owns its store. A caller may pass one in (previews); otherwise the view
@@ -57,6 +58,14 @@ private struct TripSetupScreen: View {
           case .interests:
             question("What are you into?", subtitle: "Pick a few. You can change these later in Profile › Travel profiles.")
             interests
+          case .foodAndFeel:
+            question("Food & feel", subtitle: "Both optional. We'll plan meals and pick places around them.")
+            chipSection("Any dietary needs?") {
+              chips(TripSetup.dietaryOptions, selected: store.answers.dietaryNeeds, toggle: store.toggleDietary)
+            }
+            chipSection("What kind of places feel right?") {
+              chips(TripSetup.vibeOptions, selected: store.answers.vibes, toggle: store.toggleVibe)
+            }
           }
           if let error = store.error { saveError(error) }
         }
@@ -165,24 +174,46 @@ private struct TripSetupScreen: View {
       .accessibilityElement(children: .contain)
     case .loaded:
       FlowLayout(spacing: 8) {
-        ForEach(store.chips, id: \.self) { chip in
-          let on = store.answers.interests.contains(chip)
-          Button { store.toggle(chip) } label: {
-            Text(chip)
-              .font(.lociBody(15).weight(on ? .semibold : .regular))
-              .foregroundStyle(on ? Color.lociPaper : Color.lociInk)
-              .padding(.horizontal, 16)
-              .frame(minHeight: LociTheme.minTapTarget)
-              .background(on ? Color.lociForest : Color.lociCard, in: Capsule())
-              .overlay { Capsule().strokeBorder(on ? Color.clear : Color.lociBorder) }
-              .contentShape(Capsule())
-          }
-          .buttonStyle(.plain)
-          .accessibilityAddTraits(on ? .isSelected : [])
+        ForEach(store.chips, id: \.self) { label in
+          chip(label, on: store.answers.interests.contains(label)) { store.toggle(label) }
         }
       }
       .sensoryFeedback(.selection, trigger: store.answers.interests)
     }
+  }
+
+  private func chipSection(_ title: String, @ViewBuilder content: () -> some View) -> some View {
+    VStack(alignment: .leading, spacing: 10) {
+      Text(title).font(.lociHeadline(17)).foregroundStyle(Color.lociInk)
+        .accessibilityAddTraits(.isHeader)
+      content()
+    }
+    .padding(.top, 4)
+  }
+
+  /// Vocabulary chips: the label shows, the token is what gets stored.
+  private func chips(_ options: [FieldOption], selected: [String], toggle: @escaping (String) -> Void) -> some View {
+    FlowLayout(spacing: 8) {
+      ForEach(options, id: \.token) { option in
+        chip(option.label, on: selected.contains(option.token)) { toggle(option.token) }
+      }
+    }
+    .sensoryFeedback(.selection, trigger: selected)
+  }
+
+  private func chip(_ label: String, on: Bool, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      Text(label)
+        .font(.lociBody(15).weight(on ? .semibold : .regular))
+        .foregroundStyle(on ? Color.lociPaper : Color.lociInk)
+        .padding(.horizontal, 16)
+        .frame(minHeight: LociTheme.minTapTarget)
+        .background(on ? Color.lociForest : Color.lociCard, in: Capsule())
+        .overlay { Capsule().strokeBorder(on ? Color.clear : Color.lociBorder) }
+        .contentShape(Capsule())
+    }
+    .buttonStyle(.plain)
+    .accessibilityAddTraits(on ? .isSelected : [])
   }
 
   private func saveError(_ message: String) -> some View {

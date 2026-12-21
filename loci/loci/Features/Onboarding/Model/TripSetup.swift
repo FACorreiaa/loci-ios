@@ -1,10 +1,10 @@
 import Foundation
 import LociConnectProto
 
-/// The first-run profile wizard's rules (web: lib/trip-setup.ts): four
-/// questions fill in the default travel profile, sent as the server expects
-/// it — catalogue ids for interests, real pace and transport enums — and
-/// offered once, to a brand-new account.
+/// The first-run profile wizard's rules (web: lib/trip-setup.ts): five short
+/// steps fill in the default travel profile, sent as the server expects it —
+/// catalogue ids for interests, real pace and transport enums, vocabulary
+/// tokens for dietary needs and vibes — and offered once, to a brand-new account.
 ///
 /// Every account has a profile from its first second: the server's
 /// `AFTER INSERT ON users` trigger creates "Default". So the offer cannot wait
@@ -118,11 +118,61 @@ nonisolated enum TripSetup {
     "Architecture", "Photography", "Local Culture", "Adventure", "Relaxation", "Family",
   ]
 
+  // MARK: - Food & feel
+
+  /// Dietary needs and vibes are free text on the server (`TEXT[]`, migration
+  /// 0008) and reach the itinerary prompt verbatim (`getUserPreferencesPrompt`).
+  /// There is no catalogue RPC for them, so the chips use the tokens the
+  /// server's place-fact vocabulary already speaks (`placeintel/values.go`,
+  /// mirrored in `PlaceFactVocabulary`): the same words a scout files about a
+  /// place, so a stated need and a reported fact line up.
+  static let noDietaryNeeds = PlaceFactVocabulary.exclusiveToken
+
+  /// Vegetarian, vegan, gluten free, halal, kosher, then "No restrictions".
+  static let dietaryOptions: [FieldOption] = (PlaceFactVocabulary.vocabulary(for: .dietary)?.options ?? []).map {
+    $0.token == noDietaryNeeds ? FieldOption(token: $0.token, label: "No restrictions") : $0
+  }
+
+  /// The place vibes, minus "touristy": a word for reporting a place, not one
+  /// anybody asks for in a trip.
+  static let vibeOptions: [FieldOption] = (PlaceFactVocabulary.vocabulary(for: .vibe)?.options ?? []).filter {
+    $0.token != "touristy"
+  }
+
+  /// A tap on a dietary chip: "No restrictions" clears the rest, and any need clears it.
+  static func toggleDietary(_ token: String, in selection: [String]) -> [String] {
+    PlaceFactVocabulary.toggle(token, in: selection, field: .dietary)
+  }
+
+  /// A tap on a vibe chip. No cap: the question is optional and every pick is a hint.
+  static func toggleVibe(_ token: String, in selection: [String]) -> [String] {
+    selection.contains(token) ? selection.filter { $0 != token } : selection + [token]
+  }
+
+  /// What goes in `dietary_needs`. Unanswered keeps what is stored (update
+  /// replaces lists wholesale); "No restrictions" clears it, and is never sent
+  /// itself, since the prompt would read it as a diet called "none"; otherwise
+  /// the chosen tokens, in chip order, unknown ones dropped.
+  static func dietaryNeeds(_ chosen: [String], stored: [String]) -> [String] {
+    if chosen.contains(noDietaryNeeds) { return [] }
+    if chosen.isEmpty { return stored }
+    return dietaryOptions.map(\.token).filter { $0 != noDietaryNeeds && chosen.contains($0) }
+  }
+
+  /// What goes in `preferred_vibes`: the chosen tokens in chip order, or what is stored when none were picked.
+  static func vibes(_ chosen: [String], stored: [String]) -> [String] {
+    if chosen.isEmpty { return stored }
+    return vibeOptions.map(\.token).filter(chosen.contains)
+  }
+
   struct Answers: Equatable, Sendable {
     var budget: Int = Budget.balanced.rawValue
     var pace: Pace = .moderate
     var mobility: Mobility = .walking
     var interests: [String] = []
+    /// Dietary tokens, or just `noDietaryNeeds`; empty when the question was passed over.
+    var dietaryNeeds: [String] = []
+    var vibes: [String] = []
   }
 
   /// Catalogue ids for the chosen labels, in chip order; labels the catalogue lacks are dropped.
@@ -191,9 +241,10 @@ nonisolated enum TripSetup {
   }
 
   /// The answers applied onto `base` (the stored default profile's draft, so
-  /// vibes, dietary needs, tags and every section the wizard doesn't ask about
-  /// go back unchanged — update replaces lists wholesale), or onto a fresh
-  /// draft when creating. Main-actor, like the editor's draft type.
+  /// tags, every section the wizard doesn't ask about, and any dietary needs or
+  /// vibes it was not told go back unchanged — update replaces lists
+  /// wholesale), or onto a fresh draft when creating. Main-actor, like the
+  /// editor's draft type.
   @MainActor static func draft(
     _ answers: Answers,
     catalogue: [Interest],
@@ -208,6 +259,8 @@ nonisolated enum TripSetup {
     draft.preferredTransport = answers.mobility.proto
     draft.preferAccessible = answers.mobility == .wheelchair
     draft.interestIDs = Set(interestIDs(for: answers.interests, catalogue: catalogue))
+    draft.dietaryNeeds = dietaryNeeds(answers.dietaryNeeds, stored: base.dietaryNeeds)
+    draft.preferredVibes = vibes(answers.vibes, stored: base.preferredVibes)
     return draft
   }
 
