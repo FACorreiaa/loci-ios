@@ -7,7 +7,9 @@ import UserNotifications
 
 /// The "+10 · Visited Pantheon" chip, shown over the tabs for a moment when an
 /// action earns points, and "Achievement unlocked" after it. Points replace
-/// each other (only the newest shows); an unlock waits its turn.
+/// each other (only the newest shows); an unlock waits its turn. So does what
+/// comes while a finish ("Day 2 finished") shows, so a burst of ticks never
+/// covers it.
 @MainActor @Observable final class PointsFeedback {
   static let shared = PointsFeedback()
 
@@ -17,6 +19,8 @@ import UserNotifications
     let label: String
     /// An unlock's medallion symbol; nil for points.
     var symbol: String?
+    /// A finish: a later chip waits behind it rather than replacing it.
+    var holds = false
   }
 
   private(set) var current: Toast?
@@ -25,19 +29,19 @@ import UserNotifications
   /// Bumped when an award changes progress, so open progress views reload.
   private(set) var revision = 0
 
-  func show(points: Int, label: String) {
+  func show(points: Int, label: String, holds: Bool = false) {
     revision += 1
     guard points > 0 else { return }
-    present(Toast(points: points, label: label))
+    offer(Toast(points: points, label: label, holds: holds))
     // The chip leaves before VoiceOver would reach it, so it is read out now.
     AccessibilityNotification.Announcement(AttributedString(localized: "^[\(points) point](inflect: true): \(label)")).post()
   }
 
-  /// A chip that pays nothing ("Trip finished", "Day 2 finished"): it replaces
-  /// the one showing, as points do, and is read out now.
+  /// A finish that pays nothing ("Trip finished", "Day 2 finished"): it holds
+  /// like a finish that pays, and is read out now.
   func say(_ label: String) {
     revision += 1
-    present(Toast(points: 0, label: label, symbol: "flag.checkered"))
+    offer(Toast(points: 0, label: label, symbol: "flag.checkered", holds: true))
     AccessibilityNotification.Announcement(AttributedString(label)).post()
   }
 
@@ -55,6 +59,17 @@ import UserNotifications
   func dismiss() {
     current = nil
     if !queue.isEmpty { present(queue.removeFirst()) }
+  }
+
+  /// Shows the chip, unless a finish is showing: then it waits its turn, and a
+  /// plain points chip takes the place of one already waiting.
+  private func offer(_ toast: Toast) {
+    guard current?.holds == true else {
+      present(toast)
+      return
+    }
+    if !toast.holds { queue.removeAll { !$0.holds && $0.symbol == nil } }
+    queue.append(toast)
   }
 
   private func present(_ toast: Toast) {

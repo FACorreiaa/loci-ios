@@ -106,9 +106,10 @@ private final class ScriptedMarks: @unchecked Sendable {
     return response
   }
 
-  private func answer(tripFinished: Bool, points: Int32) -> TickAnswer {
+  private func answer(tripFinished: Bool = false, dayFinished: Bool = false, points: Int32) -> TickAnswer {
     let mark = StopMark(accountID: "me", tripID: "t1", dayID: "d1", stopID: "a", status: .done, markedAt: Date(timeIntervalSince1970: 1_800_000_000))
-    return TickAnswer(mark: mark, response: response(points: points, tripFinished: tripFinished), dayNumber: 1, tripTitle: "Lisbon")
+    let response = response(points: points, dayFinished: dayFinished, tripFinished: tripFinished)
+    return TickAnswer(mark: mark, response: response, dayNumber: 1, tripTitle: "Lisbon")
   }
 
   // MARK: A tick on any day
@@ -227,6 +228,55 @@ private final class ScriptedMarks: @unchecked Sendable {
     let quiet = PointsFeedback()
     TickCelebration.show(answer(tripFinished: true, points: 0), progressOn: false, feedback: quiet)
     #expect(quiet.current == nil)
+  }
+
+  // MARK: A burst of answers
+
+  @Test func aFinishIsNotCoveredByAPlainChipThatFollowsIt() {
+    let feedback = PointsFeedback()
+    TickCelebration.show(answer(dayFinished: true, points: 12), progressOn: true, feedback: feedback)
+    TickCelebration.show(answer(points: 10), progressOn: true, feedback: feedback)
+    #expect(feedback.current?.label == "Day 1 finished")
+    #expect(feedback.current?.points == 12)
+    // The plain chip waits its turn.
+    feedback.dismiss()
+    #expect(feedback.current?.label == "Stop done")
+    #expect(feedback.current?.points == 10)
+    feedback.dismiss()
+    #expect(feedback.current == nil)
+  }
+
+  @Test func plainChipsWaitingBehindAFinishReplaceEachOther() {
+    let feedback = PointsFeedback()
+    TickCelebration.show(answer(dayFinished: true, points: 0), progressOn: true, feedback: feedback)
+    TickCelebration.show(answer(points: 8), progressOn: true, feedback: feedback)
+    TickCelebration.show(answer(points: 10), progressOn: true, feedback: feedback)
+    #expect(feedback.current?.label == "Day 1 finished")
+    feedback.dismiss()
+    #expect(feedback.current?.points == 10)
+    feedback.dismiss()
+    #expect(feedback.current == nil)
+  }
+
+  @Test func aLaterFinishWaitsItsTurn() {
+    let feedback = PointsFeedback()
+    TickCelebration.show(answer(dayFinished: true, points: 12), progressOn: true, feedback: feedback)
+    TickCelebration.show(answer(tripFinished: true, points: 0), progressOn: true, feedback: feedback)
+    #expect(feedback.current?.label == "Day 1 finished")
+    feedback.dismiss()
+    #expect(feedback.current?.label == "Trip finished")
+    feedback.dismiss()
+    #expect(feedback.current == nil)
+  }
+
+  @Test func withTheSwitchOffTheNewestChipWinsAsBefore() {
+    let feedback = PointsFeedback()
+    TickCelebration.show(answer(dayFinished: true, points: 8), progressOn: false, feedback: feedback)
+    TickCelebration.show(answer(points: 10), progressOn: false, feedback: feedback)
+    #expect(feedback.current?.label == "Stop done")
+    #expect(feedback.current?.points == 10)
+    feedback.dismiss()
+    #expect(feedback.current == nil)
   }
 
   @Test func aFinishSaysOnlyTheTripsHalf() {

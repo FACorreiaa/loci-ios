@@ -18,6 +18,9 @@ nonisolated enum FinishToast {
   struct Chip: Equatable, Sendable {
     var label: String
     var points: Int
+
+    /// A finished day or trip, which a later chip in the same burst must not cover.
+    var isFinish: Bool { label != TripProgressCopy.stopDone }
   }
 
   /// First match wins. One answer that both finishes the trip and makes every
@@ -78,7 +81,7 @@ enum TickCelebration {
 
   private static func present(_ chip: FinishToast.Chip, on feedback: PointsFeedback) {
     if chip.points > 0 {
-      feedback.show(points: chip.points, label: chip.label)
+      feedback.show(points: chip.points, label: chip.label, holds: chip.isFinish)
     } else {
       feedback.say(chip.label)
     }
