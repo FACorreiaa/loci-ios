@@ -16,6 +16,9 @@ import Testing
     let server: FakeTripServer
     let marks: FakeMarks
     let progress: FakeProgress
+    /// GetTrip as the screen opens with it: answers when let.
+    let load: Gate
+    let cache: LocalCache
   }
 
   private func rig(_ trip: Loci_Trip_TripDraft, opensOn tab: TripScreenModel.Tab? = nil, account: String = "me") -> Rig {
@@ -24,8 +27,13 @@ import Testing
     let server = FakeTripServer(trip)
     let marks = FakeMarks()
     let progress = FakeProgress()
+    let load = Gate()
+    let cache = LocalCache(root: FileManager.default.temporaryDirectory.appending(path: "trip-screen-progress-\(UUID().uuidString)"))
     var environment = LiveDayEnvironment(
-      loadTrip: { _ in trip },
+      loadTrip: { _ in
+        await load.pass()
+        return trip
+      },
       client: server.client,
       marks: marks.client,
       cache: RouteLegCache(directions: directions.closure, pacing: .init(limit: 10_000)),
@@ -34,7 +42,7 @@ import Testing
       ledger: StopVisitLedger(defaults: suite),
       accountID: { account },
       location: .fixed(.denied, access: .denied),
-      tripCache: LocalCache(root: FileManager.default.temporaryDirectory.appending(path: "trip-screen-progress-\(UUID().uuidString)"))
+      tripCache: cache
     )
     environment.tripProgress = { true }
     environment.refreshLists = {}
@@ -46,7 +54,7 @@ import Testing
       highlights: TripEditHighlights(sleep: { try? await Task.sleep(for: $0) }),
       feedback: PointsFeedback()
     )
-    return Rig(model: model, server: server, marks: marks, progress: progress)
+    return Rig(model: model, server: server, marks: marks, progress: progress, load: load, cache: cache)
   }
 
   @Test func aTripOpenedFromTheBandLandsOnOverviewNotDayOne() async {
@@ -184,9 +192,17 @@ import Testing
 
   // MARK: The finish heal
 
-  @Test func aTripEditedWhileTheScreenWasCoveredIsNotHealedFromTheOlderAnswer() async throws {
-    // All seen, never stamped: the answer the heal would run on.
-    let rig = rig(Fixtures.trip([Fixtures.day("d1", [Fixtures.stop("a", status: .done)])]))
+  /// All seen, never stamped.
+  private func allDone(_ first: [String], _ second: [String] = []) -> Loci_Trip_TripDraft {
+    var trip = Fixtures.trip([Fixtures.day("d1", first.map { Fixtures.stop($0, status: .done) })])
+    if !second.isEmpty { trip.days.append(Fixtures.day("d2", second.map { Fixtures.stop($0, status: .done) }, number: 2)) }
+    trip.savedAt = .init(date: .now)
+    return trip
+  }
+
+  /// Another screen covers this one while it reads the progress; the trip
+  /// changes meanwhile and is read again; then the screen is back.
+  private func coverAndReturn(_ rig: Rig, while change: () async -> Void) async throws {
     await rig.model.load()
     await rig.progress.gate.hold()
     let covered = Task { await rig.model.loadProgress() }
@@ -194,17 +210,65 @@ import Testing
     covered.cancel()
     await rig.progress.gate.open()
     await covered.value
-
-    // A stop nobody has walked joins the day meanwhile.
-    await rig.server.editElsewhere { $0.days[0].stops.append(Fixtures.stop("b", north: 1)) }
-    let store = try #require(rig.model.store)
-    await store.reload()
-    #expect(store.queue.server.version == 2)
-
+    await change()
+    try await #require(rig.model.store).reload()
     await rig.model.load()
     await rig.model.loadProgress()
-    #expect(await rig.progress.completeDayCalls.isEmpty)
     #expect(await rig.progress.reads == 2, "progress is still read on return")
+  }
+
+  @Test func aDayReopenedElsewhereWhileTheScreenWasCoveredIsNotStamped() async throws {
+    // A tick moves no version.
+    let rig = rig(allDone(["a"]))
+    try await coverAndReturn(rig) { await rig.server.change { $0.days[0].stops[0].status = .open } }
+    #expect(await rig.progress.completeDayCalls.isEmpty)
+  }
+
+  @Test func aDayReopenedElsewhereHoldsBackTheOtherDaysToo() async throws {
+    // Nothing is stamped while a stop of the trip is open.
+    let rig = rig(allDone(["a"], ["b"]))
+    try await coverAndReturn(rig) { await rig.server.change { $0.days[0].stops[0].status = .open } }
+    #expect(await rig.progress.completeDayCalls.isEmpty)
+  }
+
+  @Test func aDayStampedElsewhereWhileTheScreenWasCoveredIsNotSentAgain() async throws {
+    let rig = rig(allDone(["a"], ["b"]))
+    try await coverAndReturn(rig) { await rig.server.change { $0.days[0].completedAt = .init(date: .now) } }
+    #expect(await rig.progress.completeDayCalls == ["d2:1"])
+  }
+
+  @Test func aTripEditedWhileTheScreenWasCoveredIsHealedAsItIsNow() async throws {
+    let rig = rig(allDone(["a", "b"]))
+    try await coverAndReturn(rig) { await rig.server.editElsewhere { $0 = TripOrder.removing("b", from: $0) } }
+    #expect(await rig.progress.completeDayCalls == ["d1:1"])
+
+    // A stop nobody has walked joined the day.
+    let grown = self.rig(allDone(["a"]))
+    try await coverAndReturn(grown) { await grown.server.editElsewhere { $0.days[0].stops.append(Fixtures.stop("b", north: 1)) } }
+    #expect(await grown.progress.completeDayCalls.isEmpty)
+  }
+
+  @Test func anAnswerOlderThanTheTripInHandHealsNothing() async throws {
+    var trip = allDone(["a"])
+    trip.days[0].stops += [Fixtures.stop("b", north: 1), Fixtures.stop("c", north: 2)]
+    let rig = rig(trip)
+    try await rig.cache.put(trip, kind: .trip, id: trip.id)
+    await rig.load.hold()
+    let loading = Task { await rig.model.load() }
+    await rig.load.arrived(1)
+
+    // An edit and then a tick, on the phone's copy: its last open stop is done here alone.
+    let store = try #require(rig.model.store)
+    store.remove(stopID: "c")
+    await store.leave()
+    await store.mark(stopID: "b", .done)
+    await rig.load.open()
+    await loading.value
+    #expect(store.queue.server.version == 2)
+    #expect(!TripProgress.unstampedDays(store.queue.server).isEmpty)
+
+    await rig.model.loadProgress()
+    #expect(await rig.progress.completeDayCalls.isEmpty)
   }
 }
 
@@ -218,7 +282,7 @@ private actor FakeProgress {
     TripProgressClient(
       get: { _ throws(TripRPCError) in try await self.read() },
       markSeen: { _, _ throws(TripRPCError) in Loci_Gamification_MarkSeenStopsResponse() },
-      completeDay: { _, day, _ throws(TripRPCError) in await self.stamp(day) }
+      completeDay: { _, day, done throws(TripRPCError) in await self.stamp("\(day):\(done)") }
     )
   }
 
@@ -230,6 +294,7 @@ private actor FakeProgress {
     return Loci_Gamification_GetTripProgressResponse()
   }
 
+  /// The day and how many of its stops are said to be done.
   private func stamp(_ day: String) -> Loci_Gamification_CompleteTripDayResponse {
     completeDayCalls.append(day)
     return Loci_Gamification_CompleteTripDayResponse()

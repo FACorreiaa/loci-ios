@@ -36,9 +36,10 @@ import Observation
   /// Overview tells the lists about its own edits.
   @ObservationIgnored private var isFromOverview = false
   @ObservationIgnored private var hasReadAfterTick = false
-  /// The trip as the server answered `load()`, until `loadProgress()` has used
-  /// it or a tick has made it old. Nil for a copy the server did not confirm.
-  @ObservationIgnored private var fresh: Trip?
+  /// The server's answer to `load()` was taken, and no tick has been answered
+  /// since: the store's server copy is the server's own word, and may be healed.
+  /// Spent once `loadProgress()` has used it.
+  @ObservationIgnored private var isFresh = false
   @ObservationIgnored private let environment: LiveDayEnvironment
   /// The day a link named, instead of the opening rule's. An empty one, or
   /// one spent travelling, starts on Overview like any other.
@@ -128,34 +129,44 @@ import Observation
       if let server = store?.queue.server, server.version > trip.version { await keep(server) }
       // A copy the server did not confirm: ticks are kept, reordering waits.
       store?.setOffline(loaded.staleSince != nil)
-      if loaded.staleSince == nil { fresh = trip }
+      isFresh = loaded.staleSince == nil && wasTaken(trip)
     } else {
-      fresh = try? await environment.loadTrip(tripID)
-      if let fresh { adopt(fresh) } else { tab = tab ?? .overview }
+      if let trip = try? await environment.loadTrip(tripID) {
+        adopt(trip)
+        isFresh = wasTaken(trip)
+      } else {
+        tab = tab ?? .overview
+      }
       store?.setOffline(environment.isOffline)
     }
     await countSuggestions()
   }
 
+  /// Whether the store took the server's answer. One older than the trip in hand
+  /// is refused, and that trip may have a tick written into it.
+  private func wasTaken(_ answer: Trip) -> Bool {
+    store.map { $0.queue.server.version <= answer.version } ?? true
+  }
+
   /// After every `load()` of a screen that shows progress: what the server knows
   /// of the owner's trip, then the stamps an old trip never got. It heals the
-  /// server's own answer, never the store's copy: a tick written into that one
-  /// looks "nothing open, not finished" until the finish is read.
+  /// newest trip the server gave, and only while no tick has been written into
+  /// that copy: one that has been looks "nothing open, not finished" until the
+  /// finish is read. (Offline, Overview may hand over a copy with another screen's
+  /// tick in it. The server took that tick, so what is sent is still true.)
   func loadProgress() async {
-    guard let trip = fresh, TripProgressGate.isOwner(trip), environment.tripProgress() else { return }
+    guard isFresh, let store, TripProgressGate.isOwner(store.queue.server), environment.tripProgress() else { return }
     await progress.load(isOwner: true)
-    // Another screen covered this one: the answer is kept for when it is back.
+    // Another screen covered this one: the rest waits for when it is back.
     guard !Task.isCancelled else { return }
-    // A tick may have made the answer old, and that call may have said the
+    // A tick may have been answered meanwhile, and that call may have said the
     // server has no trip progress.
-    guard fresh != nil, environment.tripProgress() else { return }
-    fresh = nil
-    // The trip has moved on since that answer: a day it calls done may have a
-    // new stop, and a stamp cannot be taken back.
-    if let server = store?.queue.server, server.version > trip.version { return }
+    guard isFresh, environment.tripProgress() else { return }
+    isFresh = false
+    let trip = store.queue.server
     guard let points = await finishHeal.heal(trip) else { return }
     TickCelebration.finish(tripFinished: true, everyStop: false, points: points, tripTitle: trip.title, feedback: feedback)
-    await store?.reload()
+    await store.reload()
   }
 
   /// A trip read from the server, here or in Overview. An older version than
@@ -253,7 +264,7 @@ import Observation
   /// finish, the trip. With the switch off nothing is read that was not before.
   private func noteTick(_ response: Loci_Gamification_MarkStopResponse, progressOn: Bool) {
     hasTicked = true
-    fresh = nil
+    isFresh = false
     progress.invalidate()
     guard progressOn, response.dayFinished || response.tripFinished || response.everyStop else { return }
     // The stamp is the server's. This read also says whether a draft was kept.
