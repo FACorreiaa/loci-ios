@@ -37,6 +37,8 @@ nonisolated struct LiveDayEnvironment: Sendable {
   var isOffline = false
   /// The trip Overview shows without the network. Design previews only.
   var overviewTrip: Trip?
+  /// Whether the server offers trip progress (the one switch: Entitlements.tripProgress).
+  var tripProgress: @MainActor @Sendable () -> Bool = { EntitlementsStore.shared.tripProgress }
 
   static let live = LiveDayEnvironment(
     loadTrip: { id in

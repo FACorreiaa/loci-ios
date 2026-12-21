@@ -19,12 +19,16 @@ import Observation
   /// whatever the cached copy says. Only a fresh answer, a sign-out or an
   /// account switch lifts it.
   private var held = false
+  /// The same for trip progress, so one feature's refusal never switches the other off.
+  private var progressHeld = false
   private var lastAttempt: Date?
 
   static let minRefreshInterval: TimeInterval = 300
 
   /// Fix my day is on only while the server says so and no refusal holds it off.
   var fixMyDay: Bool { current.fixMyDay && !held }
+  /// Trip progress is on only while the server says so and no refusal holds it off.
+  var tripProgress: Bool { current.tripProgress && !progressHeld }
 
   private let cache: LocalCache
   private let fetch: @Sendable () async throws -> Loci_Entitlement_V1_Entitlements
@@ -43,6 +47,11 @@ import Observation
   /// A fix answered Unimplemented: switch it off until the next fresh answer.
   func noteFixMyDayUnavailable() {
     held = true
+  }
+
+  /// A trip-progress call answered Unimplemented: switch it off until the next fresh answer.
+  func noteTripProgressUnavailable() {
+    progressHeld = true
   }
 
   /// Restore and foreground: at most one refresh per `minRefreshInterval` per user.
@@ -64,6 +73,7 @@ import Observation
       current = .free
       loaded = nil
       held = false
+      progressHeld = false
       hasAnswer = false
     }
     let fetch = fetch
@@ -81,7 +91,10 @@ import Observation
     ) { try await fetch() }
     guard self.userID == userID else { return }
     loaded = result
-    if case .fresh = result { held = false }
+    if case .fresh = result {
+      held = false
+      progressHeld = false
+    }
     if let value = result.value {
       current = Entitlements(value)
       hasAnswer = true
@@ -99,6 +112,7 @@ import Observation
     current = .free
     loaded = nil
     held = false
+    progressHeld = false
     hasAnswer = false
     lastAttempt = nil
   }
