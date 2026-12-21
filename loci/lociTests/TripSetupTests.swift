@@ -69,6 +69,79 @@ import Testing
     #expect(TripSetup.chips(catalogue: []).isEmpty)
   }
 
+  // MARK: - Food & feel
+
+  @Test func offersTheServersPlaceFactTokensNotFreeText() {
+    // placeintel/values.go: the words a scout files about a place, so a stated need and a reported fact match.
+    #expect(TripSetup.dietaryOptions.map(\.token) == ["vegetarian", "vegan", "gluten_free", "halal", "kosher", "none"])
+    #expect(TripSetup.dietaryOptions.last?.label == "No restrictions")
+    #expect(TripSetup.vibeOptions.map(\.token) == ["cosy", "lively", "romantic", "local", "quiet", "work_friendly", "outdoorsy"])
+  }
+
+  @Test func noRestrictionsStandsAlone() {
+    #expect(TripSetup.toggleDietary("none", in: ["vegan", "halal"]) == ["none"])
+    #expect(TripSetup.toggleDietary("vegan", in: ["none"]) == ["vegan"])
+    #expect(TripSetup.toggleDietary("vegan", in: ["vegan", "halal"]) == ["halal"])
+    #expect(TripSetup.toggleVibe("cosy", in: ["local"]) == ["local", "cosy"])
+    #expect(TripSetup.toggleVibe("cosy", in: ["local", "cosy"]) == ["local"])
+  }
+
+  @Test func sendsChosenDietaryNeedsAndVibesAsTokensInChipOrder() {
+    var answers = self.answers
+    answers.dietaryNeeds = ["gluten_free", "vegetarian", "paleo"]
+    answers.vibes = ["quiet", "cosy"]
+    let request = TripSetup.draft(answers, catalogue: catalogue, base: TravelProfileDraft(PreviewTripSetupService.serverDefault))
+      .updateRequest(id: "p-default")
+    #expect(request.dietaryNeeds == ["vegetarian", "gluten_free"])
+    #expect(request.preferredVibes == ["cosy", "quiet"])
+
+    let created = TripSetup.draft(answers, catalogue: catalogue).createRequest()
+    #expect(created.dietaryNeeds == ["vegetarian", "gluten_free"])
+    #expect(created.preferredVibes == ["cosy", "quiet"])
+  }
+
+  @Test func noRestrictionsClearsTheStoredNeedsAndIsNeverSentItself() {
+    var stored = PreviewTripSetupService.serverDefault
+    stored.dietaryNeeds = ["vegan"]
+    var answers = self.answers
+    answers.dietaryNeeds = ["none"]
+    let request = TripSetup.draft(answers, catalogue: catalogue, base: TravelProfileDraft(stored)).updateRequest(id: "p-default")
+    #expect(request.dietaryNeeds.isEmpty)
+    #expect(TripSetup.draft(answers, catalogue: catalogue).createRequest().dietaryNeeds.isEmpty)
+  }
+
+  @Test func passingFoodAndFeelOverKeepsWhatIsStoredSinceUpdateReplacesLists() {
+    var stored = PreviewTripSetupService.serverDefault
+    stored.dietaryNeeds = ["halal"]
+    stored.preferredVibes = ["lively"]
+    let request = TripSetup.draft(answers, catalogue: catalogue, base: TravelProfileDraft(stored)).updateRequest(id: "p-default")
+    #expect(request.dietaryNeeds == ["halal"])
+    #expect(request.preferredVibes == ["lively"])
+    // The rest of the update still lands.
+    #expect(request.budgetLevel == 3)
+    #expect(request.interestIds == ["int-hist"])
+  }
+
+  @Test func foodAndFeelIsTheOptionalLastStepAndItsAnswersReachTheUpdate() async {
+    let service = RecordingTripSetupService()
+    let store = TripSetupStore(service: service)
+    await store.load()
+    store.answers = answers
+    for _ in 0..<4 { await store.next() }
+    #expect(store.step == .foodAndFeel)
+    #expect(store.isLast)
+    #expect(store.canContinue)
+    store.toggleDietary("vegan")
+    store.toggleDietary("none")
+    store.toggleVibe("romantic")
+    #expect(store.answers.dietaryNeeds == ["none"])
+    await store.next()
+    #expect(store.isDone)
+    #expect(service.updates.first?.dietaryNeeds.isEmpty == true)
+    #expect(service.updates.first?.preferredVibes == ["romantic"])
+    #expect(service.updates.first?.interestIds == ["int-hist"])
+  }
+
   // MARK: - Save
 
   @Test func updatesTheServerCreatedDefaultInsteadOfAddingADuplicate() {

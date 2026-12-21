@@ -110,8 +110,10 @@ enum DesignPreview: String {
   case globe
   /// Where you've been with nothing recorded (backfilled, so "No travels recorded yet").
   case globeEmpty
-  /// The first-run profile wizard on its last step, three interests picked.
+  /// The first-run profile wizard on its interests step, three interests picked.
   case tripSetup
+  /// The wizard's last step, Food & feel: Vegetarian and Gluten free, Cosy and Local picked.
+  case tripSetupFoodAndFeel
   /// Weekend compare after Porto → Évora or Beja came back: Loci's pick, two columns.
   case compare
   /// Typical gastronomy of Porto: overview, filter chips, four dishes.
@@ -284,6 +286,7 @@ enum DesignPreview: String {
     case .yearRecap: NavigationStack { RecapScreen(source: .year(2026), service: PreviewRecapService()) }
     case .sharedYearRecap: NavigationStack { RecapScreen(source: .shared(code: "preview"), service: PreviewRecapService(sharesYear: true)) }
     case .tripSetup: TripSetupPreview()
+    case .tripSetupFoodAndFeel: TripSetupPreview(step: .foodAndFeel)
     case .compare: NavigationStack { CompareView(preview: .previewPorto, origin: "Porto", candidates: ["Évora", "Beja"]) }
     case .gastronomy: NavigationStack { GastronomyView(store: GastronomyStore(service: PreviewGastronomyService()), city: "Porto") }
     case .walkDay: NavigationStack { WalkDayView(day: .previewBaixa, ticks: WalkDay.previewTicks) }

@@ -2,13 +2,13 @@ import Foundation
 import LociConnectProto
 import Observation
 
-/// The wizard's state: four steps, the answers, the catalogue the interest
+/// The wizard's state: five steps, the answers, the catalogue the interest
 /// chips come from, and the one write at the end. A failed save is said out
 /// loud with Try again and Skip; nothing pretends it worked, and the cover
 /// closes only on success or a skip.
 @MainActor @Observable final class TripSetupStore {
   enum Step: Int, CaseIterable {
-    case budget, pace, mobility, interests
+    case budget, pace, mobility, interests, foodAndFeel
 
     /// The analytics name, and web's step label in lower case.
     var name: String {
@@ -17,6 +17,7 @@ import Observation
       case .pace: "pace"
       case .mobility: "getting_around"
       case .interests: "interests"
+      case .foodAndFeel: "food_and_feel"
       }
     }
   }
@@ -47,7 +48,8 @@ import Observation
   var chips: [String] { TripSetup.chips(catalogue: catalogue) }
   var isLast: Bool { step == Step.allCases.last }
   /// Interests are required only when there is a catalogue to pick from; a
-  /// failed load must not trap the user on the last step (web: canNext).
+  /// failed load must not trap the user there (web: canNext). Food & feel is
+  /// optional: passing it over sends nothing new.
   var canContinue: Bool { step != .interests || !answers.interests.isEmpty || chips.isEmpty }
   var progress: Double { Double(step.rawValue + 1) / Double(Step.allCases.count) }
 
@@ -66,6 +68,14 @@ import Observation
     } else {
       answers.interests.append(interest)
     }
+  }
+
+  func toggleDietary(_ token: String) {
+    answers.dietaryNeeds = TripSetup.toggleDietary(token, in: answers.dietaryNeeds)
+  }
+
+  func toggleVibe(_ token: String) {
+    answers.vibes = TripSetup.toggleVibe(token, in: answers.vibes)
   }
 
   func back() {
