@@ -289,6 +289,30 @@ import Observation
     if let count = await environment.suggestions(trip.id) { suggestions = count }
   }
 
+  // MARK: Overview
+
+  /// What Overview takes from the Day's store. Nil while there is none.
+  var overviewLive: TripOverviewLive? {
+    guard let store else { return nil }
+    let environment = environment
+    return TripOverviewLive(
+      trip: { store.trip },
+      reload: { [weak self] in
+        self?.hasTicked = true
+        await store.reload()
+      },
+      status: { store.status(ofStop: $0) },
+      ticks: { day in
+        let account = environment.accountID()
+        guard store.canEdit, !account.isEmpty, day.tripID == store.trip.id, let dayID = day.tripDayID else { return nil }
+        return WalkTicks(store: store, dayID: dayID, accountID: account)
+      },
+      markAnywhere: { await store.markAnywhere(stopID: $0, $1) },
+      progressOn: { environment.tripProgress() },
+      progress: progress
+    )
+  }
+
   // MARK: Day and Overview
 
   /// The chips took the link: it is spent. A new mount of the chips (another

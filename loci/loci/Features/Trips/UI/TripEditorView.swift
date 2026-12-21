@@ -63,6 +63,8 @@ struct TripEditorView: View {
   private let expandsPreferences: Bool
   /// Every trip the server returns here, for the Day beside this page.
   private let onTrip: (Loci_Trip_TripDraft) -> Void
+  /// The Day beside this page: its ticks, and the walk's. Nil in previews.
+  private let live: TripOverviewLive?
 
   init(
     tripID: String,
@@ -71,32 +73,17 @@ struct TripEditorView: View {
     isOffline: Bool = false,
     expandsPreferences: Bool = false,
     swapStopID: String? = nil,
+    live: TripOverviewLive? = nil,
     onTrip: @escaping (Loci_Trip_TripDraft) -> Void = { _ in }
   ) {
     self.onTrip = onTrip
+    self.live = live
     _swapStopID = State(initialValue: swapStopID)
     self.tripID = tripID
     self.isOffline = isOffline
     self.expandsPreferences = expandsPreferences
     _trip = State(initialValue: trip)
     _checklist = State(initialValue: checklist ?? TripChecklistStore(tripID: tripID))
-  }
-
-  enum PendingDraft {
-    case rename(String)
-    case note(String, String)
-  }
-
-  enum PickerTarget: Identifiable {
-    case add(dayID: String)
-    case replace(stopID: String)
-
-    var id: String {
-      switch self {
-      case .add(let dayID): "add-\(dayID)"
-      case .replace(let stopID): "replace-\(stopID)"
-      }
-    }
   }
 
   var body: some View {
@@ -244,7 +231,7 @@ struct TripEditorView: View {
     } message: {
       Text("Your last change wasn't saved. Reload to see the latest version, then try again.")
     }
-    .navigationDestination(item: $walkingDay) { WalkDayView(day: $0) }
+    .navigationDestination(item: $walkingDay) { WalkDayView(day: $0, ticks: live?.ticks($0)) }
     .sheet(item: $picking) { target in
       PlacePicker(cityName: trip?.cityName ?? "") { poi in
         enqueue {

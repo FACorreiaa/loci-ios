@@ -135,7 +135,9 @@ struct TripScreen: View {
     if let trip = environment.overviewTrip {
       TripEditorView(tripID: model.tripID, trip: model.store?.trip ?? trip, checklist: .preview(tripID: model.tripID), isOffline: true)
     } else {
-      TripEditorView(tripID: model.tripID, trip: model.store?.queue.server, swapStopID: model.swapStopID) { model.adoptFromOverview($0) }
+      TripEditorView(
+        tripID: model.tripID, trip: model.store?.queue.server, swapStopID: model.swapStopID, live: model.overviewLive
+      ) { model.adoptFromOverview($0) }
     }
   }
 

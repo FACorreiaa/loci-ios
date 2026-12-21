@@ -17,7 +17,7 @@ import Testing
     let progress: FakeProgress
   }
 
-  private func rig(_ trip: Loci_Trip_TripDraft, opensOn tab: TripScreenModel.Tab? = nil) -> Rig {
+  private func rig(_ trip: Loci_Trip_TripDraft, opensOn tab: TripScreenModel.Tab? = nil, account: String = "me") -> Rig {
     let suite = UserDefaults(suiteName: "trip-screen-progress-\(UUID().uuidString)") ?? .standard
     let directions = FakeDirections()
     let server = FakeTripServer(trip)
@@ -31,7 +31,7 @@ import Testing
       preferences: OriginStore(defaults: suite),
       outbox: StopMarkOutbox(defaults: suite),
       ledger: StopVisitLedger(defaults: suite),
-      accountID: { "me" },
+      accountID: { account },
       location: .fixed(.denied, access: .denied),
       tripCache: LocalCache(root: FileManager.default.temporaryDirectory.appending(path: "trip-screen-progress-\(UUID().uuidString)"))
     )
@@ -60,6 +60,85 @@ import Testing
 
     #expect(model.tab == .overview)
     #expect(model.store != nil, "the Day is still one tab away")
+  }
+
+  // MARK: What Overview takes from the Day
+
+  /// Two days, kept already so a first tick does not read the trip back.
+  private var twoDays: Loci_Trip_TripDraft {
+    var trip = Fixtures.trip([
+      Fixtures.day("d1", [Fixtures.stop("a"), Fixtures.stop("b", north: 1)]),
+      Fixtures.day("d2", [Fixtures.stop("c", north: 2)], number: 2),
+    ])
+    trip.savedAt = .init(date: .now)
+    return trip
+  }
+
+  @Test func overviewsWalkGetsTheDayScreensTicks() async throws {
+    let trip = twoDays
+    let rig = rig(trip, opensOn: .overview)
+    #expect(rig.model.overviewLive == nil, "no trip yet, so nothing to tick")
+    await rig.model.load()
+    let live = try #require(rig.model.overviewLive)
+    let ticks = try #require(live.ticks(WalkDay.from(trip: trip, day: trip.days[0])))
+    #expect(ticks.tripID == trip.id)
+    #expect(ticks.dayID == "d1")
+    #expect(ticks.accountID == "me")
+    await ticks.mark("b", .done)
+    #expect(await rig.marks.sent.last?.stopID == "b")
+    #expect(await rig.marks.sent.last?.dayID == "d1")
+    // One store: Overview and the Day show the walk's tick.
+    #expect(live.status("b") == .done)
+    #expect(rig.model.store?.stops.first { $0.id == "b" }?.status == .done)
+    #expect(live.trip().id == trip.id)
+    #expect(live.trip().days[0].stops[1].status == .done)
+  }
+
+  @Test func aTickFromOverviewOnAnotherDayLeavesTheDayShown() async throws {
+    let rig = rig(twoDays, opensOn: .overview)
+    await rig.model.load()
+    let live = try #require(rig.model.overviewLive)
+    await live.markAnywhere("c", .done)
+    #expect(await rig.marks.sent.last?.dayID == "d2")
+    #expect(live.status("c") == .done)
+    #expect(rig.model.store?.dayID == "d1")
+  }
+
+  @Test func reloadingFromOverviewReadsThroughTheStoreAndMarksTheListsStale() async throws {
+    let rig = rig(twoDays, opensOn: .overview)
+    await rig.model.load()
+    #expect(!rig.model.hasTicked)
+    await rig.server.change { $0.days[0].stops[0].status = .done }
+    let live = try #require(rig.model.overviewLive)
+    await live.reload()
+    #expect(await rig.server.log == ["get"])
+    #expect(live.status("a") == .done)
+    #expect(rig.model.hasTicked)
+  }
+
+  @Test func noTicksForAMemberASignedOutPhoneOrAnotherTripsDay() async throws {
+    let trip = twoDays
+    let day = WalkDay.from(trip: trip, day: trip.days[0])
+
+    var shared = trip
+    shared.owner.id = "someone-else"
+    let member = rig(shared)
+    await member.model.load()
+    #expect(try #require(member.model.overviewLive).ticks(day) == nil)
+
+    let signedOut = rig(trip, account: "")
+    await signedOut.model.load()
+    #expect(try #require(signedOut.model.overviewLive).ticks(day) == nil)
+
+    let mine = rig(trip)
+    await mine.model.load()
+    let live = try #require(mine.model.overviewLive)
+    var other = trip
+    other.id = "t2"
+    #expect(live.ticks(WalkDay.from(trip: other, day: other.days[0])) == nil)
+    // A walk over what is left is on no one day.
+    #expect(live.ticks(WalkDay.leftovers(trip: trip, city: "lisbon", order: ["a"])) == nil)
+    #expect(live.ticks(day) != nil)
   }
 
   // MARK: The finish heal
