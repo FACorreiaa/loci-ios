@@ -1,6 +1,7 @@
 import Connect
 import Foundation
 import LociConnectProto
+import SwiftProtobuf
 import Testing
 
 @testable import loci
@@ -19,6 +20,16 @@ struct StopMarkAPITests {
     reopened.status = .open
     #expect(StopMarkAPI.request(for: reopened).status == .open)
     #expect(!StopMarkAPI.request(for: reopened).timezone.isEmpty)
+  }
+
+  @Test func everyTickCarriesTheTimeItWasMade() {
+    let made = Date(timeIntervalSince1970: 1_800_000_000)
+    for status in [LiveStopStatus.done, .skipped, .open] {
+      let mark = StopMark(accountID: "me", tripID: "t1", dayID: "d1", stopID: "s1", status: status, markedAt: made)
+      let request = StopMarkAPI.request(for: mark, timezone: "UTC")
+      #expect(request.hasMarkedAt)
+      #expect(request.markedAt.date == made)
+    }
   }
 
   @Test func noNetworkIsKeptAndTheServersNoIsRefused() {

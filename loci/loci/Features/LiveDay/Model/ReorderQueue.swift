@@ -208,13 +208,15 @@ nonisolated enum ReorderReplay {
   }
 
   /// A tick the server took. It answers with no trip, so the copy in hand is
-  /// told here; what is drawn from that copy offline then shows it.
+  /// told here; what is drawn from that copy offline then shows it. A real tick,
+  /// whatever its status, is no longer one seen before the trip.
   func noteStatus(_ status: LiveStopStatus, stopID: String, at date: Date) {
     guard let day = server.days.firstIndex(where: { $0.stops.contains { $0.id == stopID } }),
       let index = server.days[day].stops.firstIndex(where: { $0.id == stopID })
     else { return }
     var next = server
     next.days[day].stops[index].status = status.proto
+    next.days[day].stops[index].fromHistory = false
     if status == .open {
       next.days[day].stops[index].clearStatusAt()
     } else {

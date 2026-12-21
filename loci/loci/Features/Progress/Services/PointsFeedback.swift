@@ -33,6 +33,14 @@ import UserNotifications
     AccessibilityNotification.Announcement(AttributedString(localized: "^[\(points) point](inflect: true): \(label)")).post()
   }
 
+  /// A chip that pays nothing ("Trip finished", "Day 2 finished"): it replaces
+  /// the one showing, as points do, and is read out now.
+  func say(_ label: String) {
+    revision += 1
+    present(Toast(points: 0, label: label, symbol: "flag.checkered"))
+    AccessibilityNotification.Announcement(AttributedString(label)).post()
+  }
+
   /// The best of what an action unlocked, as the server's push picks it: one
   /// chip, "(+2 more)" for the rest, after any points chip showing.
   func unlocked(_ achievements: [Loci_Achievement_Achievement]) {

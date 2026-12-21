@@ -472,7 +472,8 @@ private struct LiveDayLifecycle: ViewModifier {
   }
 }
 
-/// What a tick, a drop and a save that did not stick feel and sound like.
+/// What a tick, a drop and a save that did not stick feel and sound like. A
+/// tick's chip is the store's (`celebrate`), so it is said under a walk too.
 private struct LiveDayFeedback: ViewModifier {
   let store: LiveDayStore
   let selectedID: String?
@@ -482,7 +483,6 @@ private struct LiveDayFeedback: ViewModifier {
     let order = store.stops.map(\.id)
     let done = store.stops.filter { $0.status == .done }.count
     content
-      .onChange(of: store.lastMark) { _, answer in celebrate(answer) }
       .onChange(of: store.notice) { _, notice in
         if let notice { AccessibilityNotification.Announcement(notice).post() }
       }
@@ -490,14 +490,5 @@ private struct LiveDayFeedback: ViewModifier {
       .sensoryFeedback(.selection, trigger: detent)
       .sensoryFeedback(.impact(weight: .light), trigger: order)
       .sensoryFeedback(.success, trigger: done) { old, new in new > old }
-  }
-
-  /// Points and badges for a tick, shown the way the rest of the app shows them.
-  private func celebrate(_ answer: Loci_Gamification_MarkStopResponse?) {
-    guard let answer else { return }
-    if answer.pointsAwarded > 0 {
-      PointsFeedback.shared.show(points: Int(answer.pointsAwarded), label: String(localized: "Stop done"))
-    }
-    PointsFeedback.shared.unlocked(answer.unlocked)
   }
 }
