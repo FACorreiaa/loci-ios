@@ -234,13 +234,13 @@ import Testing
   @Test func aDayStampedElsewhereWhileTheScreenWasCoveredIsNotSentAgain() async throws {
     let rig = rig(allDone(["a"], ["b"]))
     try await coverAndReturn(rig) { await rig.server.change { $0.days[0].completedAt = .init(date: .now) } }
-    #expect(await rig.progress.completeDayCalls == ["d2:1"])
+    #expect(await rig.progress.completeDayCalls == ["d2"])
   }
 
   @Test func aTripEditedWhileTheScreenWasCoveredIsHealedAsItIsNow() async throws {
     let rig = rig(allDone(["a", "b"]))
     try await coverAndReturn(rig) { await rig.server.editElsewhere { $0 = TripOrder.removing("b", from: $0) } }
-    #expect(await rig.progress.completeDayCalls == ["d1:1"])
+    #expect(await rig.progress.completeDayCalls == ["d1"])
 
     // A stop nobody has walked joined the day.
     let grown = self.rig(allDone(["a"]))
@@ -302,7 +302,7 @@ private actor FakeProgress {
     TripProgressClient(
       get: { _ throws(TripRPCError) in try await self.read() },
       markSeen: { _, _ throws(TripRPCError) in Loci_Gamification_MarkSeenStopsResponse() },
-      completeDay: { _, day, done throws(TripRPCError) in await self.stamp("\(day):\(done)") }
+      completeDay: { _, day throws(TripRPCError) in await self.stamp(day) }
     )
   }
 
@@ -314,7 +314,6 @@ private actor FakeProgress {
     return Loci_Gamification_GetTripProgressResponse()
   }
 
-  /// The day and how many of its stops are said to be done.
   private func stamp(_ day: String) -> Loci_Gamification_CompleteTripDayResponse {
     completeDayCalls.append(day)
     return Loci_Gamification_CompleteTripDayResponse()

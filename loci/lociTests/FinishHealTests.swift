@@ -9,17 +9,17 @@ import Testing
 /// CompleteTripDay as the heal calls it: logged, failing where told, and the
 /// trip finished by the day named.
 @MainActor private final class DayStamps {
-  var calls: [(dayID: String, stopsDone: Int)] = []
+  var calls: [String] = []
   var failsOn: String?
   var finishesOn = "d2"
   var points: Int32 = 30
 
-  var completeDay: @Sendable (String, String, Int) async throws(TripRPCError) -> Loci_Gamification_CompleteTripDayResponse {
-    { _, day, done throws(TripRPCError) in try await self.answer(day, done) }
+  var completeDay: @Sendable (String, String) async throws(TripRPCError) -> Loci_Gamification_CompleteTripDayResponse {
+    { _, day throws(TripRPCError) in try await self.answer(day) }
   }
 
-  private func answer(_ day: String, _ done: Int) throws(TripRPCError) -> Loci_Gamification_CompleteTripDayResponse {
-    calls.append((day, done))
+  private func answer(_ day: String) throws(TripRPCError) -> Loci_Gamification_CompleteTripDayResponse {
+    calls.append(day)
     if day == failsOn { throw TripRPCError(code: .unavailable, message: "offline") }
     var response = Loci_Gamification_CompleteTripDayResponse()
     response.tripCompleted = day == finishesOn
@@ -49,10 +49,18 @@ import Testing
     let stamps = DayStamps()
     let heal = FinishHeal(completeDay: stamps.completeDay)
     #expect(await heal.heal(doneAndSkippedNoStamps) == 30)
-    #expect(stamps.calls.map(\.dayID) == ["d1", "d2"])
-    #expect(stamps.calls.map(\.stopsDone) == [1, 1])
+    #expect(stamps.calls == ["d1", "d2"])
     #expect(await heal.heal(doneAndSkippedNoStamps) == nil)
     #expect(stamps.calls.count == 2)
+  }
+
+  /// The server's marks decide whether the day is finished, not this phone's count.
+  @Test func theRequestCountsNoStops() {
+    let request = TripProgressClient.completeDayRequest(tripID: "t1", dayID: "d1", timezone: "Europe/Lisbon")
+    #expect(request.tripID == "t1")
+    #expect(request.dayID == "d1")
+    #expect(request.stopsDone == 0)
+    #expect(request.timezone == "Europe/Lisbon")
   }
 
   @Test func aFinishThatPaysNothingIsStillAFinish() async {
@@ -75,7 +83,7 @@ import Testing
     var stamped = doneAndSkippedNoStamps
     stamped.days[0].completedAt = .init(date: .now)
     #expect(await FinishHeal(completeDay: stamps.completeDay).heal(stamped) == 30)
-    #expect(stamps.calls.map(\.dayID) == ["d2"])
+    #expect(stamps.calls == ["d2"])
     var finished = doneAndSkippedNoStamps
     finished.finishedAt = .init(date: .now)
     #expect(await FinishHeal(completeDay: stamps.completeDay).heal(finished) == nil)
@@ -87,7 +95,7 @@ import Testing
     stamps.failsOn = "d1"
     let heal = FinishHeal(completeDay: stamps.completeDay)
     #expect(await heal.heal(doneAndSkippedNoStamps) == nil)
-    #expect(stamps.calls.map(\.dayID) == ["d1"])
+    #expect(stamps.calls == ["d1"])
     // Used: a failed run is not tried again on this screen.
     #expect(await heal.heal(doneAndSkippedNoStamps) == nil)
     #expect(stamps.calls.count == 1)

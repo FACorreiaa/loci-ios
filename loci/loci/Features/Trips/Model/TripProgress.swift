@@ -53,13 +53,11 @@ nonisolated struct TripProgress: Equatable, Sendable {
 
   /// Days to stamp: nothing is open, the trip is not finished and the day has
   /// stops and no `completedAt`. Reads the server's marks only.
-  static func unstampedDays(_ trip: Loci_Trip_TripDraft) -> [(dayID: String, stopsDone: Int)] {
+  static func unstampedDays(_ trip: Loci_Trip_TripDraft) -> [String] {
     guard !trip.hasFinishedAt else { return [] }
     let stops = trip.days.flatMap(\.stops)
     guard !stops.isEmpty, !stops.contains(where: { LiveStopStatus($0.status) == .open }) else { return [] }
-    return trip.days
-      .filter { !$0.stops.isEmpty && !$0.hasCompletedAt }
-      .map { day in (dayID: day.id, stopsDone: day.stops.filter { LiveStopStatus($0.status) == .done }.count) }
+    return trip.days.filter { !$0.stops.isEmpty && !$0.hasCompletedAt }.map(\.id)
   }
 
   static func dayID(ofStop stopID: String, in trip: Loci_Trip_TripDraft) -> String? {

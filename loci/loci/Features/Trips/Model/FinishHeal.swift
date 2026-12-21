@@ -6,7 +6,7 @@ import LociConnectProto
 /// tick written into the copy in hand looks the same and must not be healed.
 @MainActor final class FinishHeal {
   typealias CompleteDay =
-    @Sendable (_ tripID: String, _ dayID: String, _ stopsDone: Int) async throws(TripRPCError) -> Loci_Gamification_CompleteTripDayResponse
+    @Sendable (_ tripID: String, _ dayID: String) async throws(TripRPCError) -> Loci_Gamification_CompleteTripDayResponse
 
   private let completeDay: CompleteDay
   private var isUsed = false
@@ -24,8 +24,8 @@ import LociConnectProto
     guard !days.isEmpty else { return nil }
     isUsed = true
     var points: Int?
-    for day in days {
-      guard let answer = try? await completeDay(trip.id, day.dayID, day.stopsDone) else { break }
+    for dayID in days {
+      guard let answer = try? await completeDay(trip.id, dayID) else { break }
       if answer.tripCompleted { points = Int(answer.pointsAwarded) }
     }
     return points

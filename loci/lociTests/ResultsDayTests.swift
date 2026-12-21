@@ -94,7 +94,7 @@ import Testing
         return Loci_Gamification_GetTripProgressResponse()
       },
       markSeen: { _, _ throws(TripRPCError) in Loci_Gamification_MarkSeenStopsResponse() },
-      completeDay: { _, _, _ throws(TripRPCError) in Loci_Gamification_CompleteTripDayResponse() }
+      completeDay: { _, _ throws(TripRPCError) in Loci_Gamification_CompleteTripDayResponse() }
     )
     let day = ResultsDay(environment: environment)
     let loading = Task { await day.load(state()) { false } }

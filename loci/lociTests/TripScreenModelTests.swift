@@ -26,7 +26,7 @@ import Testing
     environment.progress = TripProgressClient(
       get: { _ throws(TripRPCError) in try await self.read() },
       markSeen: { _, _ throws(TripRPCError) in Loci_Gamification_MarkSeenStopsResponse() },
-      completeDay: { _, day, _ throws(TripRPCError) in await self.stamp(day) }
+      completeDay: { _, day throws(TripRPCError) in await self.stamp(day) }
     )
     if keepsNoCopy { environment.tripCache = nil }
   }

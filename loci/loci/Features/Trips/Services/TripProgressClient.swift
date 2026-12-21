@@ -8,8 +8,9 @@ import LociConnectProto
 nonisolated struct TripProgressClient: Sendable {
   var get: @Sendable (_ tripID: String) async throws(TripRPCError) -> Loci_Gamification_GetTripProgressResponse
   var markSeen: @Sendable (_ tripID: String, _ stopIDs: [String]) async throws(TripRPCError) -> Loci_Gamification_MarkSeenStopsResponse
+  /// The finish heal's CompleteTripDay (`completeDayRequest`).
   var completeDay:
-    @Sendable (_ tripID: String, _ dayID: String, _ stopsDone: Int) async throws(TripRPCError) -> Loci_Gamification_CompleteTripDayResponse
+    @Sendable (_ tripID: String, _ dayID: String) async throws(TripRPCError) -> Loci_Gamification_CompleteTripDayResponse
 
   private static let service = Loci_Gamification_GamificationServiceClient(client: ConnectTransport.shared.protocolClient)
 
@@ -23,15 +24,25 @@ nonisolated struct TripProgressClient: Sendable {
       let request = markSeenRequest(tripID: tripID, stopIDs: stopIDs)
       return try await TripAPI.call(TripProgressCopy.markSeenFailed, request) { await service.markSeenStops(request: $0, headers: [:]) }
     },
-    completeDay: { tripID, dayID, stopsDone throws(TripRPCError) in
-      var request = Loci_Gamification_CompleteTripDayRequest()
-      request.tripID = tripID
-      request.dayID = dayID
-      request.stopsDone = Int32(stopsDone)
-      request.timezone = TimeZone.current.identifier
+    completeDay: { tripID, dayID throws(TripRPCError) in
+      let request = completeDayRequest(tripID: tripID, dayID: dayID)
       return try await TripAPI.call("Could not save the day.", request) { await service.completeTripDay(request: $0, headers: [:]) }
     }
   )
+
+  /// The heal says no count of its own. The server trusts one only for a day
+  /// with no mark left, which here means a day reopened since this phone last
+  /// read the trip: with 0 it refuses that day instead of stamping it for good.
+  static func completeDayRequest(
+    tripID: String, dayID: String, timezone: String = TimeZone.current.identifier
+  ) -> Loci_Gamification_CompleteTripDayRequest {
+    var request = Loci_Gamification_CompleteTripDayRequest()
+    request.tripID = tripID
+    request.dayID = dayID
+    request.stopsDone = 0
+    request.timezone = timezone
+    return request
+  }
 
   /// The zone decides which local day a finish is stamped on.
   static func markSeenRequest(

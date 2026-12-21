@@ -24,7 +24,7 @@ import Testing
         return try await self.answerGet(id)
       },
       markSeen: { id, stops throws(TripRPCError) in try await self.answerMark(id, stops) },
-      completeDay: { _, _, _ throws(TripRPCError) in Loci_Gamification_CompleteTripDayResponse() }
+      completeDay: { _, _ throws(TripRPCError) in Loci_Gamification_CompleteTripDayResponse() }
     )
   }
 

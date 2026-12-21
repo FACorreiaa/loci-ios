@@ -169,8 +169,7 @@ nonisolated struct TripProgressTests {
       LiveDayFixtures.day("d2", [stop("c", .skipped)], number: 2),
       LiveDayFixtures.day("d3", [], number: 3),
     ])
-    #expect(TripProgress.unstampedDays(settled).map(\.dayID) == ["d1", "d2"])
-    #expect(TripProgress.unstampedDays(settled).first?.stopsDone == 2)
+    #expect(TripProgress.unstampedDays(settled) == ["d1", "d2"])
     #expect(TripProgress.unstampedDays(mixed).isEmpty)
     #expect(TripProgress.unstampedDays(allDone(finished: mar9)).isEmpty)
     #expect(TripProgress.unstampedDays(trip([LiveDayFixtures.day("d1", [])])).isEmpty)
