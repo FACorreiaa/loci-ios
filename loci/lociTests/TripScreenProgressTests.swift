@@ -270,6 +270,26 @@ import Testing
     await rig.model.loadProgress()
     #expect(await rig.progress.completeDayCalls.isEmpty)
   }
+
+  @Test func aStopReopenedWhileTheTripLoadsIsNotStampedFromTheReadBeforeIt() async throws {
+    let trip = allDone(["a"])
+    let rig = rig(trip)
+    try await rig.cache.put(trip, kind: .trip, id: trip.id)
+    await rig.load.hold()
+    let loading = Task { await rig.model.load() }
+    await rig.load.arrived(1)
+    let store = try #require(rig.model.store)
+    await store.mark(stopID: "a", .open)
+    #expect(await rig.marks.sent.map(\.status) == [.open])
+    // A tick moves no version, so the older read is taken.
+    await rig.load.open()
+    await loading.value
+    #expect(!TripProgress.unstampedDays(store.queue.server).isEmpty)
+
+    await rig.model.loadProgress()
+    #expect(await rig.progress.completeDayCalls.isEmpty)
+    #expect(await rig.progress.reads == 1)
+  }
 }
 
 /// GetTripProgress held at a gate, and the days the heal asked to stamp.

@@ -40,6 +40,9 @@ import Observation
   /// since: the store's server copy is the server's own word, and may be healed.
   /// Spent once `loadProgress()` has used it.
   @ObservationIgnored private var isFresh = false
+  /// A tick was answered on this screen, perhaps while the trip was still being
+  /// read: that answer may be from before it, so nothing is healed here.
+  @ObservationIgnored private var isPastHealing = false
   @ObservationIgnored private let environment: LiveDayEnvironment
   /// The day a link named, instead of the opening rule's. An empty one, or
   /// one spent travelling, starts on Overview like any other.
@@ -163,6 +166,7 @@ import Observation
     // server has no trip progress.
     guard isFresh, environment.tripProgress() else { return }
     isFresh = false
+    guard !isPastHealing else { return }
     let trip = store.queue.server
     guard let points = await finishHeal.heal(trip) else { return }
     TickCelebration.finish(tripFinished: true, everyStop: false, points: points, tripTitle: trip.title, feedback: feedback)
@@ -265,6 +269,7 @@ import Observation
   private func noteTick(_ response: Loci_Gamification_MarkStopResponse, progressOn: Bool) {
     hasTicked = true
     isFresh = false
+    isPastHealing = true
     progress.invalidate()
     guard progressOn, response.dayFinished || response.tripFinished || response.everyStop else { return }
     // The stamp is the server's. This read also says whether a draft was kept.
