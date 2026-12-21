@@ -121,6 +121,20 @@ import Testing
     #expect(server.calls.count == 4)
   }
 
+  /// What Overview keys its read on: it moves with `invalidate()`, and tells whoever watches.
+  @Test func invalidatingIsPublishedAndAReadIsNot() async {
+    let read = model(server())
+    await confirmation(expectedCount: 0) { told in
+      withObservationTracking { _ = read.generation } onChange: { told() }
+      await read.load(isOwner: true)
+    }
+    let ticked = model(server())
+    await confirmation { told in
+      withObservationTracking { _ = ticked.generation } onChange: { told() }
+      ticked.invalidate()
+    }
+  }
+
   @Test func unimplementedSwitchesTheFeatureOff() async {
     let notedOff = Count()
     let server = server(failing: TripRPCError(code: .unimplemented, message: ""))

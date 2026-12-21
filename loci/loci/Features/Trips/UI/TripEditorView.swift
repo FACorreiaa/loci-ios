@@ -96,6 +96,7 @@ struct TripEditorView: View {
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(Color.clear)
             }
+            if let live { TripProgressHeader(live: live, isOwner: isOwner) }
             togetherSections(trip)
             if isOwner {
               Section {
@@ -157,6 +158,7 @@ struct TripEditorView: View {
           }
           // Again whenever a stay, or the stop a day begins at, changes.
           .task(id: StayTransportModel.key(trip)) { if !isOffline { await transport.load(trip) } }
+          .readsTripProgress(live, isOwner: isOwner)
           // The first stop an AI edit touched, once per appearance and edit.
           .onChange(of: editScrollKey, initial: true) { scrollToEdit(proxy) }
         }

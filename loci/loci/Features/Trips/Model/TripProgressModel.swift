@@ -18,13 +18,14 @@ import SwiftProtobuf
   private(set) var seenBefore: [String: Date?] = [:]
   private(set) var earned: [Loci_Achievement_AchievementSummary] = []
   private(set) var isMarking = false
+  /// Moved on by `invalidate()`: each generation is asked for once, and
+  /// Overview asks again when it moves.
+  private(set) var generation = 0
 
   @ObservationIgnored private let tripID: String
   @ObservationIgnored private let client: TripProgressClient
   @ObservationIgnored private let switchOn: @MainActor () -> Bool
   @ObservationIgnored private let noteOff: @MainActor () -> Void
-  /// Moved on by `invalidate()`: each generation is asked for once.
-  @ObservationIgnored private var generation = 0
   @ObservationIgnored private var asked: Int?
   /// The generation shown, so a late answer never covers a newer one.
   @ObservationIgnored private var shown = 0
