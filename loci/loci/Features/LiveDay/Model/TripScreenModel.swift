@@ -28,6 +28,10 @@ import Observation
   /// The Fix my day chip a link chose. Kept only when the first trip has a
   /// today the chips are offered on and the switch is on; nothing here sends a fix.
   private(set) var fix: FixPreselect?
+  /// What the server knows of the owner's trip beyond the trip itself.
+  let progress: TripProgressModel
+  /// The server took a tick the lists have not been told of.
+  private(set) var hasTicked = false
 
   /// Overview tells the lists about its own edits.
   @ObservationIgnored private var isFromOverview = false
@@ -37,6 +41,9 @@ import Observation
   /// one spent travelling, starts on Overview like any other.
   @ObservationIgnored private let dayID: String?
   @ObservationIgnored private let highlights: TripEditHighlights
+  @ObservationIgnored private let feedback: PointsFeedback
+  /// One per screen, so a trip is healed at most once here.
+  @ObservationIgnored private let finishHeal: FinishHeal
   @ObservationIgnored private let fixMyDay: @MainActor () -> Bool
   @ObservationIgnored private let fixWait: @MainActor (@MainActor () -> Bool) async -> Void
   /// Whether the switch already has an answer (cached or fresh): then there is nothing to wait for.
@@ -52,10 +59,14 @@ import Observation
     fixWait: @escaping @MainActor (@MainActor () -> Bool) async -> Void = { await TripScreenModel.waitForSwitch($0) },
     switchKnown: @escaping @MainActor () -> Bool = { EntitlementsStore.shared.hasAnswer },
     environment: LiveDayEnvironment,
-    highlights: TripEditHighlights = .shared
+    highlights: TripEditHighlights = .shared,
+    feedback: PointsFeedback = .shared
   ) {
     self.tripID = tripID
     self.highlights = highlights
+    self.feedback = feedback
+    progress = TripProgressModel(tripID: tripID, client: environment.progress, switchOn: environment.tripProgress)
+    finishHeal = FinishHeal(completeDay: environment.progress.completeDay)
     self.swapStopID = swapStopID
     self.dayID = dayID
     self.environment = environment
@@ -98,6 +109,8 @@ import Observation
     guard store == nil else { return }
     // Only before the first answer: a cached or fresh plan already says whether the switch is on.
     if fix != nil, !switchKnown() { await fixWait(fixMyDay) }
+    // The trip the server just answered with; nil when it did not.
+    var fresh: Trip?
     if let cache = environment.tripCache {
       let loaded = await cacheThrough(Trip.self, kind: .trip, id: tripID, cache: cache, onCached: { self.adopt($0.value) }) {
         try await self.environment.loadTrip(self.tripID)
@@ -113,11 +126,26 @@ import Observation
       if let server = store?.queue.server, server.version > trip.version { await keep(server) }
       // A copy the server did not confirm: ticks are kept, reordering waits.
       store?.setOffline(loaded.staleSince != nil)
+      if loaded.staleSince == nil { fresh = trip }
     } else {
-      if let trip = try? await environment.loadTrip(tripID) { adopt(trip) } else { tab = tab ?? .overview }
+      fresh = try? await environment.loadTrip(tripID)
+      if let fresh { adopt(fresh) } else { tab = tab ?? .overview }
       store?.setOffline(environment.isOffline)
     }
     await countSuggestions()
+    if let fresh { await readProgress(of: fresh) }
+  }
+
+  /// The owner's progress, then the stamps an old trip never got. `trip` is the
+  /// server's own answer, never the store's copy: a tick written into that one
+  /// looks "nothing open, not finished" until the finish is read.
+  private func readProgress(of trip: Trip) async {
+    guard TripProgressGate.isOwner(trip), environment.tripProgress() else { return }
+    await progress.load(isOwner: true)
+    // That call may have said the server has no trip progress.
+    guard environment.tripProgress(), let points = await finishHeal.heal(trip) else { return }
+    TickCelebration.finish(tripFinished: true, everyStop: false, points: points, tripTitle: trip.title, feedback: feedback)
+    await store?.reload()
   }
 
   /// A trip read from the server, here or in Overview. An older version than
@@ -190,7 +218,14 @@ import Observation
       orders: environment.orders,
       capability: environment.capability ?? .shared,
       places: environment.places,
-      accountID: environment.accountID
+      accountID: environment.accountID,
+      // A walk keeps the store past this screen, and its ticks still say what they
+      // paid. The switch is read at each tick; off, a tick shows what it always has.
+      celebrate: { [weak self, environment, feedback] answer in
+        let isOn = environment.tripProgress()
+        TickCelebration.show(answer, progressOn: isOn, feedback: feedback)
+        self?.noteTick(answer.response, progressOn: isOn)
+      }
     )
     store.queue.onServerTrip = { [weak self] old, new in
       guard let self else { return }
@@ -202,6 +237,24 @@ import Observation
     }
     store.onMarked = { [weak self] in self?.readDraftBack() }
     self.store = store
+  }
+
+  /// What an answered tick made out of date: the lists, the progress and, for a
+  /// finish, the trip. With the switch off nothing is read that was not before.
+  private func noteTick(_ response: Loci_Gamification_MarkStopResponse, progressOn: Bool) {
+    hasTicked = true
+    progress.invalidate()
+    guard progressOn, response.dayFinished || response.tripFinished || response.everyStop else { return }
+    // The stamp is the server's. This read also says whether a draft was kept.
+    hasReadAfterTick = true
+    Task { await store?.reload() }
+  }
+
+  /// The screen went away: the lists read the ticks made here, once a visit.
+  func left() async {
+    guard hasTicked, environment.tripProgress() else { return }
+    hasTicked = false
+    await environment.refreshLists()
   }
 
   /// The phone's copy follows every trip the server returns, so Overview and

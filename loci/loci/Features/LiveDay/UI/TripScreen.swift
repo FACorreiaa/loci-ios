@@ -39,6 +39,13 @@ nonisolated struct LiveDayEnvironment: Sendable {
   var overviewTrip: Trip?
   /// Whether the server offers trip progress (the one switch: Entitlements.tripProgress).
   var tripProgress: @MainActor @Sendable () -> Bool = { EntitlementsStore.shared.tripProgress }
+  /// GetTripProgress, MarkSeenStops and the finish heal.
+  var progress = TripProgressClient.live
+  /// My trips and Saved read again, once, after a visit that ticked stops.
+  var refreshLists: @MainActor @Sendable () async -> Void = {
+    await TripListCache.refreshAll(using: .live, cache: .shared)
+    TripListChanges.shared.bump()
+  }
 
   static let live = LiveDayEnvironment(
     loadTrip: { id in
@@ -116,6 +123,7 @@ struct TripScreen: View {
       }
     }
     .task { await model.load() }
+    .onDisappear { Task { await model.left() } }
     // A card confirmed in Ask Loci changed the trip under this screen.
     .onChange(of: AskLociController.shared.changes) { Task { await model.store?.reload() } }
   }

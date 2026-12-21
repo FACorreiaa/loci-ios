@@ -176,7 +176,8 @@ struct LiveDayPreview: View {
       location: location,
       tripCache: nil,
       isOffline: isOffline,
-      overviewTrip: trip
+      overviewTrip: trip,
+      refreshLists: {}
     )
   }
 
