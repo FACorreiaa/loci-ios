@@ -21,6 +21,8 @@ nonisolated struct WalkDay: Identifiable, Hashable {
   let title: String
   let stops: [WalkStop]
   let withoutLocation: Int
+  /// The version of the trip the day was built from; 0 for a day from an itinerary search.
+  var tripVersion: Int64 = 0
 
   /// The saved trip this day belongs to, for days built from a trip
   /// (`trip:<tripId>:<dayId>`, or `trip:<tripId>:left:<cityKey>` for the
@@ -54,7 +56,8 @@ nonisolated struct WalkDay: Identifiable, Hashable {
       id: "trip:\(trip.id):\(day.id)",
       title: "Day \(day.dayNumber)\(city)",
       stops: stops,
-      withoutLocation: day.stops.count - stops.count
+      withoutLocation: day.stops.count - stops.count,
+      tripVersion: trip.version
     )
   }
 
@@ -85,7 +88,8 @@ nonisolated struct WalkDay: Identifiable, Hashable {
       id: "trip:\(trip.id):\(Leftovers.dayID(city))",
       title: TripProgressCopy.leftToSee(name),
       stops: stops,
-      withoutLocation: without
+      withoutLocation: without,
+      tripVersion: trip.version
     )
   }
 

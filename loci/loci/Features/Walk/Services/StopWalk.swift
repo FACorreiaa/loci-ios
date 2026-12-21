@@ -49,6 +49,8 @@ import UserNotifications
   /// Each stop's status in the trip the walk was last rebuilt from (`rebuild(from:)`): a walk
   /// with no ticks settles what that trip settled. A trip walk's ticks adopt the trip instead.
   private var rebuilt: [String: LiveStopStatus] = [:]
+  /// The version of the trip the walk's stops were last read from; 0 when not known.
+  private var tripVersion: Int64 = 0
   private var rule = ArrivalRule()
   /// The fix that reached the stop on offer, for its visit once it is Done.
   private var arrivalFix: CLLocation?
@@ -133,6 +135,7 @@ import UserNotifications
     if let kept = location, now.timeIntervalSince(kept.timestamp) > Self.staleFix { location = nil }
     self.day = day
     self.ticks = ticks
+    tripVersion = day.tripVersion
     origin = here
     navigator.arrival = ticks == nil ? nil : { [weak self] in self?.isAtStop($0) ?? false }
     if let ticks {
@@ -496,6 +499,10 @@ extension StopWalk {
   /// and a DONE tick never moves a walk by this path. Arrived, the next stop is previewed again.
   func rebuild(from trip: Loci_Trip_TripDraft) async {
     guard phase == .walking || phase == .arrived, let old = day, old.tripID == trip.id else { return }
+    // The same version has the same stops. A tick moves no version, so a copy read before one was
+    // taken would open that stop again; a walk with ticks reads every status from them anyway.
+    if ticks != nil, tripVersion > 0, trip.version == tripVersion { return }
+    tripVersion = trip.version
     // The day screen behind the ticks shows the trip first, so a stop it adds or puts back is
     // not taken for gone, and one it skips is not offered next.
     ticks?.adopt?(trip)

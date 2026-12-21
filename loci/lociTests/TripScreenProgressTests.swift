@@ -1,4 +1,5 @@
 import Connect
+import CoreLocation
 import Foundation
 import LociConnectProto
 import SwiftProtobuf
@@ -139,6 +140,46 @@ import Testing
     // A walk over what is left is on no one day.
     #expect(live.ticks(WalkDay.leftovers(trip: trip, city: "lisbon", order: ["a"])) == nil)
     #expect(live.ticks(day) != nil)
+  }
+
+  /// Overview reads the trip as the walk pops back to it. An answer from before
+  /// a tick has the walk's own version, and must not open that stop again.
+  @Test func anUnchangedTripReadInOverviewDoesNotUndoTheWalksTick() async throws {
+    let trip = twoDays
+    let rig = rig(trip, opensOn: .overview)
+    await rig.model.load()
+    let live = try #require(rig.model.overviewLive)
+    let day = WalkDay.from(trip: trip, day: trip.days[0])
+    let ticks = try #require(live.ticks(day))
+    let navigator = WalkNavigator(directions: { from, to in
+      WalkNavigator.Leg(coordinates: [from, to], meters: WalkingRoute.distance(from, to), expectedTravelTime: 120)
+    })
+    let sessions = WalkSessionStore(defaults: UserDefaults(suiteName: "overview-walk-\(UUID().uuidString)") ?? .standard)
+    let walk = StopWalk(navigator: navigator, live: false, sessions: sessions)
+    await walk.start(day, from: Fixtures.baixa, ticks: ticks)
+    await ticks.mark("b", .done)
+
+    // As `TripEditorView.reload` does: the Day first, then the walk.
+    rig.model.adoptFromOverview(trip)
+    await walk.rebuild(from: trip)
+    #expect(live.status("b") == .done)
+    #expect(walk.visited == [1])
+
+    // An edit moves the version, with or without new stops: the walk follows it, once.
+    var renamed = trip
+    renamed.version = 2
+    renamed.days[0].stops[1].status = .done
+    await walk.rebuild(from: renamed)
+    await ticks.mark("a", .done)
+    await walk.rebuild(from: renamed)
+    #expect(live.status("a") == .done)
+    var edited = renamed
+    edited.version = 3
+    edited.days[0].stops[0].status = .done
+    edited.days[0].stops.append(Fixtures.stop("new", north: 3))
+    await walk.rebuild(from: edited)
+    #expect(walk.stops.map(\.id) == ["a", "b", "new"])
+    #expect(live.status("new") == .open)
   }
 
   // MARK: The finish heal
