@@ -23,6 +23,8 @@ enum AppRoute: Hashable {
   case sharedTrip(SharedTripSource)
   /// A place snapshot, opened as Saved opens one (a board attachment).
   case savedPlace(Loci_Favorites_V1_FavoriteItem)
+  /// A stored place by its id; the name shows while it loads.
+  case place(id: String, name: String)
   case myReports(RouteRef<ContributeStore>)
   case placeReviews(RouteRef<PlaceReviewsStore>)
   case board(slug: String, from: RouteRef<BoardsFeedStore>)
@@ -58,6 +60,7 @@ private struct AppRouteDestination: View {
     case let .follows(userID, name, followers): FollowListView(userID: userID, name: name, followers: followers)
     case .sharedTrip(let source): SharedTripView(source: source)
     case .savedPlace(let item): SavedPlaceDetailView(item: item)
+    case let .place(id, name): ReviewedPlaceView(poiID: id, placeName: name)
     case .myReports(let contribute): MyReportsView(store: MyReportsStore(service: contribute.object.service))
     case .placeReviews(let reviews): PlaceReviewsListView(store: reviews.object)
     case let .board(slug, from): BoardView(store: BoardsFeedStore(slug: slug, service: from.object.service))

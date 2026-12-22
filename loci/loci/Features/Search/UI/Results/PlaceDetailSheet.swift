@@ -127,6 +127,8 @@ struct PlaceDetailView: View {
         }
       }
       .padding(LociTheme.defaultPadding)
+      // A place still loading has only its name, too short to fill the width.
+      .frame(maxWidth: .infinity, alignment: .leading)
     }
     .background(Color.lociPaper.ignoresSafeArea())
     .safeAreaInset(edge: .bottom) { footer }
