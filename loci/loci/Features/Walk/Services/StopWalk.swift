@@ -553,10 +553,17 @@ extension StopWalk {
   }
 
   /// The server refused the Done of the last stop left, and the traveller is still there: the
-  /// question is asked again, or the walk would end with the stop open.
+  /// question is asked again, or the walk would end with the stop open. Not for a stop that left
+  /// the walk's day: the day screen drops its tick, so every Done would ask again.
   private func keepsOffer(of stopID: String) -> Bool {
     phase == .arrived && stops.indices.contains(index) && stops[index].id == stopID
-      && upcoming == nil && ticks?.status(stopID) == .open && !isLost(stopID)
+      && upcoming == nil && ticks?.status(stopID) == .open && !isLost(stopID) && isOnItsDay(stopID)
+  }
+
+  /// A day walk's stop is still on the day walked. A leftovers walk spans days.
+  private func isOnItsDay(_ stopID: String) -> Bool {
+    guard let ticks, ticks.dayOf == nil, let trip = ticks.trip?() else { return true }
+    return TripProgress.dayID(ofStop: stopID, in: trip) == ticks.dayID
   }
 }
 

@@ -426,6 +426,52 @@ extension TripWalkTests {
     #expect(walk.phase == .done)
   }
 
+  /// The walk's stops all on its own day, but for those named, which are on another.
+  private func draft(moved: Set<String> = []) -> Loci_Trip_TripDraft {
+    var trip = LiveDayFixtures.trip([
+      LiveDayFixtures.day("d", ["A", "B", "C"].filter { !moved.contains($0) }.map { LiveDayFixtures.stop($0) }),
+      LiveDayFixtures.day("d2", moved.sorted().map { LiveDayFixtures.stop($0) }, number: 2),
+    ])
+    trip.id = "t"
+    return trip
+  }
+
+  /// Refused with the stop still on the walk's day, read from the trip: asked again.
+  @Test func aLastDoneRefusedForAStopStillOnItsDayIsAskedAgain() async {
+    let trip = Trip()
+    let walk = walk()
+    trip.statuses = ["A": .done, "B": .done, "C": .open]
+    var ticks = trip.ticks()
+    let shown = draft()
+    ticks.trip = { shown }
+    await walk.start(day, from: start, ticks: ticks)
+    await arrive(walk, at: 2)
+    trip.refusesNext = true
+    await walk.answer(done: true)
+    #expect(walk.phase == .arrived)
+    #expect(walk.isOffered(2))
+  }
+
+  /// Moved on the Day tab, which hands the walk no trip: the day screen drops the tick and the
+  /// stop stays open, so asking again would never end. The visit is filed, as it always was.
+  @Test func doneOnALastStopMovedToAnotherDayEndsTheWalk() async throws {
+    let rig = LeftoverRig(LeftoverRig.iberia(lisbon: [.done, .open]))
+    var visits: [String] = []
+    rig.stopWalk.reportVisit = { visit, _ in visits.append(visit.poiName) }
+    try await rig.startDayWalk()
+    try await rig.arrive(at: "b")
+    #expect(rig.stopWalk.offer == "b")
+    rig.store.moveStop("b", toDayID: "d2")
+    #expect(TripProgress.dayID(ofStop: "b", in: rig.store.trip) == "d2")
+
+    await rig.stopWalk.answer(done: true)
+
+    #expect(rig.stopWalk.offer == nil)
+    #expect(rig.stopWalk.phase == .done)
+    #expect(rig.store.status(ofStop: "b") == .open)
+    #expect(visits.count == 1)
+  }
+
   @Test func aLastSkipTheServerRefusesKeepsTheWalkRunning() async {
     let trip = Trip()
     let walk = walk()
