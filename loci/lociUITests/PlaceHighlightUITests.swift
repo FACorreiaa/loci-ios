@@ -6,13 +6,13 @@ final class PlaceHighlightUITests: XCTestCase {
   override func setUpWithError() throws { continueAfterFailure = false }
 
   @MainActor func testTappingAHighlightOpensThePlace() throws {
+    #if !DEBUG
+      throw XCTSkip("Design previews need a Debug build")
+    #endif
     let app = XCUIApplication()
-    // `-designPreview` screens exist only in Debug builds.
     app.launchArguments = ["-designPreview", "placeHero"]
     app.launch()
-    guard app.navigationBars["Discover"].waitForExistence(timeout: 20) else {
-      throw XCTSkip("Design previews need a Debug build")
-    }
+    XCTAssertTrue(app.staticTexts["Lisbon"].firstMatch.waitForExistence(timeout: 60))
 
     let sight = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Alfama District'")).firstMatch
     for _ in 0..<8 where !(sight.exists && sight.isHittable) { app.swipeUp(velocity: .slow) }
@@ -23,5 +23,13 @@ final class PlaceHighlightUITests: XCTestCase {
 
     sight.tap()
     XCTAssertTrue(app.navigationBars["Alfama District"].waitForExistence(timeout: 10))
+    // With only a name to show, the page still fills the screen's width.
+    let name = app.scrollViews.staticTexts["Alfama District"].firstMatch
+    XCTAssertTrue(name.waitForExistence(timeout: 5))
+    XCTAssertLessThan(name.frame.minX, 40)
+    let shot = XCTAttachment(screenshot: app.screenshot())
+    shot.name = "place-from-highlight"
+    shot.lifetime = .keepAlways
+    add(shot)
   }
 }
