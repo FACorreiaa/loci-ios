@@ -146,6 +146,7 @@ struct TripEditorView: View {
             )
               .disabled(!canEdit)
             StayTransportSections(trip: trip, model: transport)
+            if let live { SeenBeforeLine(live: live, isOwner: isOwner, isOnline: isConfirmed) }
             ForEach(trip.days, id: \.id) { day in daySection(day, trip: trip) }
             if isEditing, canEditDays(trip) {
               Section { Button("Add day", systemImage: "plus") { enqueue { handle(await actions.addDay()) } } }
@@ -304,7 +305,8 @@ struct TripEditorView: View {
           color: LociTheme.dayColor(Int(day.dayNumber)),
           isEditing: isEditing && canEdit,
           dayDate: day.checkDate,
-          highlight: highlights.kind(tripID: tripID, stopID: stop.id)
+          highlight: highlights.kind(tripID: tripID, stopID: stop.id),
+          progressNote: live?.note(for: stop, isOwner: isOwner)
         ) { minutes in
           enqueue { await setDuration(stop, minutes: minutes) }
         }

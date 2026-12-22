@@ -1,3 +1,4 @@
+import Foundation
 import LociConnectProto
 
 /// What Overview takes from the Day beside it: the ticks as shown, the Walk's ticks, and Pick up.
@@ -20,4 +21,18 @@ struct TripOverviewLive {
   var onPickUp: (() -> Void)?
   /// The walk over what is left is running: the way back to it, and to its End, stays.
   var isPickedUp: () -> Bool = { false }
+
+  /// The line under a stop's name on Overview, read from the store's copy of the
+  /// stop. Nil with the switch off. Only the owner is told where they have been.
+  func note(for stop: Loci_Trip_TripStop, isOwner: Bool) -> String? {
+    guard progressOn() else { return nil }
+    let current = trip().days.lazy.flatMap(\.stops).first { $0.id == stop.id } ?? stop
+    return TripProgressText.stopNote(
+      current,
+      shown: status(stop.id) ?? LiveStopStatus(current.status),
+      seenAt: isOwner ? progress.seenBefore[stop.id] : nil,
+      isOwner: isOwner,
+      timeZone: .current
+    )
+  }
 }
