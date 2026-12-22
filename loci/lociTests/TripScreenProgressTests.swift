@@ -21,7 +21,7 @@ import Testing
     let cache: LocalCache
   }
 
-  private func rig(_ trip: Loci_Trip_TripDraft, opensOn tab: TripScreenModel.Tab? = nil, account: String = "me") -> Rig {
+  private func rig(_ trip: Loci_Trip_TripDraft, opensOn tab: TripScreenModel.Tab? = nil, account: String = "me", cutOffIn city: String? = nil) -> Rig {
     let suite = UserDefaults(suiteName: "trip-screen-progress-\(UUID().uuidString)") ?? .standard
     let directions = FakeDirections()
     let server = FakeTripServer(trip)
@@ -52,7 +52,8 @@ import Testing
       opensOn: tab,
       environment: environment,
       highlights: TripEditHighlights(sleep: { try? await Task.sleep(for: $0) }),
-      feedback: PointsFeedback()
+      feedback: PointsFeedback(),
+      resumeLeftCity: { $0 == trip.id ? city : nil }
     )
     return Rig(model: model, server: server, marks: marks, progress: progress, load: load, cache: cache)
   }
@@ -69,6 +70,86 @@ import Testing
 
     #expect(model.tab == .overview)
     #expect(model.store != nil, "the Day is still one tab away")
+    #expect(model.leftovers == nil, "the band starts no walk")
+  }
+
+  // MARK: Pick up
+
+  @Test func theHeadersButtonOpensTheWalk() async throws {
+    let model = rig(twoDays).model
+    await model.load()
+    #expect(model.leftovers == nil, "loading opens no walk")
+    let press = try #require(model.overviewLive?.onPickUp)
+    press()
+    let opened = try #require(model.leftovers)
+    #expect(opened.city == nil)
+    model.pickUp()
+    #expect(model.leftovers == opened, "a second tap opens nothing more")
+  }
+
+  @Test func noButtonAndNoWalkWithTheSwitchOffForAMemberOrWithNoDays() async {
+    var shared = twoDays
+    shared.owner.id = "someone-else"
+    let off = rig(twoDays, cutOffIn: "lisbon")
+    off.progress.offer.end()
+    for rig in [off, rig(shared, cutOffIn: "lisbon"), rig(Fixtures.trip([]), cutOffIn: "lisbon")] {
+      await rig.model.load()
+      #expect(rig.model.leftovers == nil, "nor is a walk that was cut off brought back")
+      rig.model.pickUp()
+      #expect(rig.model.leftovers == nil)
+      #expect(rig.model.overviewLive?.onPickUp == nil)
+      #expect(rig.model.tab != nil)
+    }
+  }
+
+  @Test func theButtonGoesWhenTheServerTakesTheFeatureBack() async throws {
+    let rig = rig(twoDays)
+    await rig.model.load()
+    let pressed = try #require(rig.model.overviewLive?.onPickUp)
+    rig.progress.offer.end()
+    #expect(rig.model.overviewLive?.onPickUp == nil)
+    pressed()
+    #expect(rig.model.leftovers == nil)
+  }
+
+  @Test func aCutOffLeftoversWalkReopensOnItsCity() async {
+    let model = rig(twoDays, cutOffIn: "lisbon").model
+    await model.load()
+    #expect(model.leftovers?.city == "lisbon")
+    // Left, it stays left.
+    model.leftovers = nil
+    await model.load()
+    #expect(model.leftovers == nil)
+  }
+
+  /// Its last stop was ticked from the Lock Screen after the app was killed, or has no position:
+  /// the walk would open on another city, or on nothing to walk, at every visit.
+  @Test func aCutOffWalkWithNothingToWalkInItsCityStaysAway() async {
+    let seen = rig(twoDays, cutOffIn: "porto").model
+    await seen.load()
+    #expect(seen.leftovers == nil)
+
+    var unplaced = twoDays
+    unplaced.days[1].cityName = "Porto"
+    unplaced.days[1].stops[0].clearLatitude()
+    unplaced.days[1].stops[0].clearLongitude()
+    let model = rig(unplaced, cutOffIn: "porto").model
+    await model.load()
+    #expect(model.leftovers == nil)
+  }
+
+  /// The walk covers this screen, which ends the screen's own reads: it waits for them.
+  @Test func aCutOffWalkWaitsForTheTripToBeRead() async throws {
+    let rig = rig(twoDays, cutOffIn: "lisbon")
+    try await rig.cache.put(twoDays, kind: .trip, id: twoDays.id)
+    await rig.load.hold()
+    let loading = Task { await rig.model.load() }
+    await rig.load.arrived(1)
+    #expect(rig.model.store != nil)
+    #expect(rig.model.leftovers == nil)
+    await rig.load.open()
+    await loading.value
+    #expect(rig.model.leftovers?.city == "lisbon")
   }
 
   // MARK: What Overview takes from the Day

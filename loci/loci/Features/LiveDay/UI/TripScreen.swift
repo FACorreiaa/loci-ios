@@ -1,3 +1,4 @@
+import CoreLocation
 import LociConnectProto
 import SwiftUI
 
@@ -41,6 +42,8 @@ nonisolated struct LiveDayEnvironment: Sendable {
   var tripProgress: @MainActor @Sendable () -> Bool = { EntitlementsStore.shared.tripProgress }
   /// GetTripProgress, MarkSeenStops and the finish heal.
   var progress = TripProgressClient.live
+  /// Where the phone is, for the city and the order Pick up opens with.
+  var leftoverFix: @Sendable () async -> CLLocationCoordinate2D? = { try? await CurrentLocation.fetch() }
   /// My trips and Saved read again, once, after a visit that ticked stops.
   var refreshLists: @MainActor @Sendable () async -> Void = {
     await TripListCache.refreshAll(using: .live, cache: .shared)
@@ -127,13 +130,25 @@ struct TripScreen: View {
       await model.loadProgress()
     }
     .onDisappear { Task { await model.left() } }
+    // Once, for both sides: Overview's Pick up, and a walk that was cut off.
+    .navigationDestination(item: $model.leftovers) { route in
+      if let store = model.store {
+        LeftoversWalkView(store: store, city: route.city, fix: environment.leftoverFix, accountID: environment.accountID)
+      }
+    }
     // A card confirmed in Ask Loci changed the trip under this screen.
     .onChange(of: AskLociController.shared.changes) { Task { await model.store?.reload() } }
   }
 
   @ViewBuilder private var overview: some View {
     if let trip = environment.overviewTrip {
-      TripEditorView(tripID: model.tripID, trip: model.store?.trip ?? trip, checklist: .preview(tripID: model.tripID), isOffline: true)
+      TripEditorView(
+        tripID: model.tripID,
+        trip: model.store?.trip ?? trip,
+        checklist: .preview(tripID: model.tripID),
+        isOffline: true,
+        live: model.overviewLive
+      )
     } else {
       TripEditorView(
         tripID: model.tripID, trip: model.store?.queue.server, swapStopID: model.swapStopID, live: model.overviewLive

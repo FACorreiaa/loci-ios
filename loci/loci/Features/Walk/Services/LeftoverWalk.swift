@@ -131,6 +131,41 @@ private final class FirstAnswer<T: Sendable> {
   }
 }
 
+// MARK: - The Walk that runs on it
+
+extension LeftoverWalk {
+  /// The session of the leftovers walk under way on this same trip screen's store: Pick up goes
+  /// back to it, with its order and what was put away. Nil for one that is over, one in another
+  /// city than the one asked for, or one started from a trip screen that is gone.
+  static func underWay(on walk: StopWalk, store: LiveDayStore, city asked: String?) -> LeftoverWalk? {
+    guard walk.phase == .walking || walk.phase == .arrived, let running = walk.ticks?.leftovers, running.store === store,
+      case .ready(let day) = running.phase, day.id == walk.day?.id, asked == nil || asked == running.cityKey
+    else { return nil }
+    return running
+  }
+
+  /// Opens a city for the walk screen. The trip's leftovers walk still running is ended first: this
+  /// opening forgets which stops came back, and that walk would see them turn skipped. With no
+  /// city asked for, it is the one that walk was in.
+  func show(city asked: String?, on walk: StopWalk) async {
+    let isRunning = walk.phase == .walking || walk.phase == .arrived
+    let city = asked ?? (isRunning && isLeftovers(walk) ? walk.day?.leftCityKey : nil)
+    phase = .ordering
+    await endLeftovers(on: walk)
+    await open(city: city)
+    // With no walk to show there is no End either: nothing may be left running.
+    if phase == .nothingLeft || isUnwalkable { await endLeftovers(on: walk) }
+  }
+
+  private func isLeftovers(_ walk: StopWalk) -> Bool {
+    walk.day?.tripID == store.trip.id && walk.day?.leftCityKey != nil
+  }
+
+  private func endLeftovers(on walk: StopWalk) async {
+    if isLeftovers(walk) { await walk.end() }
+  }
+}
+
 // MARK: - What the screen reads
 
 extension LeftoverWalk {
@@ -182,6 +217,7 @@ extension LeftoverWalk {
     ticks.mark = { await self.mark($0, $1) }
     ticks.fixHost = nil
     ticks.dayOf = { [store] in TripProgress.dayID(ofStop: $0, in: store.trip) }
+    ticks.leftovers = self
     return ticks
   }
 

@@ -84,4 +84,15 @@ enum WalkResume {
     guard walk.phase == .idle, let session = sessions.fresh(accountID: accountID), session.tripID == tripID else { return nil }
     return session.dayID
   }
+
+  /// The city key of this trip's walk that was cut off, when it was over what is left ("Pick up
+  /// where you left off"). Nil for a walk on a day.
+  static func leftCity(
+    toResumeIn tripID: String,
+    walk: StopWalk = .shared,
+    sessions: WalkSessionStore = WalkSessionStore(),
+    accountID: String = AuthSessionManager.shared.currentUserID ?? ""
+  ) -> String? {
+    day(toResumeIn: tripID, walk: walk, sessions: sessions, accountID: accountID).flatMap(Leftovers.cityKey(fromDayID:))
+  }
 }

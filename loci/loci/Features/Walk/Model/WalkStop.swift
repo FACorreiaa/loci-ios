@@ -49,6 +49,11 @@ nonisolated struct WalkDay: Identifiable, Hashable {
     return String(parts[3])
   }
 
+  /// The line about stops left out for want of a position.
+  static func skippingNote(_ count: Int) -> String {
+    String(AttributedString(localized: "Skipping ^[\(count) stop](inflect: true) with no location").characters)
+  }
+
   static func from(trip: Loci_Trip_TripDraft, day: Loci_Trip_TripDay) -> WalkDay {
     let stops = day.stops.compactMap { walkStop($0, in: day, of: trip) }
     let city = day.cityName.isEmpty || day.cityName == trip.cityName ? "" : " · \(day.cityName)"

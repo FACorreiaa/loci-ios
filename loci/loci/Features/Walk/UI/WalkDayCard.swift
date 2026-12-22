@@ -1,6 +1,28 @@
 import LociConnectProto
 import SwiftUI
 
+/// What the card of a leftovers walk says of the city, and of the trip once the walk is over.
+nonisolated struct LeftoverCard: Equatable, Sendable {
+  var count: String
+  /// The close of the city's walk; nil while it runs.
+  var endTitle: String?
+  /// Where else stops are left.
+  var next: LeftoverCity?
+  /// The trip's stamp, once every stop of it is done.
+  var stamp: String?
+}
+
+extension LeftoverCard {
+  @MainActor init(walk: LeftoverWalk, walkIsOver: Bool, trip: Loci_Trip_TripDraft, now: Date, timeZone: TimeZone) {
+    let end = walk.end(walkIsOver: walkIsOver)
+    let progress = TripProgress(trip, statusOf: walk.status)
+    count = TripProgressCopy.left(walk.leftCount)
+    endTitle = end?.title
+    next = end?.next
+    stamp = walkIsOver && progress.everyStop ? TripProgressText.stamp(trip, progress, now: now, timeZone: timeZone)?.text : nil
+  }
+}
+
 /// The card under the map: where you're walking to, where you are, or the
 /// day's tally. A trip walk's Fix my day chips sit above the controls while it runs.
 struct WalkDayCard<Chips: View>: View {
@@ -11,6 +33,10 @@ struct WalkDayCard<Chips: View>: View {
   let isStarting: Bool
   let onStart: () -> Void
   let onEnd: () -> Void
+  /// Set on a leftovers walk.
+  var leftovers: LeftoverCard?
+  /// Picks up in the next city with stops left.
+  var onNext: ((LeftoverCity) -> Void)?
   @ViewBuilder let chips: () -> Chips
 
   var body: some View {
@@ -39,7 +65,7 @@ struct WalkDayCard<Chips: View>: View {
         done
       }
       if withoutLocation > 0, walk.phase != .done {
-        Text("Skipping ^[\(withoutLocation) stop](inflect: true) with no location")
+        Text(WalkDay.skippingNote(withoutLocation))
           .font(.lociCaption()).foregroundStyle(Color.lociMutedInk)
       }
     }
@@ -116,7 +142,7 @@ struct WalkDayCard<Chips: View>: View {
           }
             .buttonStyle(.borderedProminent).tint(.lociForest)
             .disabled(walk.navigator.leg == nil)
-          Button("Skip") { Task { await walk.skip() } }.buttonStyle(.bordered)
+          Button(leftovers == nil ? "Skip" : TripProgressCopy.notNow) { Task { await walk.skip() } }.buttonStyle(.bordered)
         }
       }
     }
@@ -136,13 +162,20 @@ struct WalkDayCard<Chips: View>: View {
     ]
     .compactMap { $0 }
     .joined(separator: " · ")
-    return HStack {
-      VStack(alignment: .leading, spacing: 3) {
-        Text("Day walked").font(.lociHeadline(18)).foregroundStyle(Color.lociInk)
-        Text(tally).lociCoordStyle(10)
+    return VStack(alignment: .leading, spacing: 10) {
+      HStack {
+        VStack(alignment: .leading, spacing: 3) {
+          Text(leftovers?.endTitle ?? "Day walked").font(.lociHeadline(18)).foregroundStyle(Color.lociInk)
+          Text(tally).lociCoordStyle(10)
+        }
+        Spacer()
+        Button("Done", action: onEnd).buttonStyle(.borderedProminent).tint(.lociForest)
       }
-      Spacer()
-      Button("Done", action: onEnd).buttonStyle(.borderedProminent).tint(.lociForest)
+      if let next = leftovers?.next {
+        LeftoverNextButton(city: next) { onNext?(next) }
+      } else if let stamp = leftovers?.stamp {
+        TripStampLine(text: stamp)
+      }
     }
   }
 }

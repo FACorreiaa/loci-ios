@@ -30,6 +30,8 @@ struct WalkTicks {
   /// The trip day a stop is on, for a walk that spans days (`LeftoverWalk`), whose `dayID` is
   /// no day of the trip. Nil for a day walk: every stop is on `dayID`.
   var dayOf: ((String) -> String?)?
+  /// The session behind a leftovers walk, so its screen can come back to it.
+  var leftovers: LeftoverWalk?
 }
 
 extension WalkTicks {

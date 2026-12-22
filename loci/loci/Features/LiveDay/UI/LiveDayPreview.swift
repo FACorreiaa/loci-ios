@@ -43,6 +43,8 @@ struct LiveDayPreview: View {
     case places
     /// One of them picked: a restaurant, and the hotel.
     case placePicked, hotelPicked
+    /// "Pick up where you left off": stops done, open and skipped, in Barcelona and Girona.
+    case leftovers
 
     static var requested: Variant {
       let arguments = ProcessInfo.processInfo.arguments
@@ -146,7 +148,7 @@ struct LiveDayPreview: View {
       default: .fixed(nearby)
       }
 
-    return LiveDayEnvironment(
+    var environment = LiveDayEnvironment(
       loadTrip: { _ in await server.trip },
       client: isOffline ? previewOfflineClient : server.client,
       marks: StopMarkClient { mark throws(TripRPCError) in
@@ -179,6 +181,12 @@ struct LiveDayPreview: View {
       overviewTrip: trip,
       refreshLists: {}
     )
+    if variant == .leftovers {
+      environment.tripProgress = { true }
+      environment.progress = previewProgress
+      environment.leftoverFix = { CLLocationCoordinate2D(latitude: 41.3962, longitude: 2.1748) }
+    }
+    return environment
   }
 
   /// `-liveDayFakeRoutes`: legs worked out on the phone, the same every run,
@@ -228,6 +236,19 @@ struct LiveDayPreview: View {
       trip.days[0].stops = []
       trip.days[0].travelDay = true
       if let today = DayTimeline.utcMidnight(ofDayContaining: Date()) { trip.days[0].date = .init(date: today) }
+    case .leftovers:
+      trip.savedAt = .init(date: Date())
+      trip.days[0].stops[0].status = .done
+      for index in 0...1 { trip.days[0].stops[index].statusAt = .init(date: Date(timeIntervalSinceNow: -20 * 86_400)) }
+      trip.days[0].stops[2].status = .skipped
+      trip.days[2].cityName = "Girona"
+      let girona = [("Cathedral of Girona", 41.9876, 2.8258), ("Banys Àrabs", 41.9874, 2.8246), ("Cases de l'Onyar", 41.9850, 2.8240)]
+      for (index, place) in girona.enumerated() {
+        trip.days[2].stops[index].name = place.0
+        trip.days[2].stops[index].latitude = place.1
+        trip.days[2].stops[index].longitude = place.2
+      }
+      trip.days[2].stops[2].status = .skipped
     default:
       break
     }
@@ -404,6 +425,23 @@ private actor PreviewTripServer {
     return trip
   }
 }
+
+/// Trip progress in memory: the trip earned two achievements, and there is nothing to mark.
+private let previewProgress = TripProgressClient(
+  get: { _ throws(TripRPCError) in
+    var unfinished = Loci_Achievement_AchievementSummary()
+    unfinished.title = "Unfinished Business"
+    var trailhead = Loci_Achievement_AchievementSummary()
+    trailhead.title = "Trailhead"
+    trailhead.kind = .track
+    trailhead.tier = .silver
+    var response = Loci_Gamification_GetTripProgressResponse()
+    response.earned = [unfinished, trailhead]
+    return response
+  },
+  markSeen: { _, _ throws(TripRPCError) in Loci_Gamification_MarkSeenStopsResponse() },
+  completeDay: { _, _ throws(TripRPCError) in Loci_Gamification_CompleteTripDayResponse() }
+)
 
 /// SuggestStopOrder on the phone: every order of the stops free to move is
 /// tried, in straight lines, as the server would. Days here are short.

@@ -10,7 +10,12 @@ struct WalkDayView: View {
   /// The trip's ticks, for a day the traveller owns: the walk starts at the
   /// next open stop and offers "Done?" on arrival.
   var ticks: WalkTicks?
-  private let walk = StopWalk.shared
+  /// Set when the walk is over what is left in one city, with the way to another.
+  var leftovers: LeftoverWalk?
+  var onCity: ((String) -> Void)?
+  /// Where the phone was a moment ago: the walk starts from here without asking again.
+  var from: CLLocationCoordinate2D?
+  var walk = StopWalk.shared
   @State private var camera: MapCameraPosition = .userLocation(fallback: .automatic)
   @State private var following = true
   @State private var lastStepAt = Date.distantPast
@@ -40,7 +45,12 @@ struct WalkDayView: View {
       MapCompass()
     }
     .overlay(alignment: .top) {
-      if walk.navigator.isNavigating, !following { RecenterButton { follow() } }
+      VStack(spacing: 0) {
+        if let leftovers, let onCity, leftovers.cities.count >= 2 {
+          LeftoverCitySwitcher(cities: leftovers.cities, selectedKey: leftovers.cityKey, onSelect: onCity).padding(.top, 8)
+        }
+        if walk.navigator.isNavigating, !following { RecenterButton { follow() } }
+      }
     }
     .safeAreaInset(edge: .bottom) {
       WalkDayCard(
@@ -54,6 +64,8 @@ struct WalkDayView: View {
             dismiss()
           }
         },
+        leftovers: leftoverCard,
+        onNext: { onCity?($0.key) },
         chips: { chips }
       )
       .padding(.bottom, 8)
@@ -67,7 +79,7 @@ struct WalkDayView: View {
       }
     }
     .sheet(isPresented: $showList) {
-      WalkStopList(walk: walk) { i in
+      WalkStopList(walk: walk, note: { leftovers?.isComeBack($0) == true ? TripProgressCopy.skippedLastTime : nil }) { i in
         showList = false
         Task {
           await walk.jump(to: i)
@@ -80,8 +92,10 @@ struct WalkDayView: View {
     .task {
       guard !didBegin else { return }
       didBegin = true
-      await begin()
+      await begin(from: from)
     }
+    // Standing still, the phone may send no new fix: a stop seen or taken out elsewhere is followed from here.
+    .onChange(of: followed) { Task { await walk.followTicks() } }
     .onChange(of: walk.location) { _, location in
       guard walk.navigator.isNavigating, following, let location else { return }
       withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.8)) {
@@ -104,9 +118,32 @@ struct WalkDayView: View {
   /// The day as the walk has it now: a fix, an AI edit or an Undo rebuilds a running walk's stops.
   private var shown: WalkDay { walk.isWalking(key: day.id) ? walk.day ?? day : day }
 
-  /// Fix my day for a trip walk with ticks; the chips themselves decide whether today is fixable.
+  /// What the walk is waiting on: the next stop to see, and the shown state of the one walked to or asked about.
+  private struct Followed: Equatable {
+    var upcoming: Int?
+    var stopID: String?
+    var status: LiveStopStatus?
+  }
+
+  private var followed: Followed {
+    let stopID = walk.stops.indices.contains(walk.index) ? walk.stops[walk.index].id : nil
+    return Followed(upcoming: walk.upcoming, stopID: stopID, status: stopID.flatMap { walk.ticks?.status($0) })
+  }
+
+  private var leftoverCard: LeftoverCard? {
+    guard let leftovers, let trip = ticks?.trip?() else { return nil }
+    return LeftoverCard(walk: leftovers, walkIsOver: walk.phase == .done, trip: trip, now: Date(), timeZone: .current)
+  }
+
+  /// What is left, on a leftovers walk. Else Fix my day for a trip walk with ticks; the chips
+  /// themselves decide whether today is fixable.
   @ViewBuilder private var chips: some View {
-    if let fixDay = Self.fixDay(for: day, ticks: ticks), let ticks, let host = ticks.fixHost, let trip = ticks.trip?() {
+    if let leftovers {
+      // The last stop's Done shows before the server has answered it.
+      if leftovers.leftCount > 0 {
+        Text(TripProgressCopy.left(leftovers.leftCount)).lociCoordStyle(10).accessibilityIdentifier("left-count")
+      }
+    } else if let fixDay = Self.fixDay(for: day, ticks: ticks), let ticks, let host = ticks.fixHost, let trip = ticks.trip?() {
       FixDayChips(trip: trip, day: fixDay, host: host)
     }
   }
@@ -126,14 +163,19 @@ struct WalkDayView: View {
     return LociTheme.dayColor(1)
   }
 
-  /// Reattach to this day's walk if it is already running; otherwise start it.
-  private func begin() async {
-    if walk.isWalking(key: day.id) { walk.adopt(ticks) }
+  /// Reattach to this day's walk if it is already running; otherwise start it, from `known` or
+  /// from where the phone says it is.
+  private func begin(from known: CLLocationCoordinate2D? = nil) async {
+    if walk.isWalking(key: day.id) {
+      walk.adopt(ticks)
+      // What was seen elsewhere while no screen was up.
+      await walk.followTicks()
+    }
     guard !walk.isWalking(key: day.id), !starting else { return }
     starting = true
     defer { starting = false }
     do {
-      let here = try await CurrentLocation.fetch()
+      let here = if let known { known } else { try await CurrentLocation.fetch() }
       await walk.start(day, from: here, ticks: ticks)
     } catch CurrentLocation.Failure.denied {
       error = "Allow location in Settings to walk this day"

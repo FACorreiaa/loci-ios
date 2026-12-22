@@ -2,6 +2,14 @@ import Foundation
 import LociConnectProto
 import Observation
 
+/// The walk over what is left, as the trip screen opens it: on a city, or on
+/// the one the walk picks. Each opening is its own.
+struct LeftoverRoute: Identifiable, Hashable {
+  /// The city's key, which is empty for days with no city name.
+  var city: String?
+  var id = UUID().uuidString
+}
+
 /// What the trip screen shows: the trip's Day or its Overview, and the store
 /// the Day draws from.
 ///
@@ -32,6 +40,8 @@ import Observation
   let progress: TripProgressModel
   /// The server took a tick the lists have not been told of.
   private(set) var hasTicked = false
+  /// The walk over what is left, while it is open.
+  var leftovers: LeftoverRoute?
 
   /// Overview tells the lists about its own edits.
   @ObservationIgnored private var isFromOverview = false
@@ -55,6 +65,8 @@ import Observation
   @ObservationIgnored private let fixWait: @MainActor (@MainActor () -> Bool) async -> Void
   /// Whether the switch already has an answer (cached or fresh): then there is nothing to wait for.
   @ObservationIgnored private let switchKnown: @MainActor () -> Bool
+  /// The city of a leftovers walk of this trip that was cut off.
+  @ObservationIgnored private let resumeLeftCity: @MainActor (String) -> String?
 
   init(
     tripID: String,
@@ -67,7 +79,8 @@ import Observation
     switchKnown: @escaping @MainActor () -> Bool = { EntitlementsStore.shared.hasAnswer },
     environment: LiveDayEnvironment,
     highlights: TripEditHighlights = .shared,
-    feedback: PointsFeedback = .shared
+    feedback: PointsFeedback = .shared,
+    resumeLeftCity: @escaping @MainActor (String) -> String? = { WalkResume.leftCity(toResumeIn: $0) }
   ) {
     self.tripID = tripID
     self.highlights = highlights
@@ -80,6 +93,7 @@ import Observation
     self.fixMyDay = fixMyDay
     self.fixWait = fixWait
     self.switchKnown = switchKnown
+    self.resumeLeftCity = resumeLeftCity
     // Overview has no chips, so a link that names a side keeps no fix.
     self.fix = tab == nil ? fix : nil
     // A brief's "swap this stop" opens the picker, which lives in Overview. A fix
@@ -143,6 +157,7 @@ import Observation
       store?.setOffline(environment.isOffline)
     }
     await countSuggestions()
+    resumeLeftovers()
   }
 
   /// Whether the store took the server's answer. One older than the trip in hand
@@ -330,8 +345,33 @@ import Observation
       },
       markAnywhere: { await store.markAnywhere(stopID: $0, $1) },
       progressOn: { environment.tripProgress() },
-      progress: progress
+      progress: progress,
+      onPickUp: canPickUp ? { [weak self] in self?.pickUp() } : nil
     )
+  }
+
+  // MARK: Pick up
+
+  /// The owner's, with the switch on. A trip with no days has no store.
+  private var canPickUp: Bool {
+    guard let store else { return false }
+    return TripProgressGate.isOwner(store.queue.server) && environment.tripProgress()
+  }
+
+  /// Opens the walk over what is left. Only the header's button and a walk that was cut off do.
+  func pickUp(city: String? = nil) {
+    guard canPickUp, leftovers == nil else { return }
+    leftovers = LeftoverRoute(city: city)
+  }
+
+  /// A leftovers walk the app lost when it was killed opens again, on its city. Last in `load()`,
+  /// because the walk covers this screen, and that ends the reads the screen began. A city with
+  /// nothing to walk to any more is passed over: the walk would open on another one.
+  private func resumeLeftovers() {
+    guard !Task.isCancelled, let store, let city = resumeLeftCity(tripID) else { return }
+    let left = Leftovers.stops(in: store.trip, statusOf: store.status(ofStop:))
+    guard left.contains(where: { $0.cityKey == city && $0.coordinate != nil }) else { return }
+    pickUp(city: city)
   }
 
   // MARK: Day and Overview
