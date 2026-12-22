@@ -131,7 +131,8 @@ import UIKit
 
   /// Overview's list with nothing in the header yet, on screen: the read is the
   /// list's, so it is made all the same, and again once per invalidation.
-  @Test(.timeLimit(.minutes(1))) func progressIsReadWithAnEmptyHeaderAndOnceMorePerTick() async throws {
+  /// The limit only ends a hang. It counts the wait for the main actor too, which took over 3 minutes on CI.
+  @Test(.timeLimit(.minutes(10))) func progressIsReadWithAnEmptyHeaderAndOnceMorePerTick() async throws {
     let reads = Gate()
     let live = live(noTicks, reads: reads)
     let window = try show(live, isOwner: true)
