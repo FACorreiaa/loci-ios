@@ -133,7 +133,14 @@ struct TripScreen: View {
     // Once, for both sides: Overview's Pick up, and a walk that was cut off.
     .navigationDestination(item: $model.leftovers) { route in
       if let store = model.store {
-        LeftoversWalkView(store: store, city: route.city, fix: environment.leftoverFix, accountID: environment.accountID)
+        LeftoversWalkView(
+          store: store,
+          city: route.city,
+          fix: environment.leftoverFix,
+          accountID: environment.accountID,
+          returnsOnly: route.returnsOnly,
+          refresh: route.readsTrip ? { await model.readTripAgain() } : nil
+        )
       }
     }
     // A card confirmed in Ask Loci changed the trip under this screen.

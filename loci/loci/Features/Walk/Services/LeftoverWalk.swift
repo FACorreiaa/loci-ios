@@ -49,20 +49,34 @@ import Observation
   }
 
   /// Opens the walk on the city asked for, else the one the phone is in, else the
-  /// trip's first with stops left. The order is decided here, once.
-  func open(city asked: String? = nil) async {
+  /// trip's first with stops left. The order is decided here, once. `refresh` reads the trip
+  /// again first, inside the same wait, for a screen whose own read was cut off.
+  func open(city asked: String? = nil, refresh: (() async -> Void)? = nil) async {
     opening += 1
     let mine = opening
     reset()
+    let deadline = Task { [pause] in await pause(Self.orderWait) }
+    defer { deadline.cancel() }
+    var locating: Task<CLLocationCoordinate2D?, Never>?
+    if let refresh {
+      // Asked for beside the read, which may use up the wait.
+      locating = Task { [fix] in await fix() }
+      _ = await Self.first(before: deadline) {
+        await refresh()
+        return true
+      }
+      guard mine == opening else { return }
+    }
     let left = Leftovers.stops(in: store.trip, statusOf: store.status(ofStop:))
     guard !left.isEmpty else {
       phase = .nothingLeft
       return
     }
-    let deadline = Task { [pause] in await pause(Self.orderWait) }
-    defer { deadline.cancel() }
 
-    let here = await Self.first(before: deadline, fix)
+    // A position already in hand counts, even with the wait used up.
+    let here = await Self.first(before: deadline) { [fix, locating] in
+      if let locating { await locating.value } else { await fix() }
+    }
     guard mine == opening, let city = Leftovers.chooseCity(left, asked: asked, fix: here) else { return }
     startFix = here
     cityKey = city
@@ -134,11 +148,21 @@ private final class FirstAnswer<T: Sendable> {
 // MARK: - The Walk that runs on it
 
 extension LeftoverWalk {
+  /// Whether `walk` is under way on what is left of this trip.
+  static func isRunning(on walk: StopWalk, tripID: String) -> Bool {
+    (walk.phase == .walking || walk.phase == .arrived) && isLeftovers(walk, tripID: tripID)
+  }
+
+  private static func isLeftovers(_ walk: StopWalk, tripID: String) -> Bool {
+    walk.day?.tripID == tripID && walk.day?.leftCityKey != nil
+  }
+
   /// The session of the leftovers walk under way on this same trip screen's store: Pick up goes
   /// back to it, with its order and what was put away. Nil for one that is over, one in another
-  /// city than the one asked for, or one started from a trip screen that is gone.
-  static func underWay(on walk: StopWalk, store: LiveDayStore, city asked: String?) -> LeftoverWalk? {
-    guard walk.phase == .walking || walk.phase == .arrived, let running = walk.ticks?.leftovers, running.store === store,
+  /// city than the one asked for, or one started from a trip screen that is gone, unless
+  /// `returnsOnly`: then no new walk may take its place.
+  static func underWay(on walk: StopWalk, store: LiveDayStore, city asked: String?, returnsOnly: Bool = false) -> LeftoverWalk? {
+    guard isRunning(on: walk, tripID: store.trip.id), let running = walk.ticks?.leftovers, returnsOnly || running.store === store,
       case .ready(let day) = running.phase, day.id == walk.day?.id, asked == nil || asked == running.cityKey
     else { return nil }
     return running
@@ -147,22 +171,22 @@ extension LeftoverWalk {
   /// Opens a city for the walk screen. The trip's leftovers walk still running is ended first: this
   /// opening forgets which stops came back, and that walk would see them turn skipped. With no
   /// city asked for, it is the one that walk was in.
-  func show(city asked: String?, on walk: StopWalk) async {
-    let isRunning = walk.phase == .walking || walk.phase == .arrived
-    let city = asked ?? (isRunning && isLeftovers(walk) ? walk.day?.leftCityKey : nil)
+  func show(city asked: String?, on walk: StopWalk, refresh: (() async -> Void)? = nil) async {
+    let city = asked ?? (Self.isRunning(on: walk, tripID: store.trip.id) ? walk.day?.leftCityKey : nil)
     phase = .ordering
     await endLeftovers(on: walk)
-    await open(city: city)
+    await open(city: city, refresh: refresh)
     // With no walk to show there is no End either: nothing may be left running.
     if phase == .nothingLeft || isUnwalkable { await endLeftovers(on: walk) }
   }
 
-  private func isLeftovers(_ walk: StopWalk) -> Bool {
-    walk.day?.tripID == store.trip.id && walk.day?.leftCityKey != nil
+  /// Gone back to from a trip screen with a store of its own: what was ticked there since.
+  func catchUp(with shown: LiveDayStore) async {
+    if store !== shown { await store.reload() }
   }
 
   private func endLeftovers(on walk: StopWalk) async {
-    if isLeftovers(walk) { await walk.end() }
+    if Self.isLeftovers(walk, tripID: store.trip.id) { await walk.end() }
   }
 }
 

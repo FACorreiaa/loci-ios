@@ -7,6 +7,10 @@ import Observation
 struct LeftoverRoute: Identifiable, Hashable {
   /// The city's key, which is empty for days with no city name.
   var city: String?
+  /// Only back to the walk already running: there is nothing to open a new one on, or the switch is off.
+  var returnsOnly = false
+  /// The screen's own read of the trip was cut off, so the walk reads it first.
+  var readsTrip = false
   var id = UUID().uuidString
 }
 
@@ -67,6 +71,12 @@ struct LeftoverRoute: Identifiable, Hashable {
   @ObservationIgnored private let switchKnown: @MainActor () -> Bool
   /// The city of a leftovers walk of this trip that was cut off.
   @ObservationIgnored private let resumeLeftCity: @MainActor (String) -> String?
+  @ObservationIgnored private let stopWalk: StopWalk
+  /// The first read of the trip has not ended, or was cut off by a screen over this one. A
+  /// failure is an end: the phone is offline.
+  @ObservationIgnored private var isTripUnread = true
+  /// Pick up reads the trip in place of `load()`, which it cuts off.
+  @ObservationIgnored private var isReadByWalk = false
 
   init(
     tripID: String,
@@ -80,7 +90,8 @@ struct LeftoverRoute: Identifiable, Hashable {
     environment: LiveDayEnvironment,
     highlights: TripEditHighlights = .shared,
     feedback: PointsFeedback = .shared,
-    resumeLeftCity: @escaping @MainActor (String) -> String? = { WalkResume.leftCity(toResumeIn: $0) }
+    resumeLeftCity: @escaping @MainActor (String) -> String? = { WalkResume.leftCity(toResumeIn: $0) },
+    stopWalk: StopWalk = .shared
   ) {
     self.tripID = tripID
     self.highlights = highlights
@@ -94,6 +105,7 @@ struct LeftoverRoute: Identifiable, Hashable {
     self.fixWait = fixWait
     self.switchKnown = switchKnown
     self.resumeLeftCity = resumeLeftCity
+    self.stopWalk = stopWalk
     // Overview has no chips, so a link that names a side keeps no fix.
     self.fix = tab == nil ? fix : nil
     // A brief's "swap this stop" opens the picker, which lives in Overview. A fix
@@ -135,6 +147,11 @@ struct LeftoverRoute: Identifiable, Hashable {
       let loaded = await cacheThrough(Trip.self, kind: .trip, id: tripID, cache: cache, onCached: { self.adopt($0.value) }) {
         try await self.environment.loadTrip(self.tripID)
       }
+      let isCutOff = Task.isCancelled && loaded.staleSince != nil
+      // The walk that covers the screen has read the trip: the phone's older copy must not undo
+      // that, nor a read that was only cut off say the phone is offline.
+      if isCutOff, isReadByWalk { return }
+      isTripUnread = isCutOff
       guard let trip = loaded.value else {
         // Nothing to draw a day from. Overview says what went wrong.
         tab = tab ?? .overview
@@ -151,6 +168,7 @@ struct LeftoverRoute: Identifiable, Hashable {
       if let trip = try? await environment.loadTrip(tripID) {
         adopt(trip)
         isFresh = wasTaken(trip)
+        isTripUnread = false
       } else {
         tab = tab ?? .overview
       }
@@ -346,22 +364,36 @@ struct LeftoverRoute: Identifiable, Hashable {
       markAnywhere: { await store.markAnywhere(stopID: $0, $1) },
       progressOn: { environment.tripProgress() },
       progress: progress,
-      onPickUp: canPickUp ? { [weak self] in self?.pickUp() } : nil
+      onPickUp: canPickUp ? { [weak self] in self?.pickUp() } : nil,
+      isPickedUp: { [weak self] in self?.isPickedUp ?? false }
     )
   }
 
   // MARK: Pick up
 
-  /// The owner's, with the switch on. A trip with no days has no store.
+  /// This trip's leftovers walk is running. It keeps its button, or it would have no End.
+  private var isPickedUp: Bool { LeftoverWalk.isRunning(on: stopWalk, tripID: tripID) }
+
+  /// The owner's, with the switch on or the walk running. A trip with no days has no store.
   private var canPickUp: Bool {
     guard let store else { return false }
-    return TripProgressGate.isOwner(store.queue.server) && environment.tripProgress()
+    return TripProgressGate.isOwner(store.queue.server) && (environment.tripProgress() || isPickedUp)
   }
 
   /// Opens the walk over what is left. Only the header's button and a walk that was cut off do.
   func pickUp(city: String? = nil) {
-    guard canPickUp, leftovers == nil else { return }
-    leftovers = LeftoverRoute(city: city)
+    guard canPickUp, leftovers == nil, let store else { return }
+    let opensNew = environment.tripProgress() && !Leftovers.stops(in: store.trip, statusOf: store.status(ofStop:)).isEmpty
+    isReadByWalk = isTripUnread
+    leftovers = LeftoverRoute(city: city, returnsOnly: isPickedUp && !opensNew, readsTrip: isTripUnread)
+  }
+
+  /// For the walk, when `load()` was cut off. The server's answer may be healed from once the
+  /// screen is back, as `load()`'s own is.
+  func readTripAgain() async {
+    guard let store, await store.reload() else { return }
+    isTripUnread = false
+    isFresh = true
   }
 
   /// A leftovers walk the app lost when it was killed opens again, on its city. Last in `load()`,

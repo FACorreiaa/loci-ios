@@ -18,7 +18,8 @@ import UIKit
     earned: [Loci_Achievement_AchievementSummary] = [],
     isOwner: Bool = true,
     progressOn: Bool = true,
-    canPickUp: Bool = true
+    canPickUp: Bool = true,
+    isPickedUp: Bool = false
   ) -> TripProgressHeaderModel {
     TripProgressHeaderModel(
       trip: trip,
@@ -27,6 +28,7 @@ import UIKit
       isOwner: isOwner,
       progressOn: progressOn,
       canPickUp: canPickUp,
+      isPickedUp: isPickedUp,
       now: make.now,
       timeZone: make.utc
     )
@@ -53,6 +55,20 @@ import UIKit
     track.kind = .track
     track.tier = .silver
     return [moment, track]
+  }
+
+  // MARK: While the walk runs
+
+  @Test func theWayBackStaysWithNothingLeftAndWithTheSwitchOff() {
+    #expect(m(twelveOfTwelveNoFinish, isPickedUp: true).offersPickUp)
+    #expect(!m(twelveOfTwelveNoFinish).offersPickUp)
+
+    let off = m(finishedThreeSkipped, earned: earned, progressOn: false, isPickedUp: true)
+    #expect(off.offersPickUp)
+    #expect(!off.isEmpty)
+    #expect(off.line == nil && off.stamp == nil && off.earned == nil, "the button and nothing else")
+    #expect(m(finishedThreeSkipped, earned: earned, progressOn: false).isEmpty)
+    #expect(!m(sevenOfTwelve, isOwner: false, isPickedUp: true).offersPickUp)
   }
 
   // MARK: What it says

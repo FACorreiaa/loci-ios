@@ -10,10 +10,11 @@ nonisolated struct TripProgressHeaderModel: Equatable, Sendable {
   var left = 0
   var earned: String?
   /// Something is left, the reader may walk it, and there is a count or a stamp to pick up from.
+  /// Or the walk is running, whatever the rest says: this is the only way back to its End.
   var offersPickUp = false
 
   /// Nothing to draw.
-  var isEmpty: Bool { line == nil && stamp == nil && earned == nil }
+  var isEmpty: Bool { line == nil && stamp == nil && earned == nil && !offersPickUp }
 
   init(
     trip: Loci_Trip_TripDraft,
@@ -22,16 +23,18 @@ nonisolated struct TripProgressHeaderModel: Equatable, Sendable {
     isOwner: Bool,
     progressOn: Bool,
     canPickUp: Bool,
+    isPickedUp: Bool = false,
     now: Date,
     timeZone: TimeZone
   ) {
+    offersPickUp = isOwner && canPickUp && isPickedUp
     guard progressOn else { return }
     let progress = TripProgress(trip, statusOf: statusOf)
     stamp = TripProgressText.stamp(trip, progress, now: now, timeZone: timeZone)
     line = stamp == nil ? TripProgressText.progressLine(progress, now: now, timeZone: timeZone) : nil
     left = progress.left
     self.earned = isOwner ? TripProgressText.earnedLine(earned) : nil
-    offersPickUp = isOwner && canPickUp && left > 0 && (line != nil || stamp != nil)
+    if left > 0, line != nil || stamp != nil { offersPickUp = isOwner && canPickUp }
   }
 }
 
@@ -59,6 +62,7 @@ struct TripProgressHeader: View {
       isOwner: isOwner,
       progressOn: live.progressOn(),
       canPickUp: isOwner && live.onPickUp != nil,
+      isPickedUp: live.isPickedUp(),
       now: Date(),
       timeZone: .current
     )
@@ -71,8 +75,8 @@ struct TripProgressHeader: View {
         VStack(alignment: .leading, spacing: 4) {
           if let stamp = model.stamp {
             finished(stamp, offersPickUp: model.offersPickUp)
-          } else if let line = model.line {
-            Text(line).lociCoordStyle(10).fixedSize(horizontal: false, vertical: true)
+          } else {
+            if let line = model.line { Text(line).lociCoordStyle(10).fixedSize(horizontal: false, vertical: true) }
             if model.offersPickUp { pickUp(TripProgressCopy.pickUp, padding: 14).buttonStyle(.bordered) }
           }
           if let earned = model.earned { earnedLink(earned) }

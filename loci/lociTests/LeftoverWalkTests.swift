@@ -671,21 +671,16 @@ private actor FakeWait {
   }
 
   /// Seen on another device while it is walked to. That moves no version, so no rebuild runs:
-  /// the walk keeps heading there, and once there it goes on.
-  @Test func theStopBeingWalkedToSeenElsewhereDoesNotHoldTheWalk() async throws {
+  /// the next fix sends the walk on.
+  @Test func theStopBeingWalkedToSeenElsewhereIsMovedPast() async throws {
     let rig = Rig()
     try await rig.startWalking()
     await rig.server.change { $0.days[2].stops[0].status = .done }
     await rig.store.reload()
-    await rig.stopWalk.rebuild(from: rig.store.trip)
-    #expect(rig.stopWalk.visited == [0])
     #expect(rig.current == "f")
-    #expect(rig.stopWalk.phase == .walking)
-
     try await rig.arrive(at: "f")
-    #expect(rig.stopWalk.phase == .arrived)
-    #expect(rig.stopWalk.upcoming == 1)
-    await rig.stopWalk.walkToNext()
+    #expect(rig.stopWalk.visited == [0])
+    #expect(rig.stopWalk.offer == nil)
     #expect(rig.current == "b")
     #expect(rig.stopWalk.phase == .walking)
     #expect(await rig.marks.sent.isEmpty)

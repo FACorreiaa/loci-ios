@@ -16,6 +16,8 @@ struct TripOverviewLive {
   var markAnywhere: (String, LiveStopStatus) async -> Void
   var progressOn: () -> Bool
   var progress: TripProgressModel
-  /// Starts the walk over what is left. Nil when there is none to start.
+  /// Starts the walk over what is left, or goes back to it. Nil when there is none.
   var onPickUp: (() -> Void)?
+  /// The walk over what is left is running: the way back to it, and to its End, stays.
+  var isPickedUp: () -> Bool = { false }
 }

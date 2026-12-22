@@ -46,6 +46,8 @@ import UserNotifications
   /// A trip walk: stops walked away from without an answer. They stay open
   /// on the trip and are not offered again on this walk.
   private var leftOpen: Set<Int> = []
+  /// A stop already done that was picked from the list: it is walked to all the same.
+  private var revisited: String?
   /// Each stop's status in the trip the walk was last rebuilt from (`rebuild(from:)`): a walk
   /// with no ticks settles what that trip settled. A trip walk's ticks adopt the trip instead.
   private var rebuilt: [String: LiveStopStatus] = [:]
@@ -272,6 +274,7 @@ import UserNotifications
     leftOpen.remove(target)
     let stopID = stops[target].id
     if let ticks {
+      revisited = ticks.status(stopID) == .done ? stopID : nil
       // Walking to a stop is wanting to see it after all.
       if ticks.status(stopID) == .skipped { await tick(stopID, .open) }
     } else {
@@ -299,6 +302,7 @@ import UserNotifications
     reached = []
     passed = []
     leftOpen = []
+    revisited = nil
     rebuilt = [:]
     arrivalFix = nil
     rule.reset()
@@ -511,11 +515,12 @@ extension StopWalk {
   /// an answered stop with nothing left to walk to, the walk is over. Asked on every fix, and by
   /// the walk screen when `upcoming` changes; asking again changes nothing.
   ///
-  /// A leftovers walk lets go here of a stop taken out on the Day tab, which hands it no trip.
+  /// A leftovers walk lets go here of a stop taken out on the Day tab, which hands it no trip, and
+  /// of one ticked there: it goes on with no screen up, and must come to an end by itself.
   func followTicks() async {
     if day?.leftCityKey != nil {
       let current = stops.indices.contains(index) ? stops[index].id : nil
-      if let stopID = phase == .walking ? current : offer, isLost(stopID) {
+      if let stopID = phase == .walking ? current : offer, isLost(stopID) || isSeenToElsewhere(stopID) {
         await followLeftovers()
         return
       }
@@ -523,6 +528,13 @@ extension StopWalk {
     // A tick the server may still refuse leaves its stop open again, so it is waited for.
     guard ticks != nil, phase == .arrived, offer == nil, upcoming == nil, ticksOnTheirWay == 0 else { return }
     await finish()
+  }
+
+  /// The stop walked to was done or skipped, or the one asked about done, by no tick of this walk's
+  /// own that the server may still refuse. A stop skipped elsewhere can still be seen: its question stays.
+  private func isSeenToElsewhere(_ stopID: String) -> Bool {
+    guard ticksOnTheirWay == 0, stopID != revisited, let status = ticks?.status(stopID) else { return false }
+    return status == .done || (phase == .walking && status == .skipped)
   }
 
   /// The trip no longer has the stop. The trip is looked at as well, because the day screen
@@ -619,8 +631,9 @@ extension StopWalk {
       await walk(to: next)
       return
     }
-    // A Done could not be ticked on a stop the trip lost. One skipped elsewhere can still be.
-    if let offered = offer, isLost(offered) {
+    // A Done could not be ticked on a stop the trip lost, nor on one done already. One skipped
+    // elsewhere can still be.
+    if let offered = offer, isLost(offered) || isSeenToElsewhere(offered) {
       offer = nil
       arrivalFix = nil
       withdrawArrival(offered)

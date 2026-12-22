@@ -425,11 +425,13 @@ import SwiftProtobuf
 
   /// Reads the trip again. Unsaved reorders and unsent ticks stay on top. A
   /// trip that comes back also ends "offline" and sends the kept ticks.
-  func reload() async {
+  /// False when the server gave no trip.
+  @discardableResult
+  func reload() async -> Bool {
     let marksBefore = markCount
     guard let fresh = try? await client.trip(queue.server.id) else {
       scheduleRetry()
-      return
+      return false
     }
     queue.adopt(fresh)
     // The server answered, so the phone is not offline after all.
@@ -440,6 +442,7 @@ import SwiftProtobuf
     dropOlderTicks()
     scheduleRoute()
     await flushTicks()
+    return true
   }
 
   // MARK: Walk

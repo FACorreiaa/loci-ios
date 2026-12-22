@@ -3,10 +3,15 @@ import SwiftUI
 
 /// "Pick up where you left off": the stops left in one city, walked as a day is.
 /// It orders them once as it opens, then hands them to `WalkDayView`.
+///
+/// `returnsOnly` goes back to the running walk, whatever screen started it. `refresh` reads the
+/// trip again before the stops are picked.
 struct LeftoversWalkView: View {
   private let city: String?
   private let store: LiveDayStore
   private let stopWalk: StopWalk
+  private let returnsOnly: Bool
+  private let refresh: (() async -> Void)?
   @State private var walk: LeftoverWalk
   /// `.task` runs again on every appear; the walk opens once per push.
   @State private var didOpen = false
@@ -16,11 +21,15 @@ struct LeftoversWalkView: View {
     city: String?,
     fix: @escaping @Sendable () async -> CLLocationCoordinate2D?,
     accountID: @escaping () -> String = { AuthSessionManager.shared.currentUserID ?? "" },
-    stopWalk: StopWalk = .shared
+    stopWalk: StopWalk = .shared,
+    returnsOnly: Bool = false,
+    refresh: (() async -> Void)? = nil
   ) {
     self.city = city
     self.store = store
     self.stopWalk = stopWalk
+    self.returnsOnly = returnsOnly
+    self.refresh = refresh
     _walk = State(initialValue: LeftoverWalk(store: store, fix: fix, accountID: accountID))
   }
 
@@ -46,10 +55,11 @@ struct LeftoversWalkView: View {
     .task {
       guard !didOpen else { return }
       didOpen = true
-      if let running = LeftoverWalk.underWay(on: stopWalk, store: store, city: city) {
+      if let running = LeftoverWalk.underWay(on: stopWalk, store: store, city: city, returnsOnly: returnsOnly) {
         walk = running
+        await running.catchUp(with: store)
       } else {
-        await walk.show(city: city, on: stopWalk)
+        await walk.show(city: city, on: stopWalk, refresh: refresh)
       }
     }
   }
