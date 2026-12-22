@@ -140,6 +140,11 @@ private actor FakeWait {
   var id = "me"
 }
 
+/// The places a visit was filed for.
+@MainActor private final class Visits {
+  var names: [String] = []
+}
+
 @MainActor private struct Rig {
   let walk: LeftoverWalk
   let store: LiveDayStore
@@ -152,6 +157,7 @@ private actor FakeWait {
   let account: Account
   let sessions: WalkSessionStore
   let stopWalk: StopWalk
+  let visits = Visits()
 
   init(_ trip: Loci_Trip_TripDraft = iberia(), support: StopOrderSupport = .new, at here: CLLocationCoordinate2D? = lisbon) {
     let suite = UserDefaults(suiteName: "leftover-walk-\(UUID().uuidString)") ?? .standard
@@ -193,6 +199,7 @@ private actor FakeWait {
       WalkNavigator.Leg(coordinates: [from, to], meters: WalkingRoute.distance(from, to), expectedTravelTime: 120)
     })
     stopWalk = StopWalk(navigator: navigator, live: false, sessions: sessions)
+    stopWalk.reportVisit = { [visits] visit, _ in visits.names.append(visit.poiName) }
   }
 
   var day: WalkDay? {
@@ -207,6 +214,22 @@ private actor FakeWait {
     await walk.open()
     let ticks = try #require(walk.ticks)
     await stopWalk.start(try #require(day), from: lisbon, ticks: ticks)
+  }
+
+  /// A plain walk on one day of the trip, with the day screen's ticks.
+  func startDayWalk() async throws {
+    let day = try #require(store.trip.days.first)
+    await stopWalk.start(
+      WalkDay.from(trip: store.trip, day: day),
+      from: lisbon,
+      ticks: WalkTicks(store: store, dayID: day.id, accountID: account.id)
+    )
+  }
+
+  /// Taken out on the Day tab, which tells the walk nothing.
+  func remove(_ id: String) throws {
+    store.select(dayID: try #require(TripProgress.dayID(ofStop: id, in: store.trip)))
+    store.remove(stopID: id)
   }
 
   /// Two accurate fixes on the stop's pin.
@@ -781,5 +804,106 @@ extension LeftoverStopWalkTests {
     #expect(rig.stopWalk.offer == nil)
     #expect(rig.stopWalk.phase == .arrived)
     #expect(rig.stopWalk.upcoming == 1)
+  }
+}
+
+// MARK: - The visit a Done files
+
+@MainActor @Suite(.serialized) struct WalkDoneVisitTests {
+  /// Day 1 with b and c both open: a day walk's trip.
+  private var dayTrip: Loci_Trip_TripDraft { edited(iberia(), ["c": .open]) }
+
+  @Test func aDoneFilesItsVisitOnce() async throws {
+    let rig = Rig()
+    try await rig.startWalking()
+    try await rig.arrive(at: "f")
+    await rig.stopWalk.answer(done: true)
+    #expect(rig.visits.names == ["F"])
+  }
+
+  @Test func aDoneOnALostLeftoverFilesNothingAndMovesOn() async throws {
+    let rig = Rig()
+    try await rig.startWalking()
+    try await rig.arrive(at: "f")
+    try rig.remove("f")
+    await rig.stopWalk.answer(done: true)
+    #expect(rig.visits.names.isEmpty)
+    #expect(await rig.marks.sent.isEmpty)
+    #expect(rig.stopWalk.offer == nil)
+    #expect(rig.stopWalk.phase == .arrived)
+    #expect(rig.stopWalk.upcoming == 1)
+  }
+
+  @Test func aDoneOnTheLastLostLeftoverEndsTheWalk() async throws {
+    let rig = Rig(edited(iberia(), ["b": .done, "c": .done]))
+    try await rig.startWalking()
+    try await rig.arrive(at: "f")
+    try rig.remove("f")
+    await rig.stopWalk.answer(done: true)
+    #expect(rig.visits.names.isEmpty)
+    #expect(rig.stopWalk.phase == .done)
+  }
+
+  @Test func aDoneOnALostStopOfADayWalkFilesNothing() async throws {
+    let rig = Rig(dayTrip)
+    try await rig.startDayWalk()
+    try await rig.arrive(at: "b")
+    try rig.remove("b")
+    await rig.stopWalk.answer(done: true)
+    #expect(rig.visits.names.isEmpty)
+    #expect(rig.stopWalk.upcoming == 2)
+
+    await rig.stopWalk.walkToNext()
+    try await rig.arrive(at: "c")
+    try rig.remove("c")
+    await rig.stopWalk.answer(done: true)
+    #expect(rig.visits.names.isEmpty)
+    #expect(await rig.marks.sent.isEmpty)
+    #expect(rig.stopWalk.phase == .done)
+  }
+
+  /// The store still answers for a lost stop it has ticked before; the trip does not have it.
+  @Test func aLostStopTickedBeforeIsStillLost() async throws {
+    let rig = Rig(edited(iberia(), ["b": .done, "c": .open]))
+    try await rig.startDayWalk()
+    await rig.store.markAnywhere(stopID: "c", .skipped)
+    await rig.stopWalk.jump(to: 2)  // opens it again
+    try await rig.arrive(at: "c")
+    try rig.remove("c")
+    #expect(rig.store.status(ofStop: "c") == .open)
+    await rig.stopWalk.answer(done: true)
+    #expect(rig.visits.names.isEmpty)
+    #expect(rig.stopWalk.offer == nil)
+    #expect(rig.stopWalk.phase == .done)
+  }
+
+  /// Lost while its tick is on its way.
+  @Test(arguments: [true, false]) func aStopLostDuringItsDoneFilesNothing(isDayWalk: Bool) async throws {
+    let rig = Rig(dayTrip)
+    if isDayWalk { try await rig.startDayWalk() } else { try await rig.startWalking() }
+    let id = isDayWalk ? "b" : "f"
+    try await rig.arrive(at: id)
+    await rig.marks.gate.hold()
+    let answered = Task { await rig.stopWalk.answer(done: true) }
+    await rig.marks.gate.arrived(1)
+    try rig.remove(id)
+    await rig.marks.gate.open()
+    await answered.value
+    #expect(rig.visits.names.isEmpty)
+    #expect(rig.stopWalk.phase == .arrived)
+  }
+
+  /// Kept offline, a Done is still a Done.
+  @Test func theLastDoneKeptOfflineFilesItsVisitAndEndsTheWalk() async throws {
+    let rig = Rig(edited(iberia(), ["b": .done]))
+    rig.store.setOffline(true)
+    await rig.marks.failAlways(TripRPCError(code: .unavailable, message: "down"))
+    await rig.store.markAnywhere(stopID: "c", .open)
+    try await rig.startDayWalk()
+    try await rig.arrive(at: "c")
+    await rig.stopWalk.answer(done: true)
+    #expect(rig.store.isUnsent("c"))
+    #expect(rig.visits.names == ["C"])
+    #expect(rig.stopWalk.phase == .done)
   }
 }

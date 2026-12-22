@@ -63,6 +63,8 @@ import UserNotifications
 
   /// Off in tests: no pedometer, location loop, Live Activity or notifications.
   let live: Bool
+  /// Files the visit a Done stands for. Does nothing unless `live`; tests listen here.
+  @ObservationIgnored var reportVisit: (SpotVisit, CLLocation?) -> Void = { _, _ in }
   /// Where the walk last knew the person was, for routes before the first fix.
   private var origin: CLLocationCoordinate2D?
   private var activity: Activity<NearbyWalkAttributes>?
@@ -77,6 +79,7 @@ import UserNotifications
     self.live = live
     self.sessions = sessions
     if live {
+      reportVisit = { ProgressReporter.arrived($0, location: $1) }
       navigator.onArrive = { [weak self] place, location in
         guard let self else { return }
         // On a trip walk arriving is only an offer: the visit is filed once
@@ -103,9 +106,9 @@ import UserNotifications
   var upcoming: Int? { Self.nextIndex(after: index, count: stops.count, settled: settled) }
 
   private var settled: Set<Int> {
-    guard let ticks else { return visited.union(skipped).union(settledByTrip) }
+    guard ticks != nil else { return visited.union(skipped).union(settledByTrip) }
     // A stop the trip no longer has is settled too: there is nothing to walk to.
-    let gone = Set(stops.indices.filter { ticks.status(stops[$0].id) == nil })
+    let gone = Set(stops.indices.filter { isLost(stops[$0].id) })
     return visited.union(skipped).union(leftOpen).union(gone)
   }
 
@@ -185,14 +188,15 @@ import UserNotifications
     offer = nil
     withdrawArrival(offered)
     if done {
-      await tick(offered, .done)
+      // Nothing to tick on a stop the trip lost, which may also happen while its tick is sent.
+      if !isLost(offered) { await tick(offered, .done) }
       if keepsOffer(of: offered) {
         offer = offered
         refreshActivity(force: true)
         return
       }
       // Looked up again: a rebuild during the tick may have moved the stop, or taken it out.
-      if let stop = stops.first(where: { $0.id == offered }) {
+      if !isLost(offered), let stop = stops.first(where: { $0.id == offered }) {
         fileVisit(stop)
       } else {
         arrivalFix = nil
@@ -211,8 +215,8 @@ import UserNotifications
   private func fileVisit(_ stop: WalkStop) {
     let fix = arrivalFix ?? location
     arrivalFix = nil
-    guard live, let ticks else { return }
-    ProgressReporter.arrived(SpotVisit(stop.poi, tripID: ticks.tripID), location: fix)
+    guard let ticks else { return }
+    reportVisit(SpotVisit(stop.poi, tripID: ticks.tripID), fix)
   }
 
   /// A walk already running on this trip, reached again from its day screen:
@@ -521,8 +525,14 @@ extension StopWalk {
     await finish()
   }
 
-  /// The trip no longer has the stop.
-  private func isLost(_ stopID: String) -> Bool { ticks.map { $0.status(stopID) == nil } ?? false }
+  /// The trip no longer has the stop. The trip is looked at as well, because the day screen
+  /// still answers for a lost stop it once ticked.
+  private func isLost(_ stopID: String) -> Bool {
+    guard let ticks else { return false }
+    if ticks.status(stopID) == nil { return true }
+    guard let trip = ticks.trip?() else { return false }
+    return TripProgress.dayID(ofStop: stopID, in: trip) == nil
+  }
 
   private func tick(_ stopID: String, _ status: LiveStopStatus) async {
     ticksOnTheirWay += 1
@@ -534,7 +544,7 @@ extension StopWalk {
   /// question is asked again, or the walk would end with the stop open.
   private func keepsOffer(of stopID: String) -> Bool {
     phase == .arrived && stops.indices.contains(index) && stops[index].id == stopID
-      && upcoming == nil && ticks?.status(stopID) == .open
+      && upcoming == nil && ticks?.status(stopID) == .open && !isLost(stopID)
   }
 }
 
