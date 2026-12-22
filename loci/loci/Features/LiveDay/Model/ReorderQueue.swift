@@ -83,6 +83,9 @@ nonisolated enum ReorderReplay {
   private(set) var pending: [Edit] = []
   /// The save in flight.
   private(set) var saving: Save?
+  /// The server copy holds marks written here for "Mark them seen", and the trip
+  /// has not been read since. It is not the server's word, so nothing is healed from it.
+  var holdsNotedHistory = false
   /// Shown once after a save that did not stick.
   var notice: String?
   /// Called when the server's copy changed or a save gave up, so whoever
@@ -209,14 +212,16 @@ nonisolated enum ReorderReplay {
 
   /// A tick the server took. It answers with no trip, so the copy in hand is
   /// told here; what is drawn from that copy offline then shows it. A real tick,
-  /// whatever its status, is no longer one seen before the trip.
-  func noteStatus(_ status: LiveStopStatus, stopID: String, at date: Date) {
+  /// whatever its status, is no longer one seen before the trip; only "Mark them
+  /// seen" notes one that is (`fromHistory`).
+  func noteStatus(_ status: LiveStopStatus, stopID: String, at date: Date, fromHistory: Bool = false) {
     guard let day = server.days.firstIndex(where: { $0.stops.contains { $0.id == stopID } }),
       let index = server.days[day].stops.firstIndex(where: { $0.id == stopID })
     else { return }
     var next = server
     next.days[day].stops[index].status = status.proto
-    next.days[day].stops[index].fromHistory = false
+    next.days[day].stops[index].fromHistory = fromHistory
+    if fromHistory { holdsNotedHistory = true }
     if status == .open {
       next.days[day].stops[index].clearStatusAt()
     } else {

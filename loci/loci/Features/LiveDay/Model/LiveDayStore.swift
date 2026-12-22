@@ -433,6 +433,8 @@ import SwiftProtobuf
       scheduleRetry()
       return false
     }
+    // An older copy is refused below, and the noted marks stay.
+    if fresh.version >= queue.server.version { queue.holdsNotedHistory = false }
     queue.adopt(fresh)
     // The server answered, so the phone is not offline after all.
     isOffline = false
@@ -730,6 +732,18 @@ extension LiveDayStore {
       let stop = LiveDayModel(trip: queue.trip, dayID: day.id, statuses: shownStatuses)?.stops.first(where: { $0.id == stopID })
     else { return }
     await tick(stop, dayID: day.id, status)
+  }
+
+  /// The server marked these stops seen ("Mark them seen"). It answers with no trip,
+  /// so this is written here as `confirm` writes a tick, and the rows and Undo do not
+  /// wait for a read. A hand tick not answered yet stays as it is.
+  func noteSeen(_ stopIDs: [String]) {
+    readKept()
+    for stopID in stopIDs where unsent[stopID] == nil {
+      confirmed[stopID] = nil
+      queue.noteStatus(.done, stopID: stopID, at: now(), fromHistory: true)
+    }
+    scheduleRoute()
   }
 
   /// The stop has a tick the server has not answered for yet.

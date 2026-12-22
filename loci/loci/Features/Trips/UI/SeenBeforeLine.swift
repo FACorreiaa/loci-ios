@@ -80,9 +80,11 @@ struct SeenBeforeLine: View {
   ) async -> String? {
     switch await live.progress.markSeen(ids) {
     case .marked(let response):
-      // Through the store, so a running walk is never handed an older trip.
-      await live.reload()
       let marked = response.markedStopIds
+      // Noted first, so the rows and Undo hold even when the read fails. The read
+      // goes through the store, so a running walk is never handed an older trip.
+      live.noteSeen(marked)
+      await live.reload()
       toasts.show(TripProgressCopy.markedSeen(marked.count), actionTitle: TripProgressCopy.undo) {
         for id in marked where SeenBefore.isAsMarked(id, trip: live.trip(), statusOf: live.status) {
           await live.markAnywhere(id, .open)

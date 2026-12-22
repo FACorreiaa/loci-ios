@@ -21,6 +21,8 @@ struct TripOverviewLive {
   var onPickUp: (() -> Void)?
   /// The walk over what is left is running: the way back to it, and to its End, stays.
   var isPickedUp: () -> Bool = { false }
+  /// Writes what "Mark them seen" marked into the store, ahead of the read.
+  var noteSeen: ([String]) -> Void = { _ in }
 
   /// The line under a stop's name on Overview, read from the store's copy of the
   /// stop. Nil with the switch off. Only the owner is told where they have been.

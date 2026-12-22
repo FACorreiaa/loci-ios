@@ -199,7 +199,8 @@ struct LeftoverRoute: Identifiable, Hashable {
     guard isAnswered, !Task.isCancelled else { return }
     // A tick may have been answered meanwhile, and that call may have said the
     // server has no trip progress.
-    guard isFresh, environment.tripProgress() else { return }
+    // Marks noted without a read since wait for one: the heal is not spent on them.
+    guard isFresh, environment.tripProgress(), !store.queue.holdsNotedHistory else { return }
     isFresh = false
     guard !isPastHealing else { return }
     let trip = store.queue.server
@@ -365,7 +366,8 @@ struct LeftoverRoute: Identifiable, Hashable {
       progressOn: { environment.tripProgress() },
       progress: progress,
       onPickUp: canPickUp ? { [weak self] in self?.pickUp() } : nil,
-      isPickedUp: { [weak self] in self?.isPickedUp ?? false }
+      isPickedUp: { [weak self] in self?.isPickedUp ?? false },
+      noteSeen: { store.noteSeen($0) }
     )
   }
 
