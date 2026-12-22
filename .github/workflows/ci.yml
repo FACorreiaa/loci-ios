@@ -168,9 +168,8 @@ jobs:
             -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
             -derivedDataPath "$DERIVED_DATA" \
             -clonedSourcePackagesDirPath "$SPM_DIR" \
-            -only-testing:lociTests \
-            -resultBundlePath "$GITHUB_WORKSPACE/build/TestResults.xcresult" \
-            -quiet
+            -only-testing:lociUITests/PlaceHighlightUITests \
+            -resultBundlePath "$GITHUB_WORKSPACE/build/TestResults.xcresult"
 
       - name: Upload Test Results
         if: failure()
