@@ -109,9 +109,9 @@ struct MyReviewsView: View {
   }
 }
 
-/// A reviewed (or reported) place's detail, opened from My reviews or
-/// Contribute › Your reports: the row's own name first, then the stored place
-/// from GetPOI (the saved-place pattern).
+/// A stored place's detail by its id, opened from My reviews, Contribute › Your
+/// reports or Discover's "Worth seeing": the row's own name first, then the
+/// stored place from GetPOI (the saved-place pattern).
 struct ReviewedPlaceView: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   let poiID: String

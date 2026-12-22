@@ -67,6 +67,7 @@ struct PlaceHeroPreview: View {
       .background { Color.lociPaper.ignoresSafeArea() }
       .navigationTitle("Discover")
       .navigationBarTitleDisplayMode(model.showsHero ? .inline : .automatic)
+      .appRouteDestinations()
       .task { await model.load(today: nil, continueTrip: nil) }
     }
   }

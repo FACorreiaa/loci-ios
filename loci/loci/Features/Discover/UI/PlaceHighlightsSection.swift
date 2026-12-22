@@ -3,8 +3,9 @@ import LociConnectProto
 import SwiftUI
 
 /// "Worth seeing" (web: PlaceHighlights): one large and four small credited
-/// pictures of the place's top sights, hidden with fewer than three. Distance
-/// and bearing only when the hero is about where the traveller stands.
+/// pictures of the place's top sights, hidden with fewer than three. A tap opens
+/// the place. Distance and bearing only when the hero is about where the
+/// traveller stands.
 struct PlaceHighlightsSection: View {
   let city: String
   let highlights: [Loci_Localcontext_PlaceHighlight]
@@ -42,20 +43,32 @@ private struct HighlightTile: View {
   }
 
   var body: some View {
+    // The credit is its own link, so it stays outside the one to the place.
     VStack(alignment: .leading, spacing: 4) {
-      picture
-      Text(highlight.name).font(large ? .lociHeadline(17) : .lociBody(15)).foregroundStyle(Color.lociInk).lineLimit(2)
-      if !meta.isEmpty { Text(meta).lociCoordStyle(9) }
-      if !highlight.imageAuthor.isEmpty {
-        let credit = "Photo: \(highlight.imageAuthor)\(highlight.imageLicence.isEmpty ? "" : ", \(highlight.imageLicence)")"
-        if let url = URL(string: highlight.imageSourceURL), !highlight.imageSourceURL.isEmpty {
-          Link(credit, destination: url).font(.lociCaption(10)).foregroundStyle(Color.lociMutedInk).lineLimit(1)
-        } else {
-          Text(credit).font(.lociCaption(10)).foregroundStyle(Color.lociMutedInk).lineLimit(1)
+      NavigationLink(value: AppRoute.place(id: highlight.poiID, name: highlight.name)) {
+        VStack(alignment: .leading, spacing: 4) {
+          picture
+          Text(highlight.name).font(large ? .lociHeadline(17) : .lociBody(15)).foregroundStyle(Color.lociInk)
+            .lineLimit(2).multilineTextAlignment(.leading)
+          if !meta.isEmpty { Text(meta).lociCoordStyle(9) }
         }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+      }
+      .buttonStyle(.plain)
+      credit
+    }
+  }
+
+  @ViewBuilder private var credit: some View {
+    if !highlight.imageAuthor.isEmpty {
+      let credit = "Photo: \(highlight.imageAuthor)\(highlight.imageLicence.isEmpty ? "" : ", \(highlight.imageLicence)")"
+      if let url = URL(string: highlight.imageSourceURL), !highlight.imageSourceURL.isEmpty {
+        Link(credit, destination: url).font(.lociCaption(10)).foregroundStyle(Color.lociMutedInk).lineLimit(1)
+      } else {
+        Text(credit).font(.lociCaption(10)).foregroundStyle(Color.lociMutedInk).lineLimit(1)
       }
     }
-    .accessibilityElement(children: .combine)
   }
 
   private var picture: some View {

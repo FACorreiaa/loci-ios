@@ -934,6 +934,7 @@ full bleed, with the search box beneath it. RPCs, all on proto v5.63.0:
 |---|---|---|
 | `LocalContextService.GetPlaceBrief` | `device` (2 dp), else `city_id` (UUID only) or `city_name`, plus `country_code` (two letters only) and `device_time_zone` | `PlaceBrief`: city, current?, up to 16 days, attribution, photo?, estimated |
 | `LocalContextService.GetPlaceHighlights` | `city_id` from the brief, limit 8 | skipped when the brief has no `city.id` |
+| `PoiService.GetPOI` | `poi_id` of a tapped highlight | `AppRoute.place` → `ReviewedPlaceView`; the name shows while it loads |
 | `GastronomyService.GetCityGastronomy` | `city_name`, `cached_only: true` | `NotFound` = not written yet: "See what {city} eats" asks without `cached_only` |
 
 *Which place* (`PlaceSource.pick`, pure and tested): the device, only when
