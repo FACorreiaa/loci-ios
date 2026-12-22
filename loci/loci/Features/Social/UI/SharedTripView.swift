@@ -16,11 +16,17 @@ struct SharedTripView: View {
   var body: some View {
     List {
       if let trip {
+        let stamp = stamp(trip)
         Section {
           TripHero(trip: trip).listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
         }
-        if let stamp = stamp(trip) {
-          TripStampLine(text: stamp).listRowBackground(Color.clear).listRowSeparator(.hidden)
+        // Pulls the stamp up to the hero, in its own section so the hero keeps its corners.
+        .listSectionSpacing(stamp == nil ? .default : .custom(8))
+        if let stamp {
+          TripStampLine(text: stamp)
+            .frame(minHeight: LociTheme.minTapTarget, alignment: .top)
+            .listRowInsets(EdgeInsets(top: 0, leading: LociTheme.defaultPadding, bottom: 0, trailing: LociTheme.defaultPadding))
+            .listRowBackground(Color.clear).listRowSeparator(.hidden)
         }
         if trip.hasOwner {
           Section {
