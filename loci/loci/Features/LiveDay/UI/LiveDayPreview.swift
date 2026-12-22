@@ -47,6 +47,8 @@ struct LiveDayPreview: View {
     case leftovers
     /// Every place of the leftovers trip seen on another trip: "Mark them seen" would finish it.
     case seenBefore
+    /// App Store screenshots: a day with every stop placed, and a trip to pick up again on its Overview.
+    case storeDay, storePickUp
 
     static var requested: Variant {
       let arguments = ProcessInfo.processInfo.arguments
@@ -84,7 +86,7 @@ struct LiveDayPreview: View {
             .navigationDestination(for: String.self) { _ in
               TripScreen(
                 tripID: trip.id,
-                opensOn: variant == .noStops ? .day : nil,
+                opensOn: variant == .noStops ? .day : variant == .storePickUp ? .overview : nil,
                 dayID: variant == .noStops ? "bcn-day-1" : nil,
                 environment: environment,
                 initial: initial
@@ -184,7 +186,7 @@ struct LiveDayPreview: View {
       overviewTrip: trip,
       refreshLists: {}
     )
-    if variant == .leftovers || variant == .seenBefore {
+    if variant == .leftovers || variant == .seenBefore || variant == .storePickUp {
       environment.tripProgress = { true }
       environment.progress = variant == .seenBefore ? previewSeenBefore(trip.days.flatMap(\.stops).map(\.id)) : previewProgress
       environment.leftoverFix = { CLLocationCoordinate2D(latitude: 41.3962, longitude: 2.1748) }
@@ -216,6 +218,15 @@ struct LiveDayPreview: View {
     )
   }
 
+  /// Day 1 with no stop the server could not place.
+  private static func placeEveryStop(in trip: inout Loci_Trip_TripDraft) {
+    trip.days[0].stops[3].check.status = .checked
+    trip.days[0].stops[4].name = "El Xampanyet"
+    trip.days[0].stops[4].latitude = 41.3846
+    trip.days[0].stops[4].longitude = 2.1816
+    trip.days[0].stops[4].check.status = .checked
+  }
+
   private static func trip(for variant: Variant) -> Loci_Trip_TripDraft {
     var trip = Loci_Trip_TripDraft.previewBarcelona
     switch variant {
@@ -239,6 +250,16 @@ struct LiveDayPreview: View {
       trip.days[0].stops = []
       trip.days[0].travelDay = true
       if let today = DayTimeline.utcMidnight(ofDayContaining: Date()) { trip.days[0].date = .init(date: today) }
+    case .storeDay:
+      placeEveryStop(in: &trip)
+    case .storePickUp:
+      placeEveryStop(in: &trip)
+      trip.savedAt = .init(date: Date())
+      for index in 0...2 {
+        trip.days[0].stops[index].status = .done
+        trip.days[0].stops[index].statusAt = .init(date: Date(timeIntervalSinceNow: -20 * 86_400))
+      }
+      trip.days[0].stops[3].status = .skipped
     case .leftovers, .seenBefore:
       trip.savedAt = .init(date: Date())
       trip.days[0].stops[0].status = .done
