@@ -7,7 +7,7 @@ struct ReviewPromptToggle: View {
 
   var body: some View {
     Toggle(isOn: $reviews.isEnabled) {
-      Label("Ask me to rate Loci", systemImage: "star.bubble")
+      Label("Ask me to rate Lugarly", systemImage: "star.bubble")
     }
   }
 }

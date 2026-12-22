@@ -19,9 +19,9 @@ struct ShareTargetTests {
 
   @Test func fallbackTextIsTodaysTextShare() {
     let place = ShareTarget.place(id: "p", name: "Tasca do Chico", destination: .restaurants, address: "Rua do Diário 39")
-    #expect(place.fallbackText == "Tasca do Chico\nRua do Diário 39\nGenerated from Loci\nhttps://lociai.fyi")
-    #expect(ShareTarget.list(id: "l", name: "Lisbon cafés").fallbackText == "Lisbon cafés\nGenerated from Loci\nhttps://lociai.fyi")
-    #expect(ShareTarget.itinerary(id: "i", title: "Porto weekend").fallbackText == "Porto weekend\nGenerated from Loci\nhttps://lociai.fyi")
+    #expect(place.fallbackText == "Tasca do Chico\nRua do Diário 39\nGenerated from Lugarly\nhttps://lociai.fyi")
+    #expect(ShareTarget.list(id: "l", name: "Lisbon cafés").fallbackText == "Lisbon cafés\nGenerated from Lugarly\nhttps://lociai.fyi")
+    #expect(ShareTarget.itinerary(id: "i", title: "Porto weekend").fallbackText == "Porto weekend\nGenerated from Lugarly\nhttps://lociai.fyi")
   }
 
   @Test func onlyStoredPlacesCanBeLinked() {

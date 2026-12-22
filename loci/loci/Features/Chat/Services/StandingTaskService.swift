@@ -45,7 +45,7 @@ nonisolated enum WatchError: LocalizedError, Equatable, Sendable {
     case .notFound: "That conversation or task isn't there any more."
     case .tooMany: "You already have 10 standing tasks. Remove one in Settings › Standing tasks, then try again."
     case .signedOut: "Your session has ended. Sign in again to set up standing tasks."
-    case .offline: "Couldn't reach Loci. Check your connection and try again."
+    case .offline: "Couldn't reach Lugarly. Check your connection and try again."
     case .other: "Something went wrong setting that up. Try again in a moment."
     }
   }

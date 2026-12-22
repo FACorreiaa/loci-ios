@@ -52,7 +52,7 @@ public nonisolated struct SessionLink: Sendable, Equatable, Hashable {
   /// segment). Returns nil for anything else, including `loci://oauth2redirect/…`,
   /// which belongs to ASWebAuthenticationSession.
   /// Hosts whose result links open in the app (Universal Links, `applinks:` in loci.entitlements).
-  public static let webHosts: Set<String> = ["lociai.fyi", "www.lociai.fyi"]
+  public static let webHosts: Set<String> = ["lociai.fyi", "www.lociai.fyi", "lugarly.com", "www.lugarly.com"]
 
   /// `loci://itinerary?sessionId=…` (notifications, OAuth-era deep links) or
   /// `https://lociai.fyi/itinerary?sessionId=…` (a shared web link). Web's
@@ -235,7 +235,7 @@ nonisolated extension AppLink {
     guard let host = url.host()?.lowercased() else { return nil }
     let segments = Array(url.pathComponents.dropFirst())
     if SessionLink.webHosts.contains(host) { return segments }
-    guard host == ShareLinks.apiHost, segments.first?.lowercased() == "share" else { return nil }
+    guard ShareLinks.apiHosts.contains(host), segments.first?.lowercased() == "share" else { return nil }
     return segments
   }
 

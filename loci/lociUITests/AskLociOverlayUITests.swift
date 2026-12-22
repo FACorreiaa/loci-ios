@@ -33,7 +33,7 @@ final class AskLociOverlayUITests: XCTestCase {
 
     XCTAssertTrue(app.buttons["Close"].isHittable, "Close is off screen with the keyboard up")
     app.buttons["Close"].tap()
-    XCTAssertFalse(field.waitForExistence(timeout: 1), "Close did not close Ask Loci")
+    XCTAssertFalse(field.waitForExistence(timeout: 1), "Close did not close Ask Lugarly")
   }
 
   /// The panel leaves a strip of backdrop above it, and a tap there closes it.
@@ -45,7 +45,7 @@ final class AskLociOverlayUITests: XCTestCase {
 
     // Just under the status bar: backdrop, not panel.
     app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
-    XCTAssertFalse(field.waitForExistence(timeout: 1), "A tap above the panel did not close Ask Loci")
+    XCTAssertFalse(field.waitForExistence(timeout: 1), "A tap above the panel did not close Ask Lugarly")
   }
 
   @MainActor func testCloseStaysReachableAfterATypedQuestion() throws {

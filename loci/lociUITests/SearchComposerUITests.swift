@@ -20,7 +20,7 @@ final class SearchComposerUITests: XCTestCase {
 
   @MainActor func testReturnSends() throws {
     let app = try launch()
-    let field = app.textFields.matching(NSPredicate(format: "placeholderValue BEGINSWITH 'Ask Loci'")).firstMatch
+    let field = app.textFields.matching(NSPredicate(format: "placeholderValue BEGINSWITH 'Ask Lugarly'")).firstMatch
     XCTAssertTrue(field.waitForExistence(timeout: 5), "No search box on the Assistant tab")
     field.tap()
     field.typeText("3 days in Lisbon\n")

@@ -127,7 +127,7 @@ struct TripTurnTests {
     #expect(TripEditCopy.handled == "That's already been handled.")
     #expect(TripEditCopy.failedFallback == "I couldn't work that change out. Nothing was changed.")
     #expect(TripEditCopy.pickFallback == "Which trip do you mean?")
-    #expect(TripEditCopy.dropped == "The connection dropped before Loci answered. Try again.")
+    #expect(TripEditCopy.dropped == "The connection dropped before Lugarly answered. Try again.")
     #expect(TripEditCopy.planReplaced == "Plan replaced.")
     #expect(TripEditCopy.tripUpdated == "Trip updated")
     #expect(TripEditCopy.notFoundTitle == "Couldn't find those places")

@@ -539,7 +539,7 @@ private struct PercentileCardView: View {
     ZStack {
       RecapPalette.sand
       VStack(spacing: 5 * k.u) {
-        Kicker(text: "Of every Loci traveller this year", k: k).foregroundStyle(RecapPalette.muted).frame(maxWidth: .infinity, alignment: .leading)
+        Kicker(text: "Of every Lugarly traveller this year", k: k).foregroundStyle(RecapPalette.muted).frame(maxWidth: .infinity, alignment: .leading)
         seal.frame(width: 70 * k.u, height: 70 * k.u).rotationEffect(.degrees(8)).thud(appeared, 0.4).padding(.vertical, 4 * k.u)
         if card.value > 0 { Kicker(text: "\(count(card.value, "place", "places")) this year", k: k).rise(appeared, 1) }
         if !card.headline.isEmpty {

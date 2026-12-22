@@ -25,7 +25,7 @@ struct AccessibilityNeedsSection: View {
   private var needs: Binding<AccessibilityNeedsDraft> { $draft.accessibility }
 
   static let consentExplanation = """
-    Tell Loci what you need, such as step-free routes, rest breaks or an accessible toilet, \
+    Tell Lugarly what you need, such as step-free routes, rest breaks or an accessible toilet, \
     and plans are built around it. This is health information: it is kept on this profile only, \
     never shown to other travellers or used for ads, and you can delete it at any time.
     """
@@ -35,7 +35,7 @@ struct AccessibilityNeedsSection: View {
   @ViewBuilder private var consent: some View {
     if !draft.hasStoredAccessibility || draft.clearAccessibility {
       SwiftUI.Section {
-        Toggle("Let Loci store my accessibility needs", isOn: $draft.accessibilityConsentGiven).accessibilityIdentifier("accessibility.consent")
+        Toggle("Let Lugarly store my accessibility needs", isOn: $draft.accessibilityConsentGiven).accessibilityIdentifier("accessibility.consent")
       } header: {
         Text("Plans that work for you")
       } footer: {
@@ -95,7 +95,7 @@ struct AccessibilityNeedsSection: View {
 
   private var ownWords: some View {
     SwiftUI.Section {
-      TextField("Anything else Loci should know", text: needs.notes, axis: .vertical).lineLimit(2...5).onChange(of: draft.accessibility.notes) {
+      TextField("Anything else Lugarly should know", text: needs.notes, axis: .vertical).lineLimit(2...5).onChange(of: draft.accessibility.notes) {
         _,
         value in
         if value.count > AccessibilityNeedsDraft.notesLimit { draft.accessibility.notes = String(value.prefix(AccessibilityNeedsDraft.notesLimit)) }
@@ -119,7 +119,7 @@ struct AccessibilityNeedsSection: View {
         Button("Delete my accessibility info", role: .destructive) { draft.deleteAccessibility() }.accessibilityIdentifier("accessibility.delete")
       }
     } footer: {
-      Text("Deleting also withdraws your consent. Loci will ask again before storing needs.")
+      Text("Deleting also withdraws your consent. Lugarly will ask again before storing needs.")
     }
   }
 }

@@ -112,8 +112,8 @@ struct EatNearbyTests {
 
   @Test func saysHowLittleItKnows() {
     #expect(EatNearby.summary(count: 0, stopName: "Castelo").contains("doesn't know anywhere"))
-    #expect(EatNearby.summary(count: 1, stopName: "Castelo") == "Loci only knows 1 place to eat near Castelo.")
-    #expect(EatNearby.summary(count: 5, stopName: "Castelo") == "Places Loci knows near Castelo")
+    #expect(EatNearby.summary(count: 1, stopName: "Castelo") == "Lugarly only knows 1 place to eat near Castelo.")
+    #expect(EatNearby.summary(count: 5, stopName: "Castelo") == "Places Lugarly knows near Castelo")
     #expect(
       EatNearby.googleURL(stopName: "Castelo", city: "Lisbon")?.absoluteString
         == "https://www.google.com/maps/search/?api=1&query=restaurants%20near%20Castelo%2C%20Lisbon"

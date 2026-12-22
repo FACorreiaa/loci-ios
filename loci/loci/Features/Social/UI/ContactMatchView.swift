@@ -39,8 +39,8 @@ struct ContactMatchView: View {
         }
       } footer: {
         VStack(alignment: .leading, spacing: 6) {
-          Text("Friends show up here when the number or email in your contacts is one they've verified on Loci.")
-          Text("Only scrambled fingerprints of numbers and emails leave your phone, and nothing is kept for people who aren't on Loci.")
+          Text("Friends show up here when the number or email in your contacts is one they've verified on Lugarly.")
+          Text("Only scrambled fingerprints of numbers and emails leave your phone, and nothing is kept for people who aren't on Lugarly.")
         }
       }
       .listRowBackground(Color.lociCard)
@@ -48,7 +48,7 @@ struct ContactMatchView: View {
       if isMatching {
         Section { ProgressView() }.listRowBackground(Color.lociCard)
       } else if hasMatched {
-        Section(matches.isEmpty ? "None of your contacts are on Loci yet" : "On Loci") {
+        Section(matches.isEmpty ? "None of your contacts are on Lugarly yet" : "On Lugarly") {
           ForEach($matches) { $match in
             PersonRow(user: match.user, subtitle: match.contactName) {
               FollowButton(user: match.user, edge: $match.edge, via: "contacts")

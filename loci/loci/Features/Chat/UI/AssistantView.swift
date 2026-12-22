@@ -55,7 +55,7 @@ struct AssistantView: View {
           .background(Color.museCanvas)
         }
       }
-      .navigationTitle("Ask Loci")
+      .navigationTitle("Ask Lugarly")
       .toolbarVisibility(.hidden, for: .navigationBar)
       .navigationDestination(for: SessionLink.self) { SearchResultsView(link: $0) }
       .refreshable { await load() }
@@ -133,7 +133,7 @@ private struct IdleEmptyState: View {
 
   var body: some View {
     if !controller.state.isActive {
-      ContentUnavailableView("Ask Loci anything", systemImage: "bubble.left.and.bubble.right", description: Text("Where to, and for how long?"))
+      ContentUnavailableView("Ask Lugarly anything", systemImage: "bubble.left.and.bubble.right", description: Text("Where to, and for how long?"))
     }
   }
 }

@@ -61,7 +61,7 @@ struct AddToTripTests {
     #expect(TripStopBuilder.notes(for: poi) == "You like viewpoints.")
     var bare = Loci_Poi_POIDetailedInfo()
     bare.name = "X"
-    #expect(TripStopBuilder.notes(for: bare) == "Added from Loci")
+    #expect(TripStopBuilder.notes(for: bare) == "Added from Lugarly")
     #expect(TripStopBuilder.notes(for: place()) == "A lookout.")
   }
 

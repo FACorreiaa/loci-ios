@@ -94,7 +94,7 @@ struct CompareView: View {
 
   @ViewBuilder private func results(_ result: Loci_Compare_V1_CompareWeekendResponse) -> some View {
     if !result.recommendationReason.isEmpty {
-      Section("Loci's pick") {
+      Section("Lugarly's pick") {
         Text(recommendationTitle(result)).font(.lociHeadline())
         Text(result.recommendationReason).font(.lociBody())
       }

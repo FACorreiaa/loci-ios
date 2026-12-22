@@ -95,11 +95,11 @@ extension Loci_Gamification_Progress {
     progress.today.placesVisited = 2
     let earned: Set<String> = ["first-city", "streak-7", "trip-finisher"]
     let all = [
-      ["first-city", "First city", "Visit your first city with Loci."],
+      ["first-city", "First city", "Visit your first city with Lugarly."],
       ["globetrotter", "Globetrotter", "Visit 10 cities."],
       ["trailblazer", "Trailblazer", "Visit 50 places on the spot."],
-      ["streak-7", "Week streak", "Open Loci 7 days in a row."],
-      ["streak-30", "Month streak", "Open Loci 30 days in a row."],
+      ["streak-7", "Week streak", "Open Lugarly 7 days in a row."],
+      ["streak-30", "Month streak", "Open Lugarly 30 days in a row."],
       ["trip-finisher", "Trip finisher", "Walk every day of a trip."],
       ["local-scout", "Local scout", "Have 10 field reports confirmed."],
     ]

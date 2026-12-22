@@ -4,7 +4,7 @@ import AppIntents
 /// request in the composer, ready to send.
 struct PlanDayIntent: AppIntent {
   static let title: LocalizedStringResource = "Plan a day"
-  static let description: IntentDescription? = IntentDescription("Opens Loci with a day plan for a city ready to send.")
+  static let description: IntentDescription? = IntentDescription("Opens Lugarly with a day plan for a city ready to send.")
   static let openAppWhenRun = true
 
   @Parameter(title: "City", requestValueDialog: "Which city?")

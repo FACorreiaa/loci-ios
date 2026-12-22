@@ -149,7 +149,7 @@ nonisolated extension Loci_Boards_V1_Post {
       "p-daily",
       (BoardsAPI.dailyBoardSlug, "Daily destinations"),
       "Évora: a walled Roman town an hour from Lisbon",
-      by: .preview("u-loci", "Loci Editorial"),
+      by: .preview("u-loci", "Lugarly Editorial"),
       hoursAgo: 5,
       score: 9,
       comments: 1

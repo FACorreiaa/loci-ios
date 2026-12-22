@@ -37,7 +37,7 @@ final class AskLociHoldUITests: XCTestCase {
 
     tab("Assistant", in: app).press(forDuration: 0.8)
 
-    XCTAssertTrue(app.textFields["Ask anything"].waitForExistence(timeout: 3), "The hold did not open Ask Loci")
+    XCTAssertTrue(app.textFields["Ask anything"].waitForExistence(timeout: 3), "The hold did not open Ask Lugarly")
     shot("hold-open", app)
     app.buttons["Close"].tap()
     XCTAssertFalse(app.textFields["Ask anything"].waitForExistence(timeout: 1))
@@ -49,13 +49,13 @@ final class AskLociHoldUITests: XCTestCase {
     let app = try launch()
     tab("Assistant", in: app).tap()
     XCTAssertTrue(tab("Assistant", in: app).isSelected)
-    XCTAssertFalse(app.textFields["Ask anything"].exists, "A tap opened Ask Loci")
+    XCTAssertFalse(app.textFields["Ask anything"].exists, "A tap opened Ask Lugarly")
   }
 
   @MainActor func testHoldOnAnotherTabDoesNothing() throws {
     let app = try launch()
     tab("Saved", in: app).press(forDuration: 0.8)
-    XCTAssertFalse(app.textFields["Ask anything"].waitForExistence(timeout: 1), "A hold on Saved opened Ask Loci")
+    XCTAssertFalse(app.textFields["Ask anything"].waitForExistence(timeout: 1), "A hold on Saved opened Ask Lugarly")
   }
 
   @MainActor func testShortPressStaysATap() throws {

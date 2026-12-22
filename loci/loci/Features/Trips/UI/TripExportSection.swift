@@ -82,7 +82,7 @@ struct TripExportSection: View {
         return
       }
       try AppleCalendar.shared.writeTrip(trip)
-      calendarStatus = "Added to the Loci calendar on this iPhone."
+      calendarStatus = "Added to the Lugarly calendar on this iPhone."
     } catch { self.error = error.userMessage }
   }
 }

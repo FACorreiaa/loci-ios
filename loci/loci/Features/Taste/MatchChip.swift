@@ -37,7 +37,7 @@ struct MatchReasonsSheet: View {
         }
         Section {
           if place.matchReasons.isEmpty {
-            Text("Loci scored it from the places you've saved, visited and rated.")
+            Text("Lugarly scored it from the places you've saved, visited and rated.")
           } else {
             ForEach(place.matchReasons, id: \.self) { reason in
               Label(reason, systemImage: "sparkles")
@@ -45,7 +45,7 @@ struct MatchReasonsSheet: View {
           }
         }
         Section {
-          NavigationLink("Not quite? Tell Loci") { SettingsRouteDestination(route: .memory) }
+          NavigationLink("Not quite? Tell Lugarly") { SettingsRouteDestination(route: .memory) }
         }
       }
       .navigationTitle("Why it fits you")

@@ -194,7 +194,7 @@ nonisolated enum TripEditCopy {
   static let handled = "That's already been handled."
   static let failedFallback = "I couldn't work that change out. Nothing was changed."
   static let pickFallback = "Which trip do you mean?"
-  static let dropped = "The connection dropped before Loci answered. Try again."
+  static let dropped = "The connection dropped before Lugarly answered. Try again."
   static let aborted = "Still working on your last message. Try again in a moment."
   /// A trip turn the traveller stopped: Try again re-sends it under the same id (ruling 2026-12-09).
   static let stopped = "Stopped."
@@ -249,8 +249,8 @@ nonisolated enum TripEditCopy {
   }
 
   /// A stop row's accessibility value while its ring shows.
-  static let addedByLoci = "Added by Loci"
-  static let changedByLoci = "Changed by Loci"
+  static let addedByLoci = "Added by Lugarly"
+  static let changedByLoci = "Changed by Lugarly"
 
   static let searchedInstead = "Searched instead"
   static let keepsChange = "Your trip keeps this change. Undo it if you didn't want it."

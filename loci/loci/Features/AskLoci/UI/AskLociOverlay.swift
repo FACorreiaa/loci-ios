@@ -81,7 +81,7 @@ private struct AskLociHeader: View {
 
   var body: some View {
     HStack(spacing: 4) {
-      Text("Ask Loci")
+      Text("Ask Lugarly")
         .font(.museName.weight(.semibold))
         .foregroundStyle(Color.museText)
         .accessibilityAddTraits(.isHeader)
@@ -215,7 +215,7 @@ private struct AskLociComposer: View {
         if !controller.dictation.isUnavailable {
           AskLociRoundButton(
             systemName: micState == .recording ? "stop.fill" : "mic.fill",
-            label: micState == .recording ? "Stop listening" : "Talk to Loci",
+            label: micState == .recording ? "Stop listening" : "Talk to Lugarly",
             prominent: micState == .recording,
             action: { Task { await controller.toggleMic() } }
           )

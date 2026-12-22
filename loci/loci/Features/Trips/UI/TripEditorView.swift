@@ -119,7 +119,7 @@ struct TripEditorView: View {
                   Label {
                     VStack(alignment: .leading, spacing: 2) {
                       Text("Your trip recap").font(.lociHeadline())
-                      Text("The places, the kilometres and what Loci learned about your taste.")
+                      Text("The places, the kilometres and what Lugarly learned about your taste.")
                         .font(.lociCaption()).foregroundStyle(Color.lociMutedInk)
                     }
                   } icon: {

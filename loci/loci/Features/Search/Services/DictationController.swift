@@ -44,10 +44,10 @@ nonisolated enum DictationError: Error, Equatable {
 
   var message: String {
     switch self {
-    case .permissionDenied: "Loci can't use the microphone. Turn it on in Settings › Loci › Microphone."
+    case .permissionDenied: "Lugarly can't use the microphone. Turn it on in Settings › Lugarly › Microphone."
     case .micFailed: "The microphone didn't start. Try again."
     case .unavailable: "Dictation isn't available. Type your request instead."
-    case .rejected: "Loci couldn't read that recording. Try again."
+    case .rejected: "Lugarly couldn't read that recording. Try again."
     case .busy: "Dictation is busy. Try again in a minute."
     case .failed: "Dictation didn't work. Try again."
     case .nothingHeard: "I couldn't hear anything in that."

@@ -16,7 +16,7 @@ nonisolated enum TripStopBuilder {
   static let nameLimit = 300
   static let notesLimit = 4000
   static let fallbackName = "Saved place"
-  static let fallbackNotes = "Added from Loci"
+  static let fallbackNotes = "Added from Lugarly"
 
   static func stop(from poi: Loci_Poi_POIDetailedInfo, orderIndex: Int, id: String = UUID().uuidString.lowercased()) -> Loci_Trip_TripStop {
     var stop = Loci_Trip_TripStop()

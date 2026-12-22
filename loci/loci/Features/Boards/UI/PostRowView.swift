@@ -65,7 +65,7 @@ struct PostRowView: View {
           HStack(alignment: .firstTextBaseline, spacing: 4) {
             Text(post.title).font(.lociHeadline(16)).foregroundStyle(Color.lociInk).multilineTextAlignment(.leading)
             if post.hasAttachment {
-              Image(systemName: "paperclip").font(.caption).foregroundStyle(Color.lociMutedInk).accessibilityLabel("Has a Loci item attached")
+              Image(systemName: "paperclip").font(.caption).foregroundStyle(Color.lociMutedInk).accessibilityLabel("Has a Lugarly item attached")
             }
           }
           if !post.domain.isEmpty { Text(post.domain).font(.lociCaption()).foregroundStyle(Color.lociMutedInk) }

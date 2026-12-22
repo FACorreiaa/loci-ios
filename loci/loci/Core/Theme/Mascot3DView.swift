@@ -10,6 +10,9 @@ import UIKit
 /// The still is rendered by RealityKit from the same model at its rest pose
 /// (scripts/render-mascot-still.sh). It shows until the model's first frame, and stays under
 /// Reduce Motion, in Low Power Mode, and when the model or its data cannot be read.
+///
+/// The Lugarly explorer has no model yet, so the bundle has neither `Mascot.usdz` nor its still:
+/// the picture stands in until both are added.
 struct Mascot3DView: View {
   /// Where a finger or pointer is, in global coordinates. Nil: the mascot looks ahead.
   var pointer: CGPoint?
@@ -19,7 +22,7 @@ struct Mascot3DView: View {
   @State private var frame = CGRect.zero
   @State private var lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
 
-  private var draws: Bool { !reduceMotion && !lowPower }
+  private var draws: Bool { MascotStage.hasModel && !reduceMotion && !lowPower }
 
   var body: some View {
     ZStack {
@@ -38,7 +41,7 @@ struct Mascot3DView: View {
     }
     .animation(reduceMotion ? LociTheme.reducedFade : LociTheme.resultArrive, value: stage.isLive)
     .accessibilityElement(children: .ignore)
-    .accessibilityLabel("The Loci mascot, a coral figure in white trainers with a small backpack")
+    .accessibilityLabel("The Lugarly mascot, a coral explorer in a blue bucket hat with a backpack and a walking stick")
     .accessibilityAddTraits(.isImage)
   }
 
@@ -136,6 +139,7 @@ private struct MascotRig: Decodable {
 final class MascotStage {
   /// The still's shape (720 × 960), so the swap to the model does not move the layout.
   static let aspect: CGFloat = 3.0 / 4.0
+  static let hasModel = Bundle.main.url(forResource: "Mascot", withExtension: "usdz") != nil
   /// A frame that took longer (the app coming back) moves the mascot this far and no further.
   private static let longestStep = 0.1
 

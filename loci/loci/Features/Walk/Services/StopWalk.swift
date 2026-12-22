@@ -427,7 +427,7 @@ import UserNotifications
       content.userInfo = WalkStopPrompt.userInfo(ticks: ticks, stopID: stop.id, fix: location.flatMap(StopMark.Fix.init))
     } else {
       content.title = "You're at \(stop.name) (\(progressText))"
-      content.body = upcoming.map { "Next: \(stops[$0].name). Open Loci to walk on." } ?? "That was the last stop."
+      content.body = upcoming.map { "Next: \(stops[$0].name). Open Lugarly to walk on." } ?? "That was the last stop."
     }
     content.sound = .default
     content.threadIdentifier = "walk-day"

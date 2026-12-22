@@ -78,7 +78,7 @@ import Observation
     guard let recap, !isPreparingShare else { return }
     isPreparingShare = true
     defer { isPreparingShare = false }
-    let message = isYear ? "My \(recap.year) with Loci." : "My trip recap, made with Loci."
+    let message = isYear ? "My \(recap.year) with Lugarly." : "My trip recap, made with Lugarly."
     do {
       sharing = RecapShareItem(item: .link(try await service.share(recapID: recap.id)), message: message)
     } catch { self.error = error.userMessage }
@@ -93,7 +93,7 @@ struct RecapShareItem: Identifiable {
 
   let id = UUID()
   let item: Item
-  var message = "My trip recap, made with Loci."
+  var message = "My trip recap, made with Lugarly."
 
   var activityItems: [Any] {
     switch item {

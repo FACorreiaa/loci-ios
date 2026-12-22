@@ -229,7 +229,7 @@ struct OriginPicker: View {
   }
 
   private var myLocationDetail: String? {
-    if access == .undetermined { return String(localized: "Loci will ask to use your location") }
+    if access == .undetermined { return String(localized: "Lugarly will ask to use your location") }
     switch OriginPolicy.myLocation(store.location, stops: store.stops).fallback {
     case .denied: return String(localized: "Location is off")
     case .farAway: return String(localized: "Too far from today's stops")

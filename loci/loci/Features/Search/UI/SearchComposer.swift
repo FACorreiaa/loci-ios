@@ -6,7 +6,7 @@ import SwiftUI
 /// session, `onStarted` gets the link to push.
 struct SearchComposer: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  var placeholder = "Ask Loci: “3 days in Lisbon with kids”"
+  var placeholder = "Ask Lugarly: “3 days in Lisbon with kids”"
   /// Text another control puts in the box (a category chip); cleared once taken.
   var seed: Binding<String>?
   var cityName: String?

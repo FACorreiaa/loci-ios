@@ -86,7 +86,7 @@ struct ComposePostSheet: View {
             }
           }
         } header: {
-          Text("Loci item (optional)")
+          Text("Lugarly item (optional)")
         }
       }.navigationTitle("Post to \(boardName)").navigationBarTitleDisplayMode(.inline).toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
@@ -167,7 +167,7 @@ struct CreateBoardSheet: View {
         } header: {
           Text("Name")
         } footer: {
-          Text("One topic travellers on Loci will want to talk about: a city, a kind of trip, a way of travelling.")
+          Text("One topic travellers on Lugarly will want to talk about: a city, a kind of trip, a way of travelling.")
         }
         Section {
           TextField(

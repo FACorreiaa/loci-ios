@@ -62,7 +62,7 @@ import Testing
     #expect(TripHistoryStore.sourceLabel("note") == "Note")
     #expect(TripHistoryStore.sourceLabel("rename") == "Renamed")
     #expect(TripHistoryStore.sourceLabel("restore") == "Restored")
-    #expect(TripHistoryStore.sourceLabel("chat") == "Loci")
+    #expect(TripHistoryStore.sourceLabel("chat") == "Lugarly")
     #expect(TripHistoryStore.sourceLabel("save") == "Saved")
     #expect(TripHistoryStore.sourceLabel("") == "Saved")
   }

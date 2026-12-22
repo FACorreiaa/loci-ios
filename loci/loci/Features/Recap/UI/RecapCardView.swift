@@ -283,7 +283,7 @@ private struct RouteCardView: View {
         HStack {
           Kicker(text: "Boarding pass", k: k)
           Spacer()
-          Kicker(text: "Loci", k: k)
+          Kicker(text: "Lugarly", k: k)
         }.foregroundStyle(RecapPalette.cream).padding(.horizontal, 6 * k.u).padding(.vertical, 3.5 * k.u).background(RecapPalette.coralDeep)
         VStack(alignment: .leading, spacing: 3 * k.u) {
           legs
@@ -402,7 +402,7 @@ private struct TasteCardView: View {
   var body: some View {
     ZStack(alignment: .topLeading) {
       RecapPalette.post
-      Kicker(text: card.fromPeriod ? "On this trip, Loci noticed" : "Your taste, so far", k: k).foregroundStyle(RecapPalette.ink.opacity(0.7))
+      Kicker(text: card.fromPeriod ? "On this trip, Lugarly noticed" : "Your taste, so far", k: k).foregroundStyle(RecapPalette.ink.opacity(0.7))
         .padding(.horizontal, 7 * k.u).padding(.top, 18 * k.u)
       postcard.padding(.horizontal, 6 * k.u).padding(.top, 26 * k.u).padding(.bottom, 26 * k.u).rotationEffect(.degrees(appeared ? -2 : 14)).offset(
         x: appeared ? 0 : 40 * k.u,
@@ -442,7 +442,7 @@ private struct TasteCardView: View {
         }.rise(appeared, 1 + Double(i) * 0.45).accessibilityElement(children: .combine)
       }
       Spacer(minLength: 0)
-      Text("Your taste, as Loci sees it").font(k.italic(3.8)).foregroundStyle(RecapPalette.muted)
+      Text("Your taste, as Lugarly sees it").font(k.italic(3.8)).foregroundStyle(RecapPalette.muted)
     }.foregroundStyle(RecapPalette.ink).padding(6 * k.u).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).background(
       RecapPalette.paper,
       in: RoundedRectangle(cornerRadius: 6)

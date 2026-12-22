@@ -84,7 +84,7 @@ struct EatNearbySheet: View {
           } else if failed {
             Text("Couldn't look around \(anchor.name). Try again in a moment.").foregroundStyle(Color.lociMutedInk)
           } else if !GoogleMapsRoute.hasCoordinate(anchor) {
-            Text("Loci doesn't know exactly where \(anchor.name) is, so it can't look around it.").foregroundStyle(Color.lociMutedInk)
+            Text("Lugarly doesn't know exactly where \(anchor.name) is, so it can't look around it.").foregroundStyle(Color.lociMutedInk)
           } else {
             ForEach(options) { option in row(option) }
           }

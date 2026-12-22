@@ -344,7 +344,7 @@ struct RecentCityLink: View {
       ContentUnavailableView {
         Label("Nothing in Recents for \(cityName)", systemImage: "clock.arrow.circlepath")
       } description: {
-        Text("Recents lists the cities you asked Loci about. You haven't asked about this one.")
+        Text("Recents lists the cities you asked Lugarly about. You haven't asked about this one.")
       } actions: {
         NavigationLink("Open Recents", value: AppRoute.recents(.cities)).buttonStyle(.bordered).tint(Color.lociForest)
       }

@@ -17,7 +17,7 @@ struct AssistantCopyTests {
   /// A rename to another product name touches none of these.
   @Test func namesNoProduct() {
     for line in [AssistantCopy.label, AssistantCopy.subtitle, AssistantCopy.title] + AssistantCopy.examples {
-      #expect(!line.contains("Loci"))
+      #expect(!line.contains("Lugarly") && !line.contains("Loci"))
     }
   }
 
