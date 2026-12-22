@@ -176,6 +176,8 @@ import Testing
     let get = client.trip
     client.trip = { id throws(TripRPCError) in
       await gets.pass()
+      // A cancelled call fails, as the real one does.
+      if Task.isCancelled { throw TripRPCError(code: .canceled, message: "") }
       return try await get(id)
     }
     var environment = LiveDayEnvironment(
@@ -380,6 +382,49 @@ import Testing
     rig.model.leftovers = nil
     rig.model.pickUp()
     #expect(rig.model.leftovers?.readsTrip == true, "still unread")
+  }
+
+  /// Pick up first, with no network: `load()`, cut off, leaves the word on "offline" to the walk's read.
+  @Test func aFailedReadByTheWalkLeavesTheStoreOffline() async throws {
+    let rig = rig(Trips.iberia())
+    await rig.server.failNextGets([TripRPCError(code: .unavailable, message: "")])
+    let loading = try await reading(rig, copy: Trips.iberia())
+    rig.model.pickUp()
+    let walk = try await open(rig)
+    await cutOff(loading, rig)
+    #expect(rig.model.store?.isOffline == true)
+    #expect(walk.stopIDs == ["b", "c", "f"], "in trip order")
+    #expect(await rig.orders.asked.isEmpty)
+  }
+
+  /// The server's own no is not a want of network.
+  @Test func aReadTheServerRefusesDoesNotSayOffline() async throws {
+    let rig = rig(Trips.iberia())
+    await rig.server.failNextGets([TripRPCError(code: .internalError, message: "")])
+    let loading = try await reading(rig, copy: Trips.iberia())
+    rig.model.pickUp()
+    let walk = try await open(rig)
+    await cutOff(loading, rig)
+    #expect(rig.model.store?.isOffline == false)
+    guard case .ready = walk.phase else { throw CancellationError() }
+  }
+
+  /// A slow read is given up on after the wait. That is the walk's doing, not the network's.
+  @Test func aReadGivenUpOnDoesNotSayOffline() async throws {
+    let rig = rig(Trips.iberia())
+    let loading = try await reading(rig, copy: Trips.iberia())
+    await rig.gets.hold()
+    rig.model.pickUp()
+    let gets = rig.gets
+    let walk = try await open(rig, pause: { _ in
+      await gets.arrived(1)
+      try? await Task.sleep(for: .milliseconds(50))
+    })
+    await rig.gets.open()
+    await cutOff(loading, rig)
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(rig.model.store?.isOffline == false)
+    #expect(walk.stopIDs == ["b", "c", "f"])
   }
 
   @Test func aReadThatHangsHoldsTheWalkNoLongerThanTheWait() async throws {

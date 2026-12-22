@@ -425,11 +425,16 @@ import SwiftProtobuf
 
   /// Reads the trip again. Unsaved reorders and unsent ticks stay on top. A
   /// trip that comes back also ends "offline" and sends the kept ticks.
-  /// False when the server gave no trip.
+  /// False when the server gave no trip. With `notesOffline`, a read that failed
+  /// for want of a network says the phone is offline; one given up on does not.
   @discardableResult
-  func reload() async -> Bool {
+  func reload(notesOffline: Bool = false) async -> Bool {
     let marksBefore = markCount
-    guard let fresh = try? await client.trip(queue.server.id) else {
+    let fresh: Trip
+    do {
+      fresh = try await client.trip(queue.server.id)
+    } catch {
+      if notesOffline, !error.isCancelled, !Task.isCancelled, StopMarkFailure(error) == .offline { isOffline = true }
       scheduleRetry()
       return false
     }

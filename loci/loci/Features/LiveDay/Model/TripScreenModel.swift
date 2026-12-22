@@ -391,9 +391,9 @@ struct LeftoverRoute: Identifiable, Hashable {
   }
 
   /// For the walk, when `load()` was cut off. The server's answer may be healed from once the
-  /// screen is back, as `load()`'s own is.
+  /// screen is back, as `load()`'s own is. So is what a failure says of the network.
   func readTripAgain() async {
-    guard let store, await store.reload() else { return }
+    guard let store, await store.reload(notesOffline: true) else { return }
     isTripUnread = false
     isFresh = true
   }
