@@ -357,6 +357,15 @@ private struct DaysCardView: View {
   let appeared: Bool
   let k: RecapUnit
 
+  private var finishLine: String? {
+    SharedStamp.recapLine(
+      card,
+      accountID: AuthSessionManager.shared.currentUserID,
+      switchOn: EntitlementsStore.shared.tripProgress,
+      now: .now
+    )
+  }
+
   var body: some View {
     ZStack {
       RecapPalette.cream
@@ -366,6 +375,7 @@ private struct DaysCardView: View {
           Text("of \(card.daysTotal) days").font(k.italic(7.5)).foregroundStyle(RecapPalette.coralDeep)
         }
         Text(card.headline).font(k.body(4.1))
+        if let finishLine { Text(finishLine).font(k.body(4.1)) }
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 15 * k.u), spacing: 2.5 * k.u)], spacing: 2.5 * k.u) {
           ForEach(Array(card.days.prefix(12).enumerated()), id: \.offset) { i, d in
             VStack(spacing: 0.5 * k.u) {

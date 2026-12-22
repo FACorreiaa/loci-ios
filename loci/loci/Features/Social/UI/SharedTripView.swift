@@ -19,6 +19,9 @@ struct SharedTripView: View {
         Section {
           TripHero(trip: trip).listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
         }
+        if let stamp = stamp(trip) {
+          TripStampLine(text: stamp).listRowBackground(Color.clear).listRowSeparator(.hidden)
+        }
         if trip.hasOwner {
           Section {
             NavigationLink(value: AppRoute.user(username: trip.owner.username)) {
@@ -65,6 +68,16 @@ struct SharedTripView: View {
     .navigationDestination(item: $copiedTripID) { TripScreen(tripID: $0) }
     .errorAlert($error)
     .task { await load() }
+  }
+
+  private func stamp(_ trip: Loci_Trip_TripDraft) -> String? {
+    SharedStamp.text(
+      trip,
+      accountID: AuthSessionManager.shared.currentUserID,
+      switchOn: EntitlementsStore.shared.tripProgress,
+      now: .now,
+      timeZone: .current
+    )
   }
 
   /// The link to pass on: only a trip opened by its link has one to give.
