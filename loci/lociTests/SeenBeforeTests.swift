@@ -171,7 +171,7 @@ import Testing
     let error = await SeenBeforeLine.mark(["b"], live: await live(screen), toasts: toasts, feedback: PointsFeedback())
     #expect(error == nil)
     #expect(toasts.current == nil)
-    #expect(screen.reloads == 0)
+    #expect(screen.reloads == 1)
   }
 
   @Test func aFailureSaysNothingWasChanged() async {

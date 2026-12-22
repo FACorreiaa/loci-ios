@@ -101,7 +101,11 @@ struct SeenBeforeLine: View {
       return nil
     case .failed:
       return TripProgressCopy.markSeenFailed
-    case .none, .off:
+    case .none:
+      // The server has these stops otherwise than the phone showed them.
+      await live.reload()
+      return nil
+    case .off:
       return nil
     }
   }

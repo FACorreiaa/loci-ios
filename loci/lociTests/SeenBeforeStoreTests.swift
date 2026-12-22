@@ -215,4 +215,16 @@ import Testing
     await rig.toasts.performAction()
     #expect(await rig.sent() == ["b:open", "c:open"])
   }
+
+  /// None marked: the phone offered stops the server has otherwise, seen on the web since.
+  @Test func markedNoneReadsTheTripAgain() async throws {
+    let rig = await rig(marking: [])
+    await rig.server.change { $0.days[0].stops[1].status = .done }
+    #expect(try rig.store.status(ofStop: "b") == .open)
+
+    #expect(try await rig.mark(["b"]) == nil)
+
+    #expect(rig.toasts.current == nil)
+    #expect(try rig.store.status(ofStop: "b") == .done)
+  }
 }
