@@ -128,6 +128,8 @@ public nonisolated enum AppLink: Sendable, Equatable, Hashable {
   /// Overview rather than the day. `?fix=rain|closed` opens today with that Fix
   /// my day chip chosen; a link never sends a fix.
   case trip(id: String, swapStopID: String? = nil, showsOverview: Bool = false, fix: FixLinkReason? = nil)
+  /// A trip on one of its days, for a walk brought back (`WalkResume`). The app's own: no URL is one.
+  case tripDay(id: String, dayID: String)
   case recents
   case contribute
   case sharedTrip(code: String)
@@ -337,7 +339,7 @@ nonisolated extension AppLink {
     switch link {
     case .list: .saved
     case .pack, .shared, .sharedRecap, .plan, .nearby: .discover
-    case .trip, .tripRecap, .tripInvite: .calendar
+    case .trip, .tripDay, .tripRecap, .tripInvite: .calendar
     case .recents, .contribute, .sharedTrip, .invite, .user, .friends, .followRequests, .friendTrip, .leaderboard, .progress, .achievements,
       .resetPassword, .confirmEmail, .yearRecap:
       .profile

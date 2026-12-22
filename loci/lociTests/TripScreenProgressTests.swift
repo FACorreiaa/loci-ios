@@ -21,7 +21,7 @@ import Testing
     let cache: LocalCache
   }
 
-  private func rig(_ trip: Loci_Trip_TripDraft, opensOn tab: TripScreenModel.Tab? = nil, account: String = "me", cutOffIn city: String? = nil) -> Rig {
+  private func rig(_ trip: Loci_Trip_TripDraft, opensOn tab: TripScreenModel.Tab? = nil, account: String = "me", cutOffIn city: String? = nil, dayID: String? = nil) -> Rig {
     let suite = UserDefaults(suiteName: "trip-screen-progress-\(UUID().uuidString)") ?? .standard
     let directions = FakeDirections()
     let server = FakeTripServer(trip)
@@ -50,6 +50,7 @@ import Testing
     let model = TripScreenModel(
       tripID: trip.id,
       opensOn: tab,
+      dayID: dayID,
       environment: environment,
       highlights: TripEditHighlights(sleep: { try? await Task.sleep(for: $0) }),
       feedback: PointsFeedback(),
@@ -71,6 +72,21 @@ import Testing
     #expect(model.tab == .overview)
     #expect(model.store != nil, "the Day is still one tab away")
     #expect(model.leftovers == nil, "the band starts no walk")
+  }
+
+  /// A walk brought back names its day, which may have been taken out since.
+  @Test func aDayTheTripNoLongerHasOpensTheTripAsUsual() async throws {
+    let named = rig(twoDays, dayID: "d2").model
+    await named.load()
+    #expect(named.tab == .day)
+    #expect(try #require(named.store).dayID == "d2")
+
+    let usual = rig(twoDays).model
+    await usual.load()
+    let gone = rig(twoDays, dayID: "gone").model
+    await gone.load()
+    #expect(gone.tab != nil && gone.tab == usual.tab)
+    #expect(try #require(gone.store).dayID == usual.store?.dayID)
   }
 
   // MARK: Pick up

@@ -565,6 +565,16 @@ struct WalkSessionStoreTests {
     #expect(store.fresh(accountID: "u1", now: morning.addingTimeInterval(-8 * 3600 + 7200), calendar: calendar) == nil)
   }
 
+  /// The trip opens on the walk's day, whose Day tab starts the walk again. What is left spans days.
+  @Test func theWalkBroughtBackOpensOnItsDay() {
+    #expect(WalkResume.route(for: session) == .tripDay(id: "t", dayID: "d"))
+    var left = session
+    left.dayID = "left:porto"
+    #expect(WalkResume.route(for: left) == .trip(id: "t"))
+    left.dayID = "left:"
+    #expect(WalkResume.route(for: left) == .trip(id: "t"))
+  }
+
   @Test func touchingWritesAtMostOnceAMinute() {
     let store = WalkSessionStore(defaults: defaults())
     store.save(session)

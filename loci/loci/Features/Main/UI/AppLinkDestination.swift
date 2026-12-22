@@ -17,6 +17,7 @@ struct AppLinkDestination: View {
       )
         // A second link to the trip already open is a new page.
         .id(link)
+    case let .tripDay(id, dayID): TripScreen(tripID: id, dayID: dayID).id(link)
     case .list(let id): ListDetailView(listID: id)
     case .pack(let slug): PackDetailView(slug: slug)
     case .recents: YouDestination.recents.screen
