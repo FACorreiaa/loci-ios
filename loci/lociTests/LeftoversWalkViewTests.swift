@@ -85,6 +85,20 @@ import UIKit
     #expect(rig.day != nil)
   }
 
+  // MARK: A start that comes late
+
+  /// The first position came after the traveller chose another city.
+  @Test func aStartForACityTheWalkHasLeftIsDropped() async throws {
+    let rig = LeftoverRig(Trips.iberia())
+    #expect(WalkDayView.mayStart(WalkDay.from(trip: rig.store.trip, day: rig.store.trip.days[0]), leftovers: nil))
+    await rig.walk.open(city: "lisbon")
+    let lisbon = try #require(rig.day)
+    #expect(WalkDayView.mayStart(lisbon, leftovers: rig.walk))
+    await rig.walk.show(city: "porto", on: rig.stopWalk)
+    #expect(!WalkDayView.mayStart(lisbon, leftovers: rig.walk))
+    #expect(WalkDayView.mayStart(try #require(rig.day), leftovers: rig.walk))
+  }
+
   // MARK: Nothing to walk
 
   @Test func nothingLeftOrNowhereToWalkEndsTheTripsLeftoversWalk() async throws {

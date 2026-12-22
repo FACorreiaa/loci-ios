@@ -176,12 +176,19 @@ struct WalkDayView: View {
     defer { starting = false }
     do {
       let here = if let known { known } else { try await CurrentLocation.fetch() }
+      guard Self.mayStart(day, leftovers: leftovers) else { return }
       await walk.start(day, from: here, ticks: ticks)
     } catch CurrentLocation.Failure.denied {
       error = "Allow location in Settings to walk this day"
     } catch {
       self.error = error.userMessage
     }
+  }
+
+  /// A position may come late: by then the leftovers walk may have gone on to another city, whose
+  /// screen is up and whose walk this would end.
+  static func mayStart(_ day: WalkDay, leftovers: LeftoverWalk?) -> Bool {
+    leftovers.map { $0.cityKey == day.leftCityKey } ?? true
   }
 
   private func follow() {
