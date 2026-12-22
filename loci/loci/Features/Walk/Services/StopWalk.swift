@@ -54,6 +54,8 @@ import UserNotifications
   private var rule = ArrivalRule()
   /// The fix that reached the stop on offer, for its visit once it is Done.
   private var arrivalFix: CLLocation?
+  /// Ticks of this walk on their way to the server, which may still refuse them.
+  private var ticksOnTheirWay = 0
   private let sessions: WalkSessionStore
 
   /// A fix older than this, kept from an earlier walk, is dropped at a start.
@@ -156,8 +158,11 @@ import UserNotifications
     self.location = location
     origin = location.coordinate
     if ticks != nil { sessions.touch(now: location.timestamp) }
-    guard phase == .walking else { return }
     let current = generation
+    let target = index
+    await followTicks()
+    // Moved on to another stop: that walk has already read this fix.
+    guard current == generation, phase == .walking, index == target else { return }
     navigator.ingest(location)
     guard navigator.arrivedAt != nil else { return }
     navigator.dismissArrival()
@@ -180,7 +185,12 @@ import UserNotifications
     offer = nil
     withdrawArrival(offered)
     if done {
-      await ticks?.mark(offered, .done)
+      await tick(offered, .done)
+      if keepsOffer(of: offered) {
+        offer = offered
+        refreshActivity(force: true)
+        return
+      }
       // Looked up again: a rebuild during the tick may have moved the stop, or taken it out.
       if let stop = stops.first(where: { $0.id == offered }) {
         fileVisit(stop)
@@ -219,7 +229,7 @@ import UserNotifications
     if offer == stopID {
       await answer(done: true)
     } else {
-      await ticks.mark(stopID, .done)
+      await tick(stopID, .done)
       if phase == .arrived { await arrived() }
     }
     return true
@@ -239,8 +249,8 @@ import UserNotifications
   /// Leave the next stop out and preview the one after it.
   func skip() async {
     guard phase == .arrived, let next = upcoming else { return }
-    if let ticks {
-      await ticks.mark(stops[next].id, .skipped)
+    if ticks != nil {
+      await tick(stops[next].id, .skipped)
     } else {
       passed.insert(next)
     }
@@ -259,7 +269,7 @@ import UserNotifications
     let stopID = stops[target].id
     if let ticks {
       // Walking to a stop is wanting to see it after all.
-      if ticks.status(stopID) == .skipped { await ticks.mark(stopID, .open) }
+      if ticks.status(stopID) == .skipped { await tick(stopID, .open) }
     } else {
       passed.remove(target)
     }
@@ -487,6 +497,32 @@ import UserNotifications
       routeEnd: navigator.leg?.coordinates.last,
       isDoubtful: ticks?.doubtful.contains(stop.id) ?? false
     )
+  }
+}
+
+// MARK: - Ticks made elsewhere
+
+extension StopWalk {
+  /// A tick made on another device reaches a walk only through what its ticks answer. Paused at
+  /// an answered stop with nothing left to walk to, the walk is over. Asked on every fix, and by
+  /// the walk screen when `upcoming` changes; asking again changes nothing.
+  func followTicks() async {
+    // A tick the server may still refuse leaves its stop open again, so it is waited for.
+    guard ticks != nil, phase == .arrived, offer == nil, upcoming == nil, ticksOnTheirWay == 0 else { return }
+    await finish()
+  }
+
+  private func tick(_ stopID: String, _ status: LiveStopStatus) async {
+    ticksOnTheirWay += 1
+    defer { ticksOnTheirWay -= 1 }
+    await ticks?.mark(stopID, status)
+  }
+
+  /// The server refused the Done of the last stop left, and the traveller is still there: the
+  /// question is asked again, or the walk would end with the stop open.
+  private func keepsOffer(of stopID: String) -> Bool {
+    phase == .arrived && stops.indices.contains(index) && stops[index].id == stopID
+      && upcoming == nil && ticks?.status(stopID) == .open
   }
 }
 

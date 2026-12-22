@@ -686,3 +686,25 @@ private actor FakeWait {
     #expect(rig.stopWalk.navigator.destination?.name == "C")
   }
 }
+
+// MARK: - Nothing left to walk to
+
+extension LeftoverStopWalkTests {
+  @Test func theLastStopSeenElsewhereEndsTheLeftoversWalk() async throws {
+    let rig = Rig()
+    try await rig.startWalking()
+    try await rig.arrive(at: "f")
+    await rig.stopWalk.answer(done: true)
+    await rig.server.change {
+      $0.days[2].stops[0].status = .done
+      $0.days[0].stops[1].status = .done
+      $0.days[0].stops[2].status = .done
+    }
+    await rig.store.reload()
+    #expect(rig.stopWalk.phase == .arrived)
+    try await rig.arrive(at: "f")
+    #expect(rig.stopWalk.phase == .done)
+    #expect(rig.sessions.stored() == nil)
+    #expect(rig.walk.end(walkIsOver: true)?.title == "All seen in Lisbon")
+  }
+}
