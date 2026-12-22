@@ -181,6 +181,38 @@ nonisolated struct TripProgressTests {
     #expect(TripProgress.unstampedDays(trip([day])).isEmpty)
   }
 
+  // MARK: What finishes a trip
+
+  @Test func markingTheLastOpenStopsFinishesTheTrip() {
+    let two = trip([
+      LiveDayFixtures.day("d1", [stop("a"), stop("b", .done)]),
+      LiveDayFixtures.day("d2", [stop("c")], number: 2),
+      LiveDayFixtures.day("d3", [], number: 3),
+    ])
+    #expect(TripProgress.isFinished(two, byMarking: ["a", "c"]) { _ in nil })
+    #expect(!TripProgress.isFinished(two, byMarking: ["a"]) { _ in nil })
+    #expect(TripProgress.isFinished(two, byMarking: ["a"]) { $0 == "c" ? .done : nil })
+  }
+
+  @Test func aSkippedStopDoesNotHoldTheFinishBackButADaySkippedWholeDoes() {
+    let left = trip([LiveDayFixtures.day("d1", [stop("a"), stop("b", .skipped)])])
+    #expect(TripProgress.isFinished(left, byMarking: ["a"]) { _ in nil })
+    let whole = trip([
+      LiveDayFixtures.day("d1", [stop("a")]), LiveDayFixtures.day("d2", [stop("b", .skipped)], number: 2),
+    ])
+    #expect(!TripProgress.isFinished(whole, byMarking: ["a"]) { _ in nil })
+  }
+
+  @Test func aStampedDayCountsAsFinishedAndAFinishedTripIsNotFinishedAgain() {
+    var stamped = LiveDayFixtures.day("d2", [stop("b")], number: 2)
+    stamped.completedAt = Google_Protobuf_Timestamp(date: mar3)
+    var some = trip([LiveDayFixtures.day("d1", [stop("a")]), stamped])
+    #expect(TripProgress.isFinished(some, byMarking: ["a"]) { _ in nil })
+    some.finishedAt = Google_Protobuf_Timestamp(date: mar9)
+    #expect(!TripProgress.isFinished(some, byMarking: ["a"]) { _ in nil })
+    #expect(!TripProgress.isFinished(trip([LiveDayFixtures.day("d1", [])]), byMarking: []) { _ in nil })
+  }
+
   @Test func theDayOfAStop() {
     #expect(TripProgress.dayID(ofStop: "s4", in: mixed) == "d2")
     #expect(TripProgress.dayID(ofStop: "zz", in: mixed) == nil)

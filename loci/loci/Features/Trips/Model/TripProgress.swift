@@ -60,6 +60,23 @@ nonisolated struct TripProgress: Equatable, Sendable {
     return trip.days.filter { !$0.stops.isEmpty && !$0.hasCompletedAt }.map(\.id)
   }
 
+  /// Whether marking these stops done would finish the trip, by the server's
+  /// rule: every day with stops is stamped, or has nothing open and at least one done.
+  static func isFinished(
+    _ trip: Loci_Trip_TripDraft, byMarking stopIDs: [String], statusOf: (String) -> LiveStopStatus?
+  ) -> Bool {
+    guard !trip.hasFinishedAt else { return false }
+    let days = trip.days.filter { !$0.stops.isEmpty }
+    return !days.isEmpty
+      && days.allSatisfy { day in
+        guard !day.hasCompletedAt else { return true }
+        let statuses = day.stops.map {
+          stopIDs.contains($0.id) ? .done : statusOf($0.id) ?? LiveStopStatus($0.status)
+        }
+        return statuses.contains(.done) && !statuses.contains(.open)
+      }
+  }
+
   static func dayID(ofStop stopID: String, in trip: Loci_Trip_TripDraft) -> String? {
     trip.days.first { $0.stops.contains { $0.id == stopID } }?.id
   }
