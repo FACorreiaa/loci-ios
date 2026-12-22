@@ -28,7 +28,7 @@ public struct CalendarConnectionsView: View {
             Task { await connectApple() }
           }
         }
-        row(title: "Google Calendar", subtitle: googleLabel ?? "Read events and add Loci trips", connected: googleLabel != nil) {
+        row(title: "Google Calendar", subtitle: googleLabel ?? "Read events and add Lugarly trips", connected: googleLabel != nil) {
           Task { await toggle(.google) }
         }
         row(title: "Calendly", subtitle: calendlyLabel ?? "Show booked meetings", connected: calendlyLabel != nil) {

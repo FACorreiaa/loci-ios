@@ -65,7 +65,7 @@ struct FlightSearchForm<Extra: View>: View {
         }
       }
       if let error { Text(error).font(.lociCaption(13)).foregroundStyle(Color.lociDestructive) }
-      Text("Prices are on the airline sites; Loci only builds your search.").font(.lociCaption(11)).foregroundStyle(Color.lociMutedInk)
+      Text("Prices are on the airline sites; Lugarly only builds your search.").font(.lociCaption(11)).foregroundStyle(Color.lociMutedInk)
     }
     .font(.lociBody(15))
   }

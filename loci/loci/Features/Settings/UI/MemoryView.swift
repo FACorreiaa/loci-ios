@@ -14,7 +14,7 @@ struct MemoryView: View {
           Text("Personalisation is off, so nothing new is being learned.").foregroundStyle(Color.lociMutedInk)
         }
         if memory.traits.isEmpty {
-          Text("Loci doesn't remember anything about you yet.").foregroundStyle(Color.lociMutedInk)
+          Text("Lugarly doesn't remember anything about you yet.").foregroundStyle(Color.lociMutedInk)
         }
         ForEach(memory.traits, id: \.key) { trait in
           Section {
@@ -45,7 +45,7 @@ struct MemoryView: View {
         ProgressView()
       }
     }
-    .settingsStyle("What Loci remembers")
+    .settingsStyle("What Lugarly remembers")
     .refreshable { await load() }
     .errorAlert($error)
     .task { await load() }

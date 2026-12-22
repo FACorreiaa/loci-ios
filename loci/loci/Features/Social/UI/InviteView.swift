@@ -20,7 +20,7 @@ struct InviteView: View {
           UserAvatar(user: inviter, size: 88)
           Text("\(inviter.shownName) wants to travel with you")
             .font(.lociDisplay(24)).multilineTextAlignment(.center).foregroundStyle(Color.lociInk)
-          Text("Friends on Loci see each other's shared trips and can save them.")
+          Text("Friends on Lugarly see each other's shared trips and can save them.")
             .font(.lociCaption(15)).multilineTextAlignment(.center).foregroundStyle(Color.lociMutedInk)
           switch Relationship(invite.relationship) {
           case .friends:

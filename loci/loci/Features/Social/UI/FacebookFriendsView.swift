@@ -31,14 +31,14 @@ struct FacebookFriendsView: View {
         Button("Connect Facebook", systemImage: "person.2.badge.key") { connect() }
           .disabled(phase == .working)
       } footer: {
-        Text("Loci sees only your friends who also connected Facebook to Loci. Nothing is posted to Facebook.")
+        Text("Lugarly sees only your friends who also connected Facebook to Lugarly. Nothing is posted to Facebook.")
       }
       .listRowBackground(Color.lociCard)
 
       if phase == .working {
         Section { ProgressView() }.listRowBackground(Color.lociCard)
       } else if phase == .matched {
-        Section(matches.isEmpty ? "None of your Facebook friends are on Loci yet" : "On Loci") {
+        Section(matches.isEmpty ? "None of your Facebook friends are on Lugarly yet" : "On Lugarly") {
           ForEach($matches) { $match in
             PersonRow(user: match.user) { FollowButton(user: match.user, edge: $match.edge, via: "facebook") }
           }

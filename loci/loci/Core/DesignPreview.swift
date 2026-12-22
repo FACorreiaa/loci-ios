@@ -309,7 +309,7 @@ private struct InSeasonPreview: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 24) {
         Text("Where to next?").font(.lociDisplay(30)).foregroundStyle(Color.lociInk)
-        TextField("Ask Loci", text: $text).font(.lociBody()).padding(.horizontal, 14).padding(.vertical, 10).background(
+        TextField("Ask Lugarly", text: $text).font(.lociBody()).padding(.horizontal, 14).padding(.vertical, 10).background(
           Color.lociCard,
           in: RoundedRectangle(cornerRadius: LociTheme.cornerRadius, style: .continuous)
         ).overlay { RoundedRectangle(cornerRadius: LociTheme.cornerRadius, style: .continuous).stroke(Color.lociBorder) }
@@ -329,8 +329,8 @@ private struct RatingRowsPreview: View {
   var body: some View {
     List {
       Section("About") {
-        ExternalLinkRow(title: "Loci Web", destination: URL(string: "https://lociai.fyi")!)
-        ExternalLinkRow(title: "Rate Loci on the App Store", destination: URL(string: "https://apps.apple.com/app/id0000000000?action=write-review")!)
+        ExternalLinkRow(title: "Lugarly Web", destination: URL(string: "https://lociai.fyi")!)
+        ExternalLinkRow(title: "Rate Lugarly on the App Store", destination: URL(string: "https://apps.apple.com/app/id0000000000?action=write-review")!)
       }.listRowBackground(Color.lociCard)
       Section("App") {
         Label("Notifications", systemImage: "bell.badge")
@@ -417,7 +417,7 @@ private struct MuseChatPushPreview: View {
 
   var body: some View {
     NavigationStack {
-      List { NavigationLink("Open the chat", value: "chat") }.navigationTitle("Ask Loci").navigationDestination(for: String.self) { _ in
+      List { NavigationLink("Open the chat", value: "chat") }.navigationTitle("Ask Lugarly").navigationDestination(for: String.self) { _ in
         if hidesBar {
           MuseChatPreview(state: .museSampleCompleted).toolbarVisibility(.hidden, for: .navigationBar).interactivePopEnabled()
         } else {

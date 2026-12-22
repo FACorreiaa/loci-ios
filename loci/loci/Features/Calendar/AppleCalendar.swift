@@ -6,7 +6,9 @@ import SwiftProtobuf
 /// Device-local Apple Calendar. No server tokens — EventKit only.
 @MainActor public final class AppleCalendar {
   public static let shared = AppleCalendar()
-  public static let lociCalendarTitle = "Loci"
+  static let calendarTitle = "Lugarly"
+  /// What the calendar was called before the app was renamed.
+  static let formerTitle = "Loci"
 
   private let store = EKEventStore()
 
@@ -42,12 +44,12 @@ import SwiftProtobuf
       for (day, start) in zip(days, dates) {
         let event = EKEvent(eventStore: store)
         event.calendar = cal
-        event.title = trip.title.isEmpty ? (trip.cityName.isEmpty ? "Loci trip" : "Trip to \(trip.cityName)") : trip.title
+        event.title = trip.title.isEmpty ? (trip.cityName.isEmpty ? "Lugarly trip" : "Trip to \(trip.cityName)") : trip.title
         event.startDate = start
         event.endDate = start.addingTimeInterval(8 * 60 * 60)
         event.isAllDay = day.stops.isEmpty
         event.location = day.cityName.isEmpty ? trip.cityName : day.cityName
-        event.notes = "Day \(day.dayNumber) · Loci"
+        event.notes = "Day \(day.dayNumber) · Lugarly"
         event.url = link
         try store.save(event, span: .thisEvent, commit: false)
       }
@@ -90,7 +92,7 @@ import SwiftProtobuf
         event.startDate = stop.start
         event.endDate = stop.end
         event.location = stop.location
-        event.notes = stop.notes.isEmpty ? "Loci" : "\(stop.notes)\n\nLoci"
+        event.notes = stop.notes.isEmpty ? "Lugarly" : "\(stop.notes)\n\nLoci"
         event.url = link(stop)
         try store.save(event, span: .thisEvent, commit: false)
       }
@@ -102,15 +104,26 @@ import SwiftProtobuf
     return events.count
   }
 
+  /// The calendar this app writes to: the current name first, then the one from
+  /// before the rename, so nobody's trips end up split over two calendars.
+  static func appCalendar(in calendars: [EKCalendar]) -> EKCalendar? {
+    calendars.first { $0.title == calendarTitle } ?? calendars.first { $0.title == formerTitle }
+  }
+
   private func lociCalendar() throws -> EKCalendar {
-    if let existing = store.calendars(for: .event).first(where: { $0.title == Self.lociCalendarTitle }) {
+    if let existing = Self.appCalendar(in: store.calendars(for: .event)) {
+      if existing.title != Self.calendarTitle, !existing.isImmutable {
+        existing.title = Self.calendarTitle
+        // The name is cosmetic: an account that refuses it keeps the old one.
+        if (try? store.saveCalendar(existing, commit: true)) == nil { existing.reset() }
+      }
       return existing
     }
     guard let source = store.defaultCalendarForNewEvents?.source ?? store.sources.first(where: { $0.sourceType == .local }) else {
       throw APIError.custom("No calendar source is available on this device.")
     }
     let cal = EKCalendar(for: .event, eventStore: store)
-    cal.title = Self.lociCalendarTitle
+    cal.title = Self.calendarTitle
     cal.source = source
     try store.saveCalendar(cal, commit: true)
     return cal

@@ -67,7 +67,7 @@ public struct LoginScreen: View {
   /// drawn, so VoiceOver gets them from the label.
   private var lockup: some View {
     Image("LociLockup").resizable().scaledToFit()
-      .accessibilityLabel("Loci. Explore your way.")
+      .accessibilityLabel("Lugarly. Explore your way.")
       .accessibilityAddTraits(.isHeader)
   }
 

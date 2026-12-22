@@ -4,7 +4,13 @@ User-facing changes per App Store version. The store's "What's New" text lives i
 `loci/fastlane/metadata/en-US/release_notes.txt`; App Store Connect shows it from
 the second version on (fastlane skips it for the first).
 
-## Unreleased
+## 1.5
+
+### Lugarly
+- Loci is now Lugarly: new name, icon, logo, launch screen and mascot. Bundle ids, the `loci://` scheme and server headers keep the old name
+- `lugarly.com` links open in the app; `lociai.fyi` links still do
+- The app's calendar in Apple Calendar is renamed with it, not duplicated
+- The 3D mascot is off until the new character has a model
 
 ### Trips
 - Trip progress (once switched on at the server): see how much of a trip you have seen, pick up where you left off with a walk over what is left, mark places you had already been to, and get a Finished stamp; a walk started from a trip's Overview now keeps its ticks

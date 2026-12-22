@@ -52,7 +52,7 @@ struct StandingTasksView: View {
           ContentUnavailableView {
             Label("No standing tasks", systemImage: "clock.arrow.circlepath")
           } description: {
-            Text("In a conversation, ask Loci something like “every morning at 8, tell me if it'll rain in Lisbon”.")
+            Text("In a conversation, ask Lugarly something like “every morning at 8, tell me if it'll rain in Lisbon”.")
           }
           .listRowBackground(Color.clear)
         } else {

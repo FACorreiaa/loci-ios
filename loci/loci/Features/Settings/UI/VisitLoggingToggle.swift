@@ -11,7 +11,7 @@ struct VisitLoggingToggle: View {
         VStack(alignment: .leading, spacing: 2) {
           Text("Log places I visit on trips")
           Text(
-            "On trip days, Loci asks \u{201C}Were you at\u{2026}?\u{201D} when you stop at a planned or saved place. "
+            "On trip days, Lugarly asks \u{201C}Were you at\u{2026}?\u{201D} when you stop at a planned or saved place. "
               + "Nothing is logged until you say yes."
           )
             .font(.caption)

@@ -89,7 +89,7 @@ final class TripHistoryStore {
     case "note": "Note"
     case "rename": "Renamed"
     case "restore": "Restored"
-    case "chat": "Loci"
+    case "chat": "Lugarly"
     default: "Saved"
     }
   }

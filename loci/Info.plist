@@ -92,19 +92,19 @@
 		<true/>
 	</dict>
 	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>Loci shows your trips next to events already on this device, and can add a trip to the Calendar app.</string>
+	<string>Lugarly shows your trips next to events already on this device, and can add a trip to the Calendar app.</string>
 	<key>NSCalendarsUsageDescription</key>
-	<string>Loci shows your trips next to events already on this device, and can add a trip to the Calendar app.</string>
+	<string>Lugarly shows your trips next to events already on this device, and can add a trip to the Calendar app.</string>
 	<key>NSContactsUsageDescription</key>
-	<string>Loci checks which of your contacts are on Loci so you can add them as friends. Only scrambled fingerprints of numbers and emails leave your device, and nothing is kept for people who aren't on Loci.</string>
+	<string>Lugarly checks which of your contacts are on Lugarly so you can add them as friends. Only scrambled fingerprints of numbers and emails leave your device, and nothing is kept for people who aren't on Lugarly.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-	<string>Only if you turn on "Saved places nearby" or "Log places I visit on trips": during a trip, Loci lets you know when you pass a saved place that fits your taste, or asks whether you were at a place you stopped at, even with the app closed.</string>
+	<string>Only if you turn on "Saved places nearby" or "Log places I visit on trips": during a trip, Lugarly lets you know when you pass a saved place that fits your taste, or asks whether you were at a place you stopped at, even with the app closed.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Loci uses your location to find places near you and to plan from where you are.</string>
+	<string>Lugarly uses your location to find places near you and to plan from where you are.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Loci listens only while the mic is on, to turn what you say into text: a question, or a trip request.</string>
+	<string>Lugarly listens only while the mic is on, to turn what you say into text: a question, or a trip request.</string>
 	<key>NSMotionUsageDescription</key>
-	<string>Loci counts your steps and distance while you walk to nearby places.</string>
+	<string>Lugarly counts your steps and distance while you walk to nearby places.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>PostHogHost</key>

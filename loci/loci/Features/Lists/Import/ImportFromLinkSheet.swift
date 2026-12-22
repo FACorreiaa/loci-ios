@@ -147,7 +147,7 @@ private struct ImportedPlaceRow: View {
   }
 
   private var detail: String {
-    guard place.canSave else { return place.city.isEmpty ? "Not found on Loci" : "Not found on Loci in \(place.city)" }
+    guard place.canSave else { return place.city.isEmpty ? "Not found on Lugarly" : "Not found on Lugarly in \(place.city)" }
     return [place.category, place.address ?? place.city].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
   }
 }

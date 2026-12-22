@@ -72,7 +72,7 @@ nonisolated enum DayGrouping {
 // MARK: - Share text (web: lib/share.ts buildShareText)
 
 nonisolated enum ShareText {
-  static let signature = "Generated from Loci"
+  static let signature = "Generated from Lugarly"
   static let homeURL = "https://lociai.fyi"
   static let maxNamesPerDay = 4
   static let maxDays = 4

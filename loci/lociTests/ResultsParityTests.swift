@@ -120,7 +120,7 @@ struct ResultsParityTests {
     #expect(lines[1] == "Day 1 · A, B, C, D +1 more")
     #expect(lines[4] == "Day 4 · H")
     #expect(lines[5] == "+1 more day")
-    #expect(lines.suffix(2) == ["Generated from Loci", "https://lociai.fyi"])
+    #expect(lines.suffix(2) == ["Generated from Lugarly", "https://lociai.fyi"])
   }
 
   // MARK: - Google Maps

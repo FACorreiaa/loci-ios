@@ -10,7 +10,7 @@ import SwiftUI
 /// Place it with `.safeAreaInset(edge: .top)` so the transcript scrolls under
 /// it; it draws its own 120pt canvas → clear scrim, so it needs no blur.
 struct MuseChatHeader: View {
-  var name = "Loci"
+  var name = "Lugarly"
   var activity = MuseActivity.ready
   var leadingSystemImage = "list.bullet"
   var leadingLabel = "Conversations"

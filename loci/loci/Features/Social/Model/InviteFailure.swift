@@ -28,7 +28,7 @@ nonisolated enum InviteFailure: Equatable, Sendable {
   func title(for action: Action) -> String {
     switch self {
     case .expired: "This invite has expired."
-    case .offline: "Couldn't reach Loci. Check your connection and try again."
+    case .offline: "Couldn't reach Lugarly. Check your connection and try again."
     case .signedOut: "Sign in again to accept this invite."
     case .other: action == .open ? "Could not open the invite." : "Could not accept the invite."
     }

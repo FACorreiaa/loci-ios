@@ -323,7 +323,7 @@ extension Loci_Recap_Recap {
     pct.topPercent = 5
     pct.metric = .places
     pct.value = 87
-    pct.headline = "Top 5% of Loci travellers for places kept."
+    pct.headline = "Top 5% of Lugarly travellers for places kept."
 
     var outro = Loci_Recap_OutroCard()
     outro.headline = "See you in 2027."

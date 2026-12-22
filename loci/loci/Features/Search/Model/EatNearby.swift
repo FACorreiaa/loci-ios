@@ -46,9 +46,9 @@ nonisolated enum EatNearby {
   /// One honest line about what was found.
   static func summary(count: Int, stopName: String) -> String {
     switch count {
-    case 0: "Loci doesn't know anywhere to eat within a short walk of \(stopName) yet."
-    case 1..<few: "Loci only knows \(count) \(count == 1 ? "place" : "places") to eat near \(stopName)."
-    default: "Places Loci knows near \(stopName)"
+    case 0: "Lugarly doesn't know anywhere to eat within a short walk of \(stopName) yet."
+    case 1..<few: "Lugarly only knows \(count) \(count == 1 ? "place" : "places") to eat near \(stopName)."
+    default: "Places Lugarly knows near \(stopName)"
     }
   }
 

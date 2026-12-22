@@ -24,7 +24,7 @@ struct InviteSheet: View {
                 .background(.white, in: RoundedRectangle(cornerRadius: 16))
                 .accessibilityLabel("QR code for your invite link")
             }
-            Text("Anyone who opens your link becomes your friend on Loci.")
+            Text("Anyone who opens your link becomes your friend on Lugarly.")
               .font(.lociCaption(15)).multilineTextAlignment(.center).foregroundStyle(Color.lociMutedInk)
             // The message and the link are separate items, so the link is not
             // repeated in the text.
@@ -66,6 +66,6 @@ struct InviteSheet: View {
 
   /// The server's wording; a fixed line if an older server sent none.
   static func message(for invite: Loci_Social_Invite) -> String {
-    invite.shareText.isEmpty ? "I'm using Loci to plan places that fit. Join me:" : invite.shareText
+    invite.shareText.isEmpty ? "I'm using Lugarly to plan places that fit. Join me:" : invite.shareText
   }
 }

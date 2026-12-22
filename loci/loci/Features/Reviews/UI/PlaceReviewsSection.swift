@@ -106,7 +106,7 @@ struct PlaceReviewCard: View {
         Button(reason.label, role: .destructive) { Task { await store.report(review, reason: reason) } }
       }
     } message: {
-      Text("The Loci team takes a look. The reviewer is not told who reported it.")
+      Text("The Lugarly team takes a look. The reviewer is not told who reported it.")
     }
   }
 }

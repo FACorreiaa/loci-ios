@@ -206,7 +206,7 @@ struct BoardAttachmentCard: View {
     case .itinerary: ("Itinerary", "point.topleft.down.to.point.bottomright.curvepath")
     case .poi: ("Place", "mappin.and.ellipse")
     case .city: ("City", "building.2")
-    default: ("Loci", "sparkles")
+    default: ("Lugarly", "sparkles")
     }
   }
 

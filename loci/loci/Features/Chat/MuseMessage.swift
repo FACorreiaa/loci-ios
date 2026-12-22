@@ -49,7 +49,7 @@ nonisolated struct MuseMessage: Equatable, Identifiable, Sendable {
     return sourceLabel.isEmpty ? Self.fallbackCaption : sourceLabel
   }
 
-  static let fallbackCaption = "From Loci"
+  static let fallbackCaption = "From Lugarly"
 
   /// The agent's own messages in a stored thread, oldest first. Replies are
   /// already drawn by the search turn, so only proactive ones are added.

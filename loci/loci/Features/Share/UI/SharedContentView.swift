@@ -88,7 +88,7 @@ struct SharedContentView: View {
     if content.hasHotel { return content.hotel.name }
     if content.hasRestaurant { return content.restaurant.name }
     if content.hasPoi { return content.poi.name }
-    return content.metadata.title.isEmpty ? "Shared from Loci" : content.metadata.title
+    return content.metadata.title.isEmpty ? "Shared from Lugarly" : content.metadata.title
   }
 
   static func detail(for content: Loci_Share_SharedContent) -> String? {

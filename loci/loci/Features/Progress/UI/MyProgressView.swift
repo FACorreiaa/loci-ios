@@ -21,7 +21,7 @@ struct MyProgressView: View {
       if let readyYear {
         Section {
           NavigationLink(value: AppRoute.yearRecap(year: readyYear)) {
-            Label("Your \(String(readyYear)) in Loci", systemImage: "sparkles").font(.lociHeadline(16)).foregroundStyle(Color.lociInk)
+            Label("Your \(String(readyYear)) in Lugarly", systemImage: "sparkles").font(.lociHeadline(16)).foregroundStyle(Color.lociInk)
           }
         }.listRowBackground(Color.lociCard)
       }
@@ -139,7 +139,7 @@ struct TodayChecklistRows: View {
   let today: Loci_Gamification_TodayChecklist
 
   var body: some View {
-    row("Opened Loci", done: today.checkedIn, points: "+5")
+    row("Opened Lugarly", done: today.checkedIn, points: "+5")
     row("Searched a trip", done: today.searched, points: "+5")
     row(placesTitle, done: today.placesVisited > 0, points: "+10 each")
   }
@@ -181,7 +181,7 @@ struct ProgressSummaryLine: View {
           }
         }
       } else {
-        Text("Loci Explorer")
+        Text("Lugarly Explorer")
       }
     }
     .font(.subheadline).foregroundStyle(Color.lociCoral)

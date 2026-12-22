@@ -19,11 +19,11 @@ struct PersonalizationSettingsView: View {
           Toggle("Personalise my results", isOn: binding(\.personalizationEnabled))
           Toggle("Contribute anonymously to city trends", isOn: binding(\.contributeAggregate))
         } footer: {
-          Text("Loci learns from what you save and skip. Turn this off and results stop adapting to you.")
+          Text("Lugarly learns from what you save and skip. Turn this off and results stop adapting to you.")
         }
       }
 
-      Section("What Loci has learned") {
+      Section("What Lugarly has learned") {
         if let taste, !taste.traits.isEmpty {
           ForEach(taste.traits, id: \.key) { trait in
             LabeledContent(trait.label) { Text(trait.score, format: .number.precision(.fractionLength(2))).font(.lociCoord(12)) }
@@ -39,7 +39,7 @@ struct PersonalizationSettingsView: View {
       }
     }
     .settingsStyle("Taste and privacy")
-    .confirmationDialog("Forget everything Loci has learned about your taste?", isPresented: $confirmReset, titleVisibility: .visible) {
+    .confirmationDialog("Forget everything Lugarly has learned about your taste?", isPresented: $confirmReset, titleVisibility: .visible) {
       Button("Reset", role: .destructive) { Task { await reset() } }
     }
     .errorAlert($error)

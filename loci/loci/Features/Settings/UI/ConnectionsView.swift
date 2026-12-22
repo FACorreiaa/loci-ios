@@ -16,7 +16,7 @@ struct ConnectionsView: View {
           Text(ConnectTransport.shared.mcpEndpoint.absoluteString).font(.lociCoord(12)).textSelection(.enabled)
         }
       } footer: {
-        Text("Give an agent a key below and it can search places and plan trips with your Loci account.")
+        Text("Give an agent a key below and it can search places and plan trips with your Lugarly account.")
       }
       AssistantSetupSection { keysRevision += 1 }
       McpKeysSection(revision: keysRevision)
@@ -142,7 +142,7 @@ struct AssistantSetupSection: View {
   var body: some View {
     if let setup {
       Section {
-        Text("Some assistants can add Loci themselves. Send yours this message, then give it a key when it asks.")
+        Text("Some assistants can add Lugarly themselves. Send yours this message, then give it a key when it asks.")
         VStack(alignment: .leading, spacing: 6) {
           Text("1. Create a key").font(.headline)
           Text("Choose Other MCP client and copy the key.").font(.lociCaption()).foregroundStyle(Color.lociMutedInk)
@@ -360,7 +360,7 @@ struct IssuedKeyView: View {
         } header: {
           Text("Your key")
         } footer: {
-          Text("This is the only time Loci shows the whole key. Store it in your agent now.")
+          Text("This is the only time Lugarly shows the whole key. Store it in your agent now.")
         }
         switch extras {
         case .setup:
@@ -462,7 +462,7 @@ struct ModelProviderSection: View {
       } header: {
         Text("Model provider")
       } footer: {
-        Text("Searches run on your key instead of Loci's.")
+        Text("Searches run on your key instead of Lugarly's.")
       }
       .sheet(isPresented: $isEditing) { SaveCredentialSheet(providers: providers) { credential = $0 } }
       .errorAlert($error)
@@ -584,7 +584,7 @@ struct TelegramSection: View {
     } header: {
       Text("Telegram")
     } footer: {
-      Text("Plan trips and send voice notes to Loci from a Telegram chat.")
+      Text("Plan trips and send voice notes to Lugarly from a Telegram chat.")
     }
     .errorAlert($error)
     .task { await load() }
@@ -662,7 +662,7 @@ struct OutboundConnectionsSection: View {
         }
         Button("Connect a server", systemImage: "plus") { isAdding = true }
       } header: {
-        Text("Servers Loci can call")
+        Text("Servers Lugarly can call")
       }
       .sheet(isPresented: $isAdding) { ConnectServerSheet { Task { await load() } } }
       .errorAlert($error)

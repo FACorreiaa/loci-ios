@@ -127,7 +127,7 @@ struct UserProfileView: View {
     var parts = ["@\(profile.user.username)"]
     if !profile.user.homeCity.isEmpty { parts.append(profile.user.homeCity) }
     if profile.hasMemberSince {
-      parts.append("On Loci since \(profile.memberSince.date.formatted(.dateTime.month(.wide).year()))")
+      parts.append("On Lugarly since \(profile.memberSince.date.formatted(.dateTime.month(.wide).year()))")
     }
     return parts.joined(separator: " · ")
   }

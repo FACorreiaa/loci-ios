@@ -84,9 +84,9 @@ struct AskLociControllerTests {
   @Test(
     "a failure is worded for the person, and only 'switched off' offers the chat",
     arguments: [
-      (AskLociFailure.unavailable, "Ask Loci isn't available yet. The chat still is.", true),
+      (AskLociFailure.unavailable, "Ask Lugarly isn't available yet. The chat still is.", true),
       (.signedOut, "Sign in again to ask.", false),
-      (.unreachable, "I couldn't reach Loci. Try again.", false),
+      (.unreachable, "I couldn't reach Lugarly. Try again.", false),
     ]
   )
   func failures(failure: AskLociFailure, message: String, offersChat: Bool) async {

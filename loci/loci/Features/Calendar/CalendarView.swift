@@ -166,7 +166,7 @@ public struct CalendarView: View {
       Text(agendaTitle).font(.headline).foregroundStyle(Color.lociInk)
       let dayBlocks = blocks.filter { $0.dateKey == selectedKey }
       if dayBlocks.isEmpty && appleTitles.isEmpty {
-        Text("No Loci trips on this day.").font(.subheadline).foregroundStyle(Color.lociInk.opacity(0.6))
+        Text("No Lugarly trips on this day.").font(.subheadline).foregroundStyle(Color.lociInk.opacity(0.6))
       } else {
         ForEach(dayBlocks) { block in
           VStack(alignment: .leading, spacing: 4) {

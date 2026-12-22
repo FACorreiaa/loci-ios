@@ -18,9 +18,9 @@ nonisolated enum AskLociFailure: Error, Equatable, Sendable {
 
   var message: String {
     switch self {
-    case .unavailable: "Ask Loci isn't available yet. The chat still is."
+    case .unavailable: "Ask Lugarly isn't available yet. The chat still is."
     case .signedOut: "Sign in again to ask."
-    case .unreachable: "I couldn't reach Loci. Try again."
+    case .unreachable: "I couldn't reach Lugarly. Try again."
     }
   }
 }

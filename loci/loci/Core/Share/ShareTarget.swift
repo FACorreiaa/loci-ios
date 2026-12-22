@@ -65,7 +65,7 @@ nonisolated enum ShareTarget: Equatable, Sendable {
 /// mints links on its own host today; the app opens either.
 nonisolated enum ShareLinks {
   static let origin = SocialLinks.origin
-  static let apiHost = "api.lociai.fyi"
+  static let apiHosts: Set<String> = ["api.lociai.fyi", "api.lugarly.com"]
 
   static func share(code: String) -> URL? {
     guard !code.isEmpty else { return nil }

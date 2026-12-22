@@ -23,7 +23,7 @@ struct SettingsView: View {
 
       Section("Personalisation") {
         NavigationLink(value: SettingsRoute.personalization) { Label("Taste and privacy", systemImage: "sparkles") }
-        NavigationLink(value: SettingsRoute.memory) { Label("What Loci remembers", systemImage: "brain") }
+        NavigationLink(value: SettingsRoute.memory) { Label("What Lugarly remembers", systemImage: "brain") }
         NavigationLink(value: SettingsRoute.standingTasks) { Label("Standing tasks", systemImage: "clock.arrow.circlepath") }
       }
 

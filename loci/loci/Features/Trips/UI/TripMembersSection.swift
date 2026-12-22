@@ -102,7 +102,7 @@ struct TripInviteSheet: View {
           Image(systemName: "person.2.fill").font(.system(size: 44)).foregroundStyle(Color.lociCoral)
           Text("Anyone who opens this link joins as a co-planner: they see the whole trip and can suggest changes. It works for 14 days.")
             .font(.lociCaption(15)).multilineTextAlignment(.center).foregroundStyle(Color.lociMutedInk)
-          ShareLink(item: url, message: Text("Plan \(trip.title) with me on Loci")) {
+          ShareLink(item: url, message: Text("Plan \(trip.title) with me on Lugarly")) {
             Label("Send invite", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity)
           }
           .buttonStyle(.borderedProminent).tint(.lociCoralFill).controlSize(.large)
