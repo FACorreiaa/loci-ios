@@ -71,8 +71,10 @@ import SwiftUI
           isCheckingAuth = false
         }
         // Whatever ended the session (logout, a dead refresh token, account
-        // deletion): this phone keeps no one's trips.
+        // deletion): this phone keeps no one's trips, and walks for no one. The walk
+        // first: a Done after the next sign-in would be that account's.
         Task {
+          await StopWalk.shared.end()
           await TripDayActivityController.shared.end()
           await LocalCache.shared.clear()
         }
