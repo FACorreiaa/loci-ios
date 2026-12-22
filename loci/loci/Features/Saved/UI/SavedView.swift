@@ -246,8 +246,47 @@ struct SavedView: View {
   }
 }
 
-/// A saved itinerary: its markdown, and a way back to the session that made it.
+/// An older save. The server turns it into a trip the first time it is opened,
+/// and the trip shows in its place, so its stops can be ticked. With no trip to
+/// show, the save itself opens.
 struct SavedItineraryView: View {
+  let itinerary: Loci_Itinerary_UserSavedItinerary
+  /// False for one somebody shared: only the owner's save becomes a trip.
+  var isOwn = true
+
+  enum Phase: Equatable { case asking, trip(String), save }
+
+  @State private var phase = Phase.asking
+
+  var body: some View {
+    Group {
+      switch phase {
+      case .asking:
+        if isOwn {
+          ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.lociPaper.ignoresSafeArea())
+        } else {
+          OlderSaveView(itinerary: itinerary)
+        }
+      case .trip(let id): TripScreen(tripID: id)
+      case .save: OlderSaveView(itinerary: itinerary)
+      }
+    }
+    .task(id: itinerary.id) {
+      guard isOwn, phase == .asking else { return }
+      let tripID = await OlderSave.tripID(for: itinerary.id)
+      guard !Task.isCancelled else { return }
+      if let tripID {
+        phase = .trip(tripID)
+        TripListChanges.shared.bump()
+      } else {
+        phase = .save
+      }
+    }
+  }
+}
+
+/// A saved itinerary with no trip: its markdown, and a way back to the session that made it.
+private struct OlderSaveView: View {
   let itinerary: Loci_Itinerary_UserSavedItinerary
   /// Walk it: the itinerary's days, loaded from the search that made it.
   @State private var days: [WalkDay] = []
