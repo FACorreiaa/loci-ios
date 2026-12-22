@@ -44,7 +44,7 @@ import Testing
       location: .fixed(.denied, access: .denied),
       tripCache: cache
     )
-    environment.tripProgress = { true }
+    environment.tripProgress = { progress.offer.isOn }
     environment.refreshLists = {}
     environment.progress = progress.client
     let model = TripScreenModel(
@@ -214,7 +214,7 @@ import Testing
     try await #require(rig.model.store).reload()
     await rig.model.load()
     await rig.model.loadProgress()
-    #expect(await rig.progress.reads == 2, "progress is still read on return")
+    #expect(await rig.progress.reads == 1, "the read outlived the screen that asked")
   }
 
   @Test func aDayReopenedElsewhereWhileTheScreenWasCoveredIsNotStamped() async throws {
@@ -290,19 +290,111 @@ import Testing
     #expect(await rig.progress.completeDayCalls.isEmpty)
     #expect(await rig.progress.reads == 1)
   }
+
+  // MARK: The heal and the header's read
+
+  /// Overview's header asks first, and its read is held; then the screen asks.
+  private func headerReadsThenScreen(_ rig: Rig) async throws -> (header: Task<Void, Never>, screen: Task<Void, Never>) {
+    await rig.model.load()
+    await rig.progress.gate.hold()
+    let live = try #require(rig.model.overviewLive)
+    let header = Task { _ = await live.progress.load(isOwner: true) }
+    await rig.progress.gate.arrived(1)
+    let screen = Task { await rig.model.loadProgress() }
+    for _ in 0..<20 { await Task.yield() }
+    return (header, screen)
+  }
+
+  @Test func nothingIsStampedBeforeTheHeadersReadSaysThereIsNoTripProgress() async throws {
+    let rig = rig(allDone(["a"]))
+    await rig.progress.fail(.unimplemented)
+    let tasks = try await headerReadsThenScreen(rig)
+    #expect(await rig.progress.completeDayCalls.isEmpty)
+    await rig.progress.gate.open()
+    await tasks.header.value
+    await tasks.screen.value
+    #expect(await rig.progress.completeDayCalls.isEmpty)
+    #expect(await rig.progress.reads == 1)
+  }
+
+  @Test func theHeadersReadOutlivesTheHeaderAndTheHealFollowsIt() async throws {
+    let rig = rig(allDone(["a"]))
+    let tasks = try await headerReadsThenScreen(rig)
+    tasks.header.cancel()
+    #expect(await rig.progress.completeDayCalls.isEmpty)
+    await rig.progress.gate.open()
+    await tasks.header.value
+    await tasks.screen.value
+    #expect(await rig.progress.reads == 1)
+    #expect(await rig.progress.completeDayCalls == ["d1"])
+  }
+
+  @Test func aScreenCoveredWhileItWaitsOnTheHeadersReadHealsOnReturn() async throws {
+    let rig = rig(allDone(["a"]))
+    let tasks = try await headerReadsThenScreen(rig)
+    tasks.screen.cancel()
+    await rig.progress.gate.open()
+    await tasks.screen.value
+    #expect(await rig.progress.completeDayCalls.isEmpty)
+    await rig.model.loadProgress()
+    #expect(await rig.progress.completeDayCalls == ["d1"])
+  }
+
+  @Test func aFailedReadIsNoAnswerSoTheHealWaitsForOne() async throws {
+    let rig = rig(allDone(["a"]))
+    await rig.progress.fail(.unavailable)
+    await rig.model.load()
+    await rig.model.loadProgress()
+    #expect(await rig.progress.completeDayCalls.isEmpty)
+    await rig.progress.fail(nil)
+    await rig.model.loadProgress()
+    #expect(await rig.progress.completeDayCalls == ["d1"])
+  }
+
+  @Test func aHealThatStampedADayHasProgressReadAgain() async throws {
+    // The stamp does not finish the trip, and may still have earned something.
+    let stamped = rig(allDone(["a"]))
+    await stamped.model.load()
+    await stamped.model.loadProgress()
+    #expect(await stamped.progress.completeDayCalls == ["d1"])
+    await stamped.model.progress.load(isOwner: true)
+    #expect(await stamped.progress.reads == 2)
+
+    let refused = rig(allDone(["a"]))
+    await refused.progress.refuseStamps()
+    await refused.model.load()
+    await refused.model.loadProgress()
+    #expect(await refused.progress.completeDayCalls == ["d1"])
+    await refused.model.progress.load(isOwner: true)
+    #expect(await refused.progress.reads == 1, "nothing stamped, nothing new to read")
+  }
+}
+
+/// The server's switch, as the app's own store has it.
+@MainActor private final class Offer {
+  private(set) var isOn = true
+
+  nonisolated init() {}
+  func end() { isOn = false }
 }
 
 /// GetTripProgress held at a gate, and the days the heal asked to stamp.
 private actor FakeProgress {
   let gate = Gate()
+  nonisolated let offer = Offer()
   private(set) var reads = 0
   private(set) var completeDayCalls: [String] = []
+  private var failure: Code?
+  private var refusesStamps = false
+
+  func fail(_ code: Code?) { failure = code }
+  func refuseStamps() { refusesStamps = true }
 
   nonisolated var client: TripProgressClient {
     TripProgressClient(
       get: { _ throws(TripRPCError) in try await self.read() },
       markSeen: { _, _ throws(TripRPCError) in Loci_Gamification_MarkSeenStopsResponse() },
-      completeDay: { _, day throws(TripRPCError) in await self.stamp(day) }
+      completeDay: { _, day throws(TripRPCError) in try await self.stamp(day) }
     )
   }
 
@@ -311,11 +403,16 @@ private actor FakeProgress {
     reads += 1
     await gate.pass()
     if Task.isCancelled { throw TripRPCError(code: .canceled, message: "") }
+    if let failure {
+      if failure == .unimplemented { await offer.end() }
+      throw TripRPCError(code: failure, message: "")
+    }
     return Loci_Gamification_GetTripProgressResponse()
   }
 
-  private func stamp(_ day: String) -> Loci_Gamification_CompleteTripDayResponse {
+  private func stamp(_ day: String) throws(TripRPCError) -> Loci_Gamification_CompleteTripDayResponse {
     completeDayCalls.append(day)
+    if refusesStamps { throw TripRPCError(code: .unavailable, message: "") }
     return Loci_Gamification_CompleteTripDayResponse()
   }
 }

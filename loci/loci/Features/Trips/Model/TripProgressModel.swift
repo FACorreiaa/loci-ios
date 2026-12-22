@@ -26,9 +26,10 @@ import SwiftProtobuf
   @ObservationIgnored private let client: TripProgressClient
   @ObservationIgnored private let switchOn: @MainActor () -> Bool
   @ObservationIgnored private let noteOff: @MainActor () -> Void
-  @ObservationIgnored private var asked: Int?
-  /// The generation shown, so a late answer never covers a newer one.
-  @ObservationIgnored private var shown = 0
+  /// The newest generation the server answered, so a late answer never covers a newer one.
+  @ObservationIgnored private var answered = -1
+  /// The read on its way. The model's own, so a caller that goes away does not end it for the others.
+  @ObservationIgnored private var reading: (generation: Int, task: Task<Bool, Never>)?
 
   init(
     tripID: String,
@@ -42,27 +43,38 @@ import SwiftProtobuf
     self.noteOff = noteOff
   }
 
-  /// Asks once, and again only after `invalidate()` or a failure.
-  func load(isOwner: Bool) async {
-    guard isOwner, switchOn(), asked != generation else { return }
+  /// Asks once, and again only after `invalidate()` or a failure. A caller that
+  /// finds the read on its way waits for it. True once the server has answered,
+  /// if only to say it has no trip progress; a failure is no answer.
+  @discardableResult
+  func load(isOwner: Bool) async -> Bool {
+    guard isOwner, switchOn() else { return false }
+    if answered == generation { return true }
+    if let reading, reading.generation == generation { return await reading.task.value }
     let mine = generation
-    asked = mine
+    let task = Task { await read(mine) }
+    reading = (mine, task)
+    return await task.value
+  }
+
+  private func read(_ mine: Int) async -> Bool {
+    defer { if reading?.generation == mine { reading = nil } }
     do {
       let answer = try await client.get(tripID)
-      guard mine >= shown else { return }
-      shown = mine
+      guard mine > answered else { return true }
+      answered = mine
       seenBefore = Dictionary(
         answer.seenBefore.map { ($0.stopID, $0.hasVisitedAt ? $0.visitedAt.date : nil) }
       ) { first, _ in first }
       earned = answer.earned
+      return true
     } catch {
-      if error.isUnimplemented {
-        noteOff()
-        seenBefore = [:]
-        earned = []
-      } else if asked == mine {
-        asked = nil
-      }
+      guard error.isUnimplemented else { return false }
+      answered = max(answered, mine)
+      noteOff()
+      seenBefore = [:]
+      earned = []
+      return true
     }
   }
 

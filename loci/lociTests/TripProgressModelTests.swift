@@ -30,6 +30,7 @@ import Testing
 
   private func answerGet(_ id: String) throws(TripRPCError) -> Loci_Gamification_GetTripProgressResponse {
     calls.append("get:\(id)")
+    if Task.isCancelled { throw TripRPCError(code: .canceled, message: "") }
     if let failure { throw failure }
     return get
   }
@@ -116,9 +117,27 @@ import Testing
     await server.gate.arrived(3)  // the two reads above, then this one
     model.invalidate()
     await server.gate.open()
-    await reading.value
+    _ = await reading.value
     await model.load(isOwner: true)
     #expect(server.calls.count == 4)
+  }
+
+  @Test func aSecondCallerWaitsForTheReadOnItsWayAndACancelledOneDoesNotEndIt() async {
+    let server = server()
+    let model = model(server)
+    await server.gate.hold()
+    let first = Task { _ = await model.load(isOwner: true) }
+    await server.gate.arrived(1)
+    let second = Task {
+      _ = await model.load(isOwner: true)
+      return model.earned.count
+    }
+    for _ in 0..<20 { await Task.yield() }
+    first.cancel()
+    await server.gate.open()
+    await first.value
+    #expect(await second.value == 1)
+    #expect(server.calls.count == 1)
   }
 
   /// What Overview keys its read on: it moves with `invalidate()`, and tells whoever watches.

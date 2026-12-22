@@ -48,7 +48,7 @@ import Testing
   @Test func stampsEachUnstampedDayOnceAndSaysWhatTheFinishPaid() async {
     let stamps = DayStamps()
     let heal = FinishHeal(completeDay: stamps.completeDay)
-    #expect(await heal.heal(doneAndSkippedNoStamps) == 30)
+    #expect(await heal.heal(doneAndSkippedNoStamps) == .init(finishPoints: 30))
     #expect(stamps.calls == ["d1", "d2"])
     #expect(await heal.heal(doneAndSkippedNoStamps) == nil)
     #expect(stamps.calls.count == 2)
@@ -66,7 +66,7 @@ import Testing
   @Test func aFinishThatPaysNothingIsStillAFinish() async {
     let stamps = DayStamps()
     stamps.points = 0
-    #expect(await FinishHeal(completeDay: stamps.completeDay).heal(doneAndSkippedNoStamps) == 0)
+    #expect(await FinishHeal(completeDay: stamps.completeDay).heal(doneAndSkippedNoStamps) == .init(finishPoints: 0))
   }
 
   @Test func asksNothingWhileAStopIsOpenAndCanStillHealLater() async {
@@ -82,7 +82,7 @@ import Testing
     let stamps = DayStamps()
     var stamped = doneAndSkippedNoStamps
     stamped.days[0].completedAt = .init(date: .now)
-    #expect(await FinishHeal(completeDay: stamps.completeDay).heal(stamped) == 30)
+    #expect(await FinishHeal(completeDay: stamps.completeDay).heal(stamped) == .init(finishPoints: 30))
     #expect(stamps.calls == ["d2"])
     var finished = doneAndSkippedNoStamps
     finished.finishedAt = .init(date: .now)
@@ -99,5 +99,12 @@ import Testing
     // Used: a failed run is not tried again on this screen.
     #expect(await heal.heal(doneAndSkippedNoStamps) == nil)
     #expect(stamps.calls.count == 1)
+  }
+
+  @Test func aDayStampedBeforeAFailureIsStillSaid() async {
+    let stamps = DayStamps()
+    stamps.failsOn = "d2"
+    #expect(await FinishHeal(completeDay: stamps.completeDay).heal(doneAndSkippedNoStamps) == .init(finishPoints: nil))
+    #expect(stamps.calls == ["d1", "d2"])
   }
 }

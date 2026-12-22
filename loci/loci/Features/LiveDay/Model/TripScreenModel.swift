@@ -159,16 +159,21 @@ import Observation
   /// tick in it. The server took that tick, so what is sent is still true.)
   func loadProgress() async {
     guard isFresh, let store, TripProgressGate.isOwner(store.queue.server), environment.tripProgress() else { return }
-    await progress.load(isOwner: true)
-    // Another screen covered this one: the rest waits for when it is back.
-    guard !Task.isCancelled else { return }
+    let isAnswered = await progress.load(isOwner: true)
+    // No answer, so the server may have no trip progress, which stamping a day
+    // would not say. Or another screen covered this one. The rest waits for
+    // when the screen is back.
+    guard isAnswered, !Task.isCancelled else { return }
     // A tick may have been answered meanwhile, and that call may have said the
     // server has no trip progress.
     guard isFresh, environment.tripProgress() else { return }
     isFresh = false
     guard !isPastHealing else { return }
     let trip = store.queue.server
-    guard let points = await finishHeal.heal(trip) else { return }
+    guard let healed = await finishHeal.heal(trip) else { return }
+    // A stamp may have earned something.
+    progress.invalidate()
+    guard let points = healed.finishPoints else { return }
     TickCelebration.finish(tripFinished: true, everyStop: false, points: points, tripTitle: trip.title, feedback: feedback)
     await store.reload()
   }

@@ -8,6 +8,12 @@ import LociConnectProto
   typealias CompleteDay =
     @Sendable (_ tripID: String, _ dayID: String) async throws(TripRPCError) -> Loci_Gamification_CompleteTripDayResponse
 
+  /// A heal that stamped at least one day.
+  struct Healed: Equatable {
+    /// What the finishing call paid (0 included). Nil when no call finished the trip.
+    var finishPoints: Int?
+  }
+
   private let completeDay: CompleteDay
   private var isUsed = false
 
@@ -16,18 +22,19 @@ import LociConnectProto
   }
 
   /// Stamps the days of a trip with nothing open and no finish. At most once
-  /// for the life of this object, and a failed call ends the run. Answers the
-  /// finishing call's points (0 included) when a call finished the trip, else nil.
-  func heal(_ trip: Loci_Trip_TripDraft) async -> Int? {
+  /// for the life of this object, and a failed call ends the run. Nil when no
+  /// day was stamped.
+  func heal(_ trip: Loci_Trip_TripDraft) async -> Healed? {
     guard !isUsed else { return nil }
     let days = TripProgress.unstampedDays(trip)
     guard !days.isEmpty else { return nil }
     isUsed = true
-    var points: Int?
+    var healed: Healed?
     for dayID in days {
       guard let answer = try? await completeDay(trip.id, dayID) else { break }
-      if answer.tripCompleted { points = Int(answer.pointsAwarded) }
+      healed = healed ?? Healed()
+      if answer.tripCompleted { healed?.finishPoints = Int(answer.pointsAwarded) }
     }
-    return points
+    return healed
   }
 }
