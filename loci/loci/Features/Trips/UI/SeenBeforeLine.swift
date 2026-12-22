@@ -31,6 +31,8 @@ struct SeenBeforeLine: View {
   let isOnline: Bool
 
   @State private var error: String?
+  /// The stops waiting on a yes, because marking them finishes the trip.
+  @State private var asking: [String]?
 
   private var stopIDs: [String] {
     guard isOwner, live.progressOn() else { return [] }
@@ -58,7 +60,11 @@ struct SeenBeforeLine: View {
 
   private func button(_ ids: [String]) -> some View {
     Button {
-      Task { error = await Self.mark(ids, live: live, toasts: .shared) }
+      if TripProgress.isFinished(live.trip(), byMarking: ids, statusOf: live.status) {
+        asking = ids
+      } else {
+        mark(ids)
+      }
     } label: {
       Text(TripProgressCopy.markSeenButton(ids.count))
         .font(.lociCaption(14).weight(.medium))
@@ -71,6 +77,21 @@ struct SeenBeforeLine: View {
     .tint(Color.lociPrimary)
     .disabled(live.progress.isMarking || !isOnline)
     .accessibilityLabel(TripProgressCopy.markSeenSpoken(ids.count))
+    .confirmationDialog(
+      TripProgressCopy.finishAsk,
+      isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
+      titleVisibility: .visible,
+      presenting: asking
+    ) { asked in
+      Button(TripProgressCopy.markAndFinish) { mark(asked) }
+      Button("Cancel", role: .cancel) {}
+    } message: { _ in
+      Text(TripProgressCopy.finishAskDetail)
+    }
+  }
+
+  private func mark(_ ids: [String]) {
+    Task { error = await Self.mark(ids, live: live, toasts: .shared) }
   }
 
   /// Marks the stops and says what came of it. The error to show, or nil.

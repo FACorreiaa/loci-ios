@@ -45,6 +45,8 @@ struct LiveDayPreview: View {
     case placePicked, hotelPicked
     /// "Pick up where you left off": stops done, open and skipped, in Barcelona and Girona.
     case leftovers
+    /// Every place of the leftovers trip seen on another trip: "Mark them seen" would finish it.
+    case seenBefore
 
     static var requested: Variant {
       let arguments = ProcessInfo.processInfo.arguments
@@ -94,6 +96,7 @@ struct LiveDayPreview: View {
       Tab("Saved", systemImage: "bookmark") { Color.lociPaper.ignoresSafeArea() }
     }
     .tint(Color.lociPrimary)
+    .actionToastHost()
     // `-liveDayDark`: dark without touching the simulator's own setting.
     .preferredColorScheme(ProcessInfo.processInfo.arguments.contains("-liveDayDark") ? .dark : nil)
   }
@@ -181,9 +184,9 @@ struct LiveDayPreview: View {
       overviewTrip: trip,
       refreshLists: {}
     )
-    if variant == .leftovers {
+    if variant == .leftovers || variant == .seenBefore {
       environment.tripProgress = { true }
-      environment.progress = previewProgress
+      environment.progress = variant == .seenBefore ? previewSeenBefore(trip.days.flatMap(\.stops).map(\.id)) : previewProgress
       environment.leftoverFix = { CLLocationCoordinate2D(latitude: 41.3962, longitude: 2.1748) }
     }
     return environment
@@ -236,7 +239,7 @@ struct LiveDayPreview: View {
       trip.days[0].stops = []
       trip.days[0].travelDay = true
       if let today = DayTimeline.utcMidnight(ofDayContaining: Date()) { trip.days[0].date = .init(date: today) }
-    case .leftovers:
+    case .leftovers, .seenBefore:
       trip.savedAt = .init(date: Date())
       trip.days[0].stops[0].status = .done
       for index in 0...1 { trip.days[0].stops[index].statusAt = .init(date: Date(timeIntervalSinceNow: -20 * 86_400)) }
@@ -442,6 +445,28 @@ private let previewProgress = TripProgressClient(
   markSeen: { _, _ throws(TripRPCError) in Loci_Gamification_MarkSeenStopsResponse() },
   completeDay: { _, _ throws(TripRPCError) in Loci_Gamification_CompleteTripDayResponse() }
 )
+
+/// The owner has been to all of these before, and marking them finishes the trip.
+private func previewSeenBefore(_ stopIDs: [String]) -> TripProgressClient {
+  TripProgressClient(
+    get: { _ throws(TripRPCError) in
+      var response = Loci_Gamification_GetTripProgressResponse()
+      response.seenBefore = stopIDs.map { id in
+        var seen = Loci_Gamification_SeenStop()
+        seen.stopID = id
+        return seen
+      }
+      return response
+    },
+    markSeen: { _, ids throws(TripRPCError) in
+      var response = Loci_Gamification_MarkSeenStopsResponse()
+      response.markedStopIds = ids
+      response.tripFinished = true
+      return response
+    },
+    completeDay: { _, _ throws(TripRPCError) in Loci_Gamification_CompleteTripDayResponse() }
+  )
+}
 
 /// SuggestStopOrder on the phone: every order of the stops free to move is
 /// tried, in straight lines, as the server would. Days here are short.
