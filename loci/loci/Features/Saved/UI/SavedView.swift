@@ -255,6 +255,7 @@ struct SavedItineraryView: View {
   var isOwn = true
 
   enum Phase: Equatable { case asking, trip(String), save }
+
   @State private var phase = Phase.asking
 
   var body: some View {

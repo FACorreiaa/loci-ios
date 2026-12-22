@@ -17,9 +17,9 @@ nonisolated enum OlderSave {
         try? await Task.sleep(for: limit)
         return nil
       }
-      let first = await group.next() ?? nil
-      group.cancelAll()
-      return first.flatMap { $0.isEmpty ? nil : $0 }
+      defer { group.cancelAll() }
+      guard let first = await group.next(), let tripID = first, !tripID.isEmpty else { return nil }
+      return tripID
     }
   }
 
