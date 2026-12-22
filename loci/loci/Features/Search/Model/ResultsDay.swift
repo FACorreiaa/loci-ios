@@ -55,7 +55,13 @@ nonisolated enum ResultsScreen: Equatable, Sendable {
       await trip.store?.reload()
       return
     }
-    let next = TripScreenModel(tripID: id, opensOn: trip?.tab == .overview ? .overview : nil, environment: environment)
+    let next = TripScreenModel(
+      tripID: id,
+      opensOn: trip?.tab == .overview ? .overview : nil,
+      environment: environment,
+      // Only the trip's own screen opens the walk over what is left.
+      resumeLeftCity: { _ in nil }
+    )
     await next.load()
     guard !Task.isCancelled, next.store != nil else { return }
     if isBusy() { await next.show(.overview) }

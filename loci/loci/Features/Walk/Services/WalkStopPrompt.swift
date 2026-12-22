@@ -38,7 +38,7 @@ import UserNotifications
   static func userInfo(ticks: WalkTicks, stopID: String, fix: StopMark.Fix?) -> [String: Any] {
     var info: [String: Any] = [
       Key.tripID: ticks.tripID,
-      Key.dayID: ticks.dayID,
+      Key.dayID: ticks.dayOf?(stopID) ?? ticks.dayID,
       Key.stopID: stopID,
       Key.accountID: ticks.accountID,
     ]
@@ -51,11 +51,13 @@ import UserNotifications
     return info
   }
 
-  /// The tick a Done stands for, or nil when the notification lacks a part.
+  /// The tick a Done stands for, or nil when the notification lacks a part. Nil too for the
+  /// leftovers walk's own day, which the server does not know.
   nonisolated static func mark(from info: [AnyHashable: Any], now: Date = Date()) -> StopMark? {
     guard let tripID = info[Key.tripID] as? String, let dayID = info[Key.dayID] as? String,
       let stopID = info[Key.stopID] as? String, let accountID = info[Key.accountID] as? String,
-      ![tripID, dayID, stopID, accountID].contains(where: \.isEmpty)
+      ![tripID, dayID, stopID, accountID].contains(where: \.isEmpty),
+      !dayID.hasPrefix(Leftovers.dayPrefix)
     else { return nil }
     return StopMark(
       accountID: accountID,

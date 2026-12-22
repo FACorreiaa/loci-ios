@@ -101,6 +101,8 @@ nonisolated enum StopMarkAPI {
     request.stopID = mark.stopID
     request.status = mark.status.proto
     request.timezone = timezone
+    // When the traveller tapped, however late it is sent: a kept tick says when they were there.
+    request.markedAt = .init(date: mark.markedAt)
     // Only a stop marked done is a visit. An older server ignores the field.
     if mark.status == .done, let fix = mark.fix { request.deviceLocation = fix.proto }
     return request

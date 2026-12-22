@@ -3,6 +3,8 @@ import SwiftUI
 /// Every stop of the day with where it stands; tap one to walk there.
 struct WalkStopList: View {
   let walk: StopWalk
+  /// Said of a stop that has no state of its own to show.
+  var note: (String) -> String? = { _ in nil }
   let onPick: (Int) -> Void
 
   @ScaledMetric(relativeTo: .subheadline) private var numberWidth = 24
@@ -31,6 +33,6 @@ struct WalkStopList: View {
     if walk.skipped.contains(i) { return "Skipped" }
     if i == walk.index, walk.phase == .walking { return "Walking" }
     if i == walk.upcoming, walk.phase == .arrived { return "Next" }
-    return ""
+    return walk.stops.indices.contains(i) ? note(walk.stops[i].id) ?? "" : ""
   }
 }

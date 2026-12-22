@@ -115,6 +115,8 @@ import SwiftProtobuf
   @ObservationIgnored private var followedAt = Date.distantPast
   /// Called when the server took a tick.
   @ObservationIgnored var onMarked: (() -> Void)?
+  /// Called once for every tick the server answered, a flushed one included: its chip.
+  @ObservationIgnored private let celebrate: @MainActor (TickAnswer) -> Void
   /// A route asked for again once the directions provider allows it.
   @ObservationIgnored private var throttleTask: Task<Void, Never>?
   /// Kept ticks, or a trip that could not be read, tried again.
@@ -138,7 +140,8 @@ import SwiftProtobuf
     accountID: @escaping () -> String = { AuthSessionManager.shared.currentUserID ?? "" },
     delay: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
     pause: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
-    now: @escaping () -> Date = Date.init
+    now: @escaping () -> Date = Date.init,
+    celebrate: @escaping @MainActor (TickAnswer) -> Void = { _ in }
   ) {
     queue = ReorderQueue(trip: trip, client: client, delay: delay)
     self.dayID = dayID
@@ -155,6 +158,7 @@ import SwiftProtobuf
     self.accountID = accountID
     self.pause = pause
     self.now = now
+    self.celebrate = celebrate
     let preference = preferences.preference(tripID: trip.id, dayID: dayID)
     mode = preference.mode
     chosenOrigin = preference.origin
@@ -172,11 +176,7 @@ import SwiftProtobuf
   var trip: Trip { queue.trip }
 
   /// The day. Nil when the trip no longer has it.
-  var model: LiveDayModel? {
-    var statuses = confirmed
-    for (stopID, mark) in unsent { statuses[stopID] = mark.status }
-    return LiveDayModel(trip: queue.trip, dayID: dayID, statuses: statuses)
-  }
+  var model: LiveDayModel? { LiveDayModel(trip: queue.trip, dayID: dayID, statuses: shownStatuses) }
 
   var stops: [LiveStop] { model?.stops ?? [] }
 
@@ -425,12 +425,21 @@ import SwiftProtobuf
 
   /// Reads the trip again. Unsaved reorders and unsent ticks stay on top. A
   /// trip that comes back also ends "offline" and sends the kept ticks.
-  func reload() async {
+  /// False when the server gave no trip. With `notesOffline`, a read that failed
+  /// for want of a network says the phone is offline; one given up on does not.
+  @discardableResult
+  func reload(notesOffline: Bool = false) async -> Bool {
     let marksBefore = markCount
-    guard let fresh = try? await client.trip(queue.server.id) else {
+    let fresh: Trip
+    do {
+      fresh = try await client.trip(queue.server.id)
+    } catch {
+      if notesOffline, !error.isCancelled, !Task.isCancelled, StopMarkFailure(error) == .offline { isOffline = true }
       scheduleRetry()
-      return
+      return false
     }
+    // An older copy is refused below, and the noted marks stay.
+    if fresh.version >= queue.server.version { queue.holdsNotedHistory = false }
     queue.adopt(fresh)
     // The server answered, so the phone is not offline after all.
     isOffline = false
@@ -440,6 +449,7 @@ import SwiftProtobuf
     dropOlderTicks()
     scheduleRoute()
     await flushTicks()
+    return true
   }
 
   // MARK: Walk
@@ -467,28 +477,7 @@ import SwiftProtobuf
   func mark(stopID: String, _ status: LiveStopStatus) async {
     guard canEdit, !ReorderQueue.isBeingAdded(stopID), let stop = stops.first(where: { $0.id == stopID }), stop.status != status
     else { return }
-    let account = accountID()
-    // A tick nobody owns could be shown to, or sent by, the next account.
-    guard !account.isEmpty else {
-      ownNotice = Self.signedOutNotice
-      return
-    }
-    let mark = StopMark(
-      accountID: account,
-      tripID: queue.server.id,
-      dayID: dayID,
-      stopID: stopID,
-      status: status,
-      markedAt: now(),
-      fix: status == .done ? fixNow() : nil,
-      visit: visit(to: stop)
-    )
-    unsent[stopID] = mark
-    // Kept on the phone from the moment it is set, so an app killed before
-    // the answer does not lose it.
-    outbox.put(mark)
-    scheduleRoute()
-    await enqueue { await self.send(mark, name: stop.name) }
+    await tick(stop, dayID: dayID, status)
   }
 
   /// One visit per stop. When the server filed it with the tick, arrivals
@@ -556,6 +545,8 @@ import SwiftProtobuf
     if unsent[mark.stopID] == mark { unsent[mark.stopID] = nil }
     queue.noteStatus(mark.status, stopID: mark.stopID, at: mark.markedAt)
     lastMark = response
+    let day = queue.trip.days.first { $0.id == mark.dayID }
+    celebrate(TickAnswer(mark: mark, response: response, dayNumber: day.map { Int($0.dayNumber) }, tripTitle: queue.trip.title))
     noteVisit(mark, recorded: response.visitRecorded)
     onMarked?()
   }
@@ -733,6 +724,69 @@ import SwiftProtobuf
 extension LiveDayStore {
   /// The phone's last reading, which a fix may use when it is young enough.
   var lastReading: CLLocation? { phone }
+}
+
+// MARK: A tick on any day
+extension LiveDayStore {
+  /// A tick on a stop of any day of the trip, sent with that day's id. The day shown
+  /// stays: a walk over what is left ticks across days without moving the Day tab
+  /// (`select(dayID:)` would reset the mode and start and count the day as opened again).
+  func markAnywhere(stopID: String, _ status: LiveStopStatus) async {
+    guard canEdit, !ReorderQueue.isBeingAdded(stopID), self.status(ofStop: stopID) != status,
+      let day = queue.trip.days.first(where: { $0.stops.contains { $0.id == stopID } }),
+      let stop = LiveDayModel(trip: queue.trip, dayID: day.id, statuses: shownStatuses)?.stops.first(where: { $0.id == stopID })
+    else { return }
+    await tick(stop, dayID: day.id, status)
+  }
+
+  /// The server marked these stops seen ("Mark them seen"). It answers with no trip,
+  /// so this is written here as `confirm` writes a tick, and the rows and Undo do not
+  /// wait for a read. A hand tick not answered yet stays as it is.
+  func noteSeen(_ stopIDs: [String]) {
+    readKept()
+    for stopID in stopIDs where unsent[stopID] == nil {
+      confirmed[stopID] = nil
+      queue.noteStatus(.done, stopID: stopID, at: now(), fromHistory: true)
+    }
+    scheduleRoute()
+  }
+
+  /// The stop has a tick the server has not answered for yet.
+  func isUnsent(_ stopID: String) -> Bool { unsent[stopID] != nil }
+
+  /// What each stop shows on top of the trip: a tick the server took, then an unsent one.
+  private var shownStatuses: [String: LiveStopStatus] {
+    var statuses = confirmed
+    for (stopID, mark) in unsent { statuses[stopID] = mark.status }
+    return statuses
+  }
+
+  /// Sets the stop's state on its day. The screen changes at once; the tick is kept on
+  /// the phone and sent in turn.
+  private func tick(_ stop: LiveStop, dayID: String, _ status: LiveStopStatus) async {
+    let account = accountID()
+    // A tick nobody owns could be shown to, or sent by, the next account.
+    guard !account.isEmpty else {
+      ownNotice = Self.signedOutNotice
+      return
+    }
+    let mark = StopMark(
+      accountID: account,
+      tripID: queue.server.id,
+      dayID: dayID,
+      stopID: stop.id,
+      status: status,
+      markedAt: now(),
+      fix: status == .done ? fixNow() : nil,
+      visit: visit(to: stop)
+    )
+    unsent[stop.id] = mark
+    // Kept on the phone from the moment it is set, so an app killed before
+    // the answer does not lose it.
+    outbox.put(mark)
+    scheduleRoute()
+    await enqueue { await self.send(mark, name: stop.name) }
+  }
 }
 
 // MARK: Fix my day

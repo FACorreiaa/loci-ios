@@ -46,12 +46,18 @@ import UserNotifications
   /// A trip walk: stops walked away from without an answer. They stay open
   /// on the trip and are not offered again on this walk.
   private var leftOpen: Set<Int> = []
+  /// A stop already done that was picked from the list: it is walked to all the same.
+  private var revisited: String?
   /// Each stop's status in the trip the walk was last rebuilt from (`rebuild(from:)`): a walk
   /// with no ticks settles what that trip settled. A trip walk's ticks adopt the trip instead.
   private var rebuilt: [String: LiveStopStatus] = [:]
+  /// The version of the trip the walk's stops were last read from; 0 when not known.
+  private var tripVersion: Int64 = 0
   private var rule = ArrivalRule()
   /// The fix that reached the stop on offer, for its visit once it is Done.
   private var arrivalFix: CLLocation?
+  /// Ticks of this walk on their way to the server, which may still refuse them.
+  private var ticksOnTheirWay = 0
   private let sessions: WalkSessionStore
 
   /// A fix older than this, kept from an earlier walk, is dropped at a start.
@@ -59,6 +65,8 @@ import UserNotifications
 
   /// Off in tests: no pedometer, location loop, Live Activity or notifications.
   let live: Bool
+  /// Files the visit a Done stands for. Does nothing unless `live`; tests listen here.
+  @ObservationIgnored var reportVisit: (SpotVisit, CLLocation?) -> Void = { _, _ in }
   /// Where the walk last knew the person was, for routes before the first fix.
   private var origin: CLLocationCoordinate2D?
   private var activity: Activity<NearbyWalkAttributes>?
@@ -73,6 +81,7 @@ import UserNotifications
     self.live = live
     self.sessions = sessions
     if live {
+      reportVisit = { ProgressReporter.arrived($0, location: $1) }
       navigator.onArrive = { [weak self] place, location in
         guard let self else { return }
         // On a trip walk arriving is only an offer: the visit is filed once
@@ -99,9 +108,9 @@ import UserNotifications
   var upcoming: Int? { Self.nextIndex(after: index, count: stops.count, settled: settled) }
 
   private var settled: Set<Int> {
-    guard let ticks else { return visited.union(skipped).union(settledByTrip) }
+    guard ticks != nil else { return visited.union(skipped).union(settledByTrip) }
     // A stop the trip no longer has is settled too: there is nothing to walk to.
-    let gone = Set(stops.indices.filter { ticks.status(stops[$0].id) == nil })
+    let gone = Set(stops.indices.filter { isLost(stops[$0].id) })
     return visited.union(skipped).union(leftOpen).union(gone)
   }
 
@@ -133,6 +142,7 @@ import UserNotifications
     if let kept = location, now.timeIntervalSince(kept.timestamp) > Self.staleFix { location = nil }
     self.day = day
     self.ticks = ticks
+    tripVersion = day.tripVersion
     origin = here
     navigator.arrival = ticks == nil ? nil : { [weak self] in self?.isAtStop($0) ?? false }
     if let ticks {
@@ -153,8 +163,11 @@ import UserNotifications
     self.location = location
     origin = location.coordinate
     if ticks != nil { sessions.touch(now: location.timestamp) }
-    guard phase == .walking else { return }
     let current = generation
+    let target = index
+    await followTicks()
+    // Moved on to another stop: that walk has already read this fix.
+    guard current == generation, phase == .walking, index == target else { return }
     navigator.ingest(location)
     guard navigator.arrivedAt != nil else { return }
     navigator.dismissArrival()
@@ -177,9 +190,15 @@ import UserNotifications
     offer = nil
     withdrawArrival(offered)
     if done {
-      await ticks?.mark(offered, .done)
+      // Nothing to tick on a stop the trip lost, which may also happen while its tick is sent.
+      if !isLost(offered) { await tick(offered, .done) }
+      if keepsOffer(of: offered) {
+        offer = offered
+        refreshActivity(force: true)
+        return
+      }
       // Looked up again: a rebuild during the tick may have moved the stop, or taken it out.
-      if let stop = stops.first(where: { $0.id == offered }) {
+      if !isLost(offered), let stop = stops.first(where: { $0.id == offered }) {
         fileVisit(stop)
       } else {
         arrivalFix = nil
@@ -198,8 +217,8 @@ import UserNotifications
   private func fileVisit(_ stop: WalkStop) {
     let fix = arrivalFix ?? location
     arrivalFix = nil
-    guard live, let ticks else { return }
-    ProgressReporter.arrived(SpotVisit(stop.poi, tripID: ticks.tripID), location: fix)
+    guard let ticks else { return }
+    reportVisit(SpotVisit(stop.poi, tripID: ticks.tripID), fix)
   }
 
   /// A walk already running on this trip, reached again from its day screen:
@@ -216,7 +235,7 @@ import UserNotifications
     if offer == stopID {
       await answer(done: true)
     } else {
-      await ticks.mark(stopID, .done)
+      await tick(stopID, .done)
       if phase == .arrived { await arrived() }
     }
     return true
@@ -236,8 +255,8 @@ import UserNotifications
   /// Leave the next stop out and preview the one after it.
   func skip() async {
     guard phase == .arrived, let next = upcoming else { return }
-    if let ticks {
-      await ticks.mark(stops[next].id, .skipped)
+    if ticks != nil {
+      await tick(stops[next].id, .skipped)
     } else {
       passed.insert(next)
     }
@@ -255,8 +274,9 @@ import UserNotifications
     leftOpen.remove(target)
     let stopID = stops[target].id
     if let ticks {
+      revisited = ticks.status(stopID) == .done ? stopID : nil
       // Walking to a stop is wanting to see it after all.
-      if ticks.status(stopID) == .skipped { await ticks.mark(stopID, .open) }
+      if ticks.status(stopID) == .skipped { await tick(stopID, .open) }
     } else {
       passed.remove(target)
     }
@@ -282,6 +302,7 @@ import UserNotifications
     reached = []
     passed = []
     leftOpen = []
+    revisited = nil
     rebuilt = [:]
     arrivalFix = nil
     rule.reset()
@@ -487,6 +508,65 @@ import UserNotifications
   }
 }
 
+// MARK: - Ticks made elsewhere
+
+extension StopWalk {
+  /// A tick made on another device reaches a walk only through what its ticks answer. Paused at
+  /// an answered stop with nothing left to walk to, the walk is over. Asked on every fix, and by
+  /// the walk screen when `upcoming` changes; asking again changes nothing.
+  ///
+  /// A leftovers walk lets go here of a stop taken out on the Day tab, which hands it no trip, and
+  /// of one ticked there: it goes on with no screen up, and must come to an end by itself.
+  func followTicks() async {
+    if day?.leftCityKey != nil {
+      let current = stops.indices.contains(index) ? stops[index].id : nil
+      if let stopID = phase == .walking ? current : offer, isLost(stopID) || isSeenToElsewhere(stopID) {
+        await followLeftovers()
+        return
+      }
+    }
+    // A tick the server may still refuse leaves its stop open again, so it is waited for.
+    guard ticks != nil, phase == .arrived, offer == nil, upcoming == nil, ticksOnTheirWay == 0 else { return }
+    await finish()
+  }
+
+  /// The stop walked to was done or skipped, or the one asked about done, by no tick of this walk's
+  /// own that the server may still refuse. A stop skipped elsewhere can still be seen: its question stays.
+  private func isSeenToElsewhere(_ stopID: String) -> Bool {
+    guard ticksOnTheirWay == 0, stopID != revisited, let status = ticks?.status(stopID) else { return false }
+    return status == .done || (phase == .walking && status == .skipped)
+  }
+
+  /// The trip no longer has the stop. The trip is looked at as well, because the day screen
+  /// still answers for a lost stop it once ticked.
+  private func isLost(_ stopID: String) -> Bool {
+    guard let ticks else { return false }
+    if ticks.status(stopID) == nil { return true }
+    guard let trip = ticks.trip?() else { return false }
+    return TripProgress.dayID(ofStop: stopID, in: trip) == nil
+  }
+
+  private func tick(_ stopID: String, _ status: LiveStopStatus) async {
+    ticksOnTheirWay += 1
+    defer { ticksOnTheirWay -= 1 }
+    await ticks?.mark(stopID, status)
+  }
+
+  /// The server refused the Done of the last stop left, and the traveller is still there: the
+  /// question is asked again, or the walk would end with the stop open. Not for a stop that left
+  /// the walk's day: the day screen drops its tick, so every Done would ask again.
+  private func keepsOffer(of stopID: String) -> Bool {
+    phase == .arrived && stops.indices.contains(index) && stops[index].id == stopID
+      && upcoming == nil && ticks?.status(stopID) == .open && !isLost(stopID) && isOnItsDay(stopID)
+  }
+
+  /// A day walk's stop is still on the day walked. A leftovers walk spans days.
+  private func isOnItsDay(_ stopID: String) -> Bool {
+    guard let ticks, ticks.dayOf == nil, let trip = ticks.trip?() else { return true }
+    return TripProgress.dayID(ofStop: stopID, in: trip) == ticks.dayID
+  }
+}
+
 // MARK: - Fix my day
 
 extension StopWalk {
@@ -496,9 +576,17 @@ extension StopWalk {
   /// and a DONE tick never moves a walk by this path. Arrived, the next stop is previewed again.
   func rebuild(from trip: Loci_Trip_TripDraft) async {
     guard phase == .walking || phase == .arrived, let old = day, old.tripID == trip.id else { return }
+    // The same version has the same stops. A tick moves no version, so a copy read before one was
+    // taken would open that stop again; a walk with ticks reads every status from them anyway.
+    if ticks != nil, tripVersion > 0, trip.version == tripVersion { return }
+    tripVersion = trip.version
     // The day screen behind the ticks shows the trip first, so a stop it adds or puts back is
     // not taken for gone, and one it skips is not offered next.
     ticks?.adopt?(trip)
+    guard old.leftCityKey == nil else {
+      await followLeftovers()
+      return
+    }
     guard let dayID = old.tripDayID, let tripDay = trip.days.first(where: { $0.id == dayID }) else { return }
     let next = WalkDay.from(trip: trip, day: tripDay)
     // Before the early return: a skip keeps every id, and still settles the stop.
@@ -536,6 +624,29 @@ extension StopWalk {
       return
     }
     await walk(to: target)
+  }
+
+  /// A leftovers walk keeps the stops and order it opened with, whatever the trip now says: its
+  /// ticks tell which are settled or gone. Heading for one of those, it goes on to the next.
+  private func followLeftovers() async {
+    if phase == .walking {
+      guard settled.contains(index) else { return }
+      guard let next = Self.nextIndex(after: index, count: stops.count, settled: settled) else {
+        await finish()
+        return
+      }
+      await walk(to: next)
+      return
+    }
+    // A Done could not be ticked on a stop the trip lost, nor on one done already. One skipped
+    // elsewhere can still be.
+    if let offered = offer, isLost(offered) || isSeenToElsewhere(offered) {
+      offer = nil
+      arrivalFix = nil
+      withdrawArrival(offered)
+    }
+    await arrived()
+    refreshActivity(force: true)
   }
 
   /// Positions in `old` moved to where the same stop sits in `new`; a stop `new` lacks is dropped.

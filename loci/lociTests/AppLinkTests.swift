@@ -95,6 +95,7 @@ struct AppLinkTests {
     (AppLink.list(id: "l1"), AppRouter.Tab.saved),
     (.pack(slug: "p"), .discover),
     (.trip(id: "t1"), .calendar),
+    (.tripDay(id: "t1", dayID: "d2"), .calendar),
     (.recents, .profile),
     (.contribute, .profile),
     (.sharedTrip(code: "c"), .profile),

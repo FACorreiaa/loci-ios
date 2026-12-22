@@ -9,6 +9,8 @@ struct StopRow: View {
   var dayDate: Date?
   /// A ring for a stop an AI edit added or changed (`TripEditHighlights`).
   var highlight: StopHighlight?
+  /// What trip progress says of the stop: "Walked", "Been here · Mar 2026".
+  var progressNote: String?
   let onDuration: (Int) -> Void
 
   @ScaledMetric(relativeTo: .caption) private var numberWidth = 20
@@ -21,14 +23,19 @@ struct StopRow: View {
 
   private var ringColor: Color? { highlight?.ringColor }
 
-  private var highlightValue: String { highlight?.spoken ?? "" }
+  /// Spoken after the name: the ring's meaning and the note.
+  private var rowValue: String { [highlight?.spoken, progressNote].compactMap(\.self).joined(separator: ", ") }
 
   var body: some View {
     HStack(alignment: .top, spacing: 12) {
       Text("\(stop.orderIndex + 1)").lociCoordStyle(11).frame(minWidth: numberWidth)
       VStack(alignment: .leading, spacing: 3) {
         Text(stop.name).font(.lociHeadline(16)).foregroundStyle(Color.lociInk)
-          .accessibilityValue(highlightValue)
+          .accessibilityValue(rowValue)
+        if let progressNote {
+          Text(progressNote).lociCoordStyle(10).fixedSize(horizontal: false, vertical: true)
+            .accessibilityHidden(true)
+        }
         if stop.hasCheck, let line = StopCheckLine(stop.check, dayDate: dayDate) { CheckStamp(line: line) }
         if !stop.notes.isEmpty { Text(stop.notes).font(.lociCaption()).foregroundStyle(Color.lociMutedInk).lineLimit(2) }
         // The traveller's own note; every role sees it.

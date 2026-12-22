@@ -118,6 +118,10 @@ private let start = CLLocationCoordinate2D(latitude: 41.1460, longitude: -8.6100
 @MainActor private final class Trip {
   var statuses: [String: LiveStopStatus] = ["A": .open, "B": .open, "C": .open]
   var marks: [String] = []
+  /// Runs while the next tick is on its way to the server.
+  var onItsWay: (() async -> Void)?
+  /// The server refuses the next tick: the stop goes back to what it was.
+  var refusesNext = false
 
   func ticks(doubtful: Set<String> = []) -> WalkTicks {
     WalkTicks(
@@ -126,8 +130,14 @@ private let start = CLLocationCoordinate2D(latitude: 41.1460, longitude: -8.6100
       accountID: "u1",
       status: { self.statuses[$0] },
       mark: { id, status in
+        let was = self.statuses[id]
         self.marks.append("\(id)=\(status.rawValue)")
         self.statuses[id] = status
+        let hook = self.onItsWay
+        self.onItsWay = nil
+        await hook?()
+        if self.refusesNext { self.statuses[id] = was }
+        self.refusesNext = false
       },
       doubtful: doubtful
     )
@@ -329,6 +339,195 @@ private let start = CLLocationCoordinate2D(latitude: 41.1460, longitude: -8.6100
   }
 }
 
+// MARK: - Nothing left to walk to
+
+extension TripWalkTests {
+  /// A fix a little way off, so it says nothing about any stop.
+  private var elsewhere: CLLocation { fix(41.1470, -8.6100) }
+
+  /// "You're at C. Done?", with every other stop done.
+  private func atTheLastStop(_ trip: Trip, _ walk: StopWalk) async {
+    trip.statuses = ["A": .done, "B": .done, "C": .open]
+    await walk.start(day, from: start, ticks: trip.ticks())
+    await arrive(walk, at: 2)
+  }
+
+  /// Seen on another device while the walk is paused at an answered stop.
+  @Test func theLastStopSeenElsewhereEndsTheWalkOnTheNextFix() async {
+    let trip = Trip()
+    let walk = walk()
+    trip.statuses["C"] = .done
+    await walk.start(day, from: start, ticks: trip.ticks())
+    await arrive(walk, at: 0)
+    await walk.answer(done: true)
+    #expect(walk.upcoming == 1)
+    trip.statuses["B"] = .done
+    #expect(walk.phase == .arrived)
+    await walk.ingest(elsewhere)
+    #expect(walk.phase == .done)
+    #expect(sessions.stored() == nil)
+    // Asked again, and again: nothing more happens.
+    await walk.followTicks()
+    await walk.followTicks()
+    #expect(walk.phase == .done)
+    #expect(trip.marks == ["A=done"])
+  }
+
+  /// The walk screen asks as well, for a phone that stands still and gets no fix.
+  @Test func askedByTheScreenTheWalkEndsWithoutAFix() async {
+    let trip = Trip()
+    let walk = walk()
+    trip.statuses["C"] = .done
+    await walk.start(day, from: start, ticks: trip.ticks())
+    await arrive(walk, at: 0)
+    await walk.followTicks()
+    #expect(walk.isOffered(0), "a question still open holds the walk")
+    await walk.answer(done: true)
+    await walk.followTicks()
+    #expect(walk.phase == .arrived)
+    #expect(walk.upcoming == 1)
+    trip.statuses["B"] = .done
+    await walk.followTicks()
+    #expect(walk.phase == .done)
+  }
+
+  @Test func aLastDoneOnItsWayDoesNotEndTheWalkUntilItIsTaken() async {
+    let trip = Trip()
+    let walk = walk()
+    await atTheLastStop(trip, walk)
+    var phases: [StopWalk.Phase] = []
+    trip.onItsWay = {
+      await walk.ingest(elsewhere)
+      await walk.followTicks()
+      phases.append(walk.phase)
+    }
+    await walk.answer(done: true)
+    #expect(phases == [.arrived])
+    #expect(walk.phase == .done)
+  }
+
+  /// Refused, the stop is open again: the walk still runs, and asks again.
+  @Test func aLastDoneTheServerRefusesKeepsTheWalkRunning() async {
+    let trip = Trip()
+    let walk = walk()
+    await atTheLastStop(trip, walk)
+    trip.onItsWay = { await walk.ingest(elsewhere) }
+    trip.refusesNext = true
+    await walk.answer(done: true)
+    #expect(trip.statuses["C"] == .open)
+    #expect(walk.phase == .arrived)
+    #expect(walk.isOffered(2))
+    #expect(sessions.stored() != nil)
+    await walk.ingest(elsewhere)
+    #expect(walk.phase == .arrived)
+
+    await walk.answer(done: true)
+    #expect(trip.marks == ["C=done", "C=done"])
+    #expect(walk.phase == .done)
+  }
+
+  /// The walk's stops all on its own day, but for those named, which are on another.
+  private func draft(moved: Set<String> = []) -> Loci_Trip_TripDraft {
+    var trip = LiveDayFixtures.trip([
+      LiveDayFixtures.day("d", ["A", "B", "C"].filter { !moved.contains($0) }.map { LiveDayFixtures.stop($0) }),
+      LiveDayFixtures.day("d2", moved.sorted().map { LiveDayFixtures.stop($0) }, number: 2),
+    ])
+    trip.id = "t"
+    return trip
+  }
+
+  /// Refused with the stop still on the walk's day, read from the trip: asked again.
+  @Test func aLastDoneRefusedForAStopStillOnItsDayIsAskedAgain() async {
+    let trip = Trip()
+    let walk = walk()
+    trip.statuses = ["A": .done, "B": .done, "C": .open]
+    var ticks = trip.ticks()
+    let shown = draft()
+    ticks.trip = { shown }
+    await walk.start(day, from: start, ticks: ticks)
+    await arrive(walk, at: 2)
+    trip.refusesNext = true
+    await walk.answer(done: true)
+    #expect(walk.phase == .arrived)
+    #expect(walk.isOffered(2))
+  }
+
+  /// Moved on the Day tab, which hands the walk no trip: the day screen drops the tick and the
+  /// stop stays open, so asking again would never end. The visit is filed, as it always was.
+  @Test func doneOnALastStopMovedToAnotherDayEndsTheWalk() async throws {
+    let rig = LeftoverRig(LeftoverRig.iberia(lisbon: [.done, .open]))
+    var visits: [String] = []
+    rig.stopWalk.reportVisit = { visit, _ in visits.append(visit.poiName) }
+    try await rig.startDayWalk()
+    try await rig.arrive(at: "b")
+    #expect(rig.stopWalk.offer == "b")
+    rig.store.moveStop("b", toDayID: "d2")
+    #expect(TripProgress.dayID(ofStop: "b", in: rig.store.trip) == "d2")
+
+    await rig.stopWalk.answer(done: true)
+
+    #expect(rig.stopWalk.offer == nil)
+    #expect(rig.stopWalk.phase == .done)
+    #expect(rig.store.status(ofStop: "b") == .open)
+    #expect(visits.count == 1)
+  }
+
+  @Test func aLastSkipTheServerRefusesKeepsTheWalkRunning() async {
+    let trip = Trip()
+    let walk = walk()
+    trip.statuses["C"] = .done
+    await walk.start(day, from: start, ticks: trip.ticks())
+    await arrive(walk, at: 0)
+    await walk.answer(done: true)
+    trip.onItsWay = { await walk.ingest(elsewhere) }
+    trip.refusesNext = true
+    await walk.skip()
+    #expect(walk.phase == .arrived)
+    #expect(walk.upcoming == 1)
+    #expect(sessions.stored() != nil)
+  }
+
+  /// Done on the Lock Screen for the stop that is next, refused.
+  @Test func aLastDoneFromTheLockScreenRefusedKeepsTheWalkRunning() async {
+    let trip = Trip()
+    let walk = walk()
+    trip.statuses["C"] = .done
+    await walk.start(day, from: start, ticks: trip.ticks())
+    await arrive(walk, at: 0)
+    await walk.answer(done: true)
+    trip.onItsWay = { await walk.ingest(elsewhere) }
+    trip.refusesNext = true
+    #expect(await walk.markDone(stopID: "B", tripID: "t"))
+    #expect(walk.phase == .arrived)
+    #expect(walk.upcoming == 1)
+  }
+
+  @Test func aWalkWithoutTicksIsLeftAlone() async {
+    let walk = walk()
+    await walk.start(day, from: start)
+    await walk.followTicks()
+    #expect(walk.phase == .walking)
+    #expect(walk.index == 0)
+    let a = day.stops[0].coordinate
+    await walk.ingest(fix(a.latitude, a.longitude))
+    await walk.ingest(elsewhere)
+    await walk.followTicks()
+    #expect(walk.phase == .arrived)
+    #expect(walk.upcoming == 1)
+  }
+
+  /// A day walk still heads for a stop its day lost: only a leftovers walk moves on by itself.
+  @Test func aDayWalkHeadingForALostStopIsUnchanged() async {
+    let trip = Trip()
+    let walk = walk()
+    await walk.start(day, from: start, ticks: trip.ticks())
+    trip.statuses["A"] = nil
+    await walk.ingest(elsewhere)
+    #expect(walk.phase == .walking)
+    #expect(walk.index == 0)
+  }
+}
+
 // MARK: - Coming back after a kill
 
 struct WalkSessionStoreTests {
@@ -364,6 +563,16 @@ struct WalkSessionStoreTests {
     old.touchedAt = morning.addingTimeInterval(-10 * 3600)
     store.save(old)
     #expect(store.fresh(accountID: "u1", now: morning.addingTimeInterval(-8 * 3600 + 7200), calendar: calendar) == nil)
+  }
+
+  /// The trip opens on the walk's day, whose Day tab starts the walk again. What is left spans days.
+  @Test func theWalkBroughtBackOpensOnItsDay() {
+    #expect(WalkResume.route(for: session) == .tripDay(id: "t", dayID: "d"))
+    var left = session
+    left.dayID = "left:porto"
+    #expect(WalkResume.route(for: left) == .trip(id: "t"))
+    left.dayID = "left:"
+    #expect(WalkResume.route(for: left) == .trip(id: "t"))
   }
 
   @Test func touchingWritesAtMostOnceAMinute() {

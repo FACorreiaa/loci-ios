@@ -83,6 +83,28 @@ import Testing
     #expect(rig.day.screen(streaming) == .page)
   }
 
+  @Test func theDayOpensWithoutWaitingForTripProgress() async {
+    let gate = Gate()
+    await gate.hold()
+    var environment = rig().day.environment
+    environment.tripProgress = { true }
+    environment.progress = TripProgressClient(
+      get: { _ throws(TripRPCError) in
+        await gate.pass()
+        return Loci_Gamification_GetTripProgressResponse()
+      },
+      markSeen: { _, _ throws(TripRPCError) in Loci_Gamification_MarkSeenStopsResponse() },
+      completeDay: { _, _ throws(TripRPCError) in Loci_Gamification_CompleteTripDayResponse() }
+    )
+    let day = ResultsDay(environment: environment)
+    let loading = Task { await day.load(state()) { false } }
+    #expect(await LiveDayTestSupport.eventually { day.screen(state()) == .day })
+    // The page shows no progress, so it asks for none.
+    #expect(await gate.arrivals == 0)
+    await gate.open()
+    await loading.value
+  }
+
   @Test func findsTheTripByItsSessionWhenTheAnswerDoesNotNameIt() async {
     let rig = rig()
     await rig.day.load(state(tripID: nil)) { false }

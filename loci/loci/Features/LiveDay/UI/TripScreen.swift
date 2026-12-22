@@ -1,3 +1,4 @@
+import CoreLocation
 import LociConnectProto
 import SwiftUI
 
@@ -37,6 +38,17 @@ nonisolated struct LiveDayEnvironment: Sendable {
   var isOffline = false
   /// The trip Overview shows without the network. Design previews only.
   var overviewTrip: Trip?
+  /// Whether the server offers trip progress (the one switch: Entitlements.tripProgress).
+  var tripProgress: @MainActor @Sendable () -> Bool = { EntitlementsStore.shared.tripProgress }
+  /// GetTripProgress, MarkSeenStops and the finish heal.
+  var progress = TripProgressClient.live
+  /// Where the phone is, for the city and the order Pick up opens with.
+  var leftoverFix: @Sendable () async -> CLLocationCoordinate2D? = { try? await CurrentLocation.fetch() }
+  /// My trips and Saved read again, once, after a visit that ticked stops.
+  var refreshLists: @MainActor @Sendable () async -> Void = {
+    await TripListCache.refreshAll(using: .live, cache: .shared)
+    TripListChanges.shared.bump()
+  }
 
   static let live = LiveDayEnvironment(
     loadTrip: { id in
@@ -113,16 +125,42 @@ struct TripScreen: View {
         TripTabPicker(model: model) { show($0) }
       }
     }
-    .task { await model.load() }
+    .task {
+      await model.load()
+      await model.loadProgress()
+    }
+    .onDisappear { Task { await model.left() } }
+    // Once, for both sides: Overview's Pick up, and a walk that was cut off.
+    .navigationDestination(item: $model.leftovers) { route in
+      if let store = model.store {
+        LeftoversWalkView(
+          store: store,
+          city: route.city,
+          fix: environment.leftoverFix,
+          progressOn: environment.tripProgress,
+          accountID: environment.accountID,
+          returnsOnly: route.returnsOnly,
+          refresh: route.readsTrip ? { await model.readTripAgain() } : nil
+        )
+      }
+    }
     // A card confirmed in Ask Loci changed the trip under this screen.
     .onChange(of: AskLociController.shared.changes) { Task { await model.store?.reload() } }
   }
 
   @ViewBuilder private var overview: some View {
     if let trip = environment.overviewTrip {
-      TripEditorView(tripID: model.tripID, trip: model.store?.trip ?? trip, checklist: .preview(tripID: model.tripID), isOffline: true)
+      TripEditorView(
+        tripID: model.tripID,
+        trip: model.store?.trip ?? trip,
+        checklist: .preview(tripID: model.tripID),
+        isOffline: true,
+        live: model.overviewLive
+      )
     } else {
-      TripEditorView(tripID: model.tripID, trip: model.store?.queue.server, swapStopID: model.swapStopID) { model.adoptFromOverview($0) }
+      TripEditorView(
+        tripID: model.tripID, trip: model.store?.queue.server, swapStopID: model.swapStopID, live: model.overviewLive
+      ) { model.adoptFromOverview($0) }
     }
   }
 

@@ -7,15 +7,15 @@ struct HomeTripBand {
   let today: TodayFirst?
   let continueTrip: ContinueTrip?
 
-  init(trips: [Loci_Trip_TripDraft], now: Date = Date(), calendar: Calendar = .current) {
+  init(trips: [Loci_Trip_TripDraft], now: Date = Date(), calendar: Calendar = .current, progress: Bool = false) {
     today = TodayFirst.pick(trips: trips, now: now, calendar: calendar)
-    continueTrip = today == nil ? ContinueTrip.pick(trips: trips, now: now, calendar: calendar) : nil
+    continueTrip = today == nil ? ContinueTrip.pick(trips: trips, now: now, calendar: calendar, progress: progress) : nil
   }
 
   /// From the phone's copy of "all", so a trip day still leads with no signal.
   static func cached(cache: LocalCache = .shared, now: Date = Date(), calendar: Calendar = .current) async -> HomeTripBand {
     let trips = await cache.get(Loci_Trip_ListTripsResponse.self, kind: .trips, id: "all")?.value.trips ?? []
-    return HomeTripBand(trips: trips, now: now, calendar: calendar)
+    return HomeTripBand(trips: trips, now: now, calendar: calendar, progress: EntitlementsStore.shared.tripProgress)
   }
 
   /// The phone's copy first, then the server's. Home owns the freshness of

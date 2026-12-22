@@ -14,13 +14,23 @@ nonisolated struct Entitlements: Equatable, Sendable {
   var exportFull: Bool
   /// Whether the server offers Fix my day (the only switch; no client build flag).
   var fixMyDay: Bool
+  /// Whether the server offers trip progress (the only switch; no client build flag).
+  var tripProgress: Bool
 
   /// What the server hands a free account (5 lists, 50 saved places).
   static let free = Entitlements(
-    plan: "free", listsUsed: 0, listsLimit: 5, placesSaved: 0, placesLimit: 50, advancedFilters: false, exportFull: false, fixMyDay: false
+    plan: "free",
+    listsUsed: 0,
+    listsLimit: 5,
+    placesSaved: 0,
+    placesLimit: 50,
+    advancedFilters: false,
+    exportFull: false,
+    fixMyDay: false,
+    tripProgress: false
   )
 
-  init(plan: String, listsUsed: Int, listsLimit: Int, placesSaved: Int, placesLimit: Int, advancedFilters: Bool, exportFull: Bool, fixMyDay: Bool = false) {
+  init(plan: String, listsUsed: Int, listsLimit: Int, placesSaved: Int, placesLimit: Int, advancedFilters: Bool, exportFull: Bool, fixMyDay: Bool = false, tripProgress: Bool = false) {
     self.plan = plan
     self.listsUsed = listsUsed
     self.listsLimit = listsLimit
@@ -29,6 +39,7 @@ nonisolated struct Entitlements: Equatable, Sendable {
     self.advancedFilters = advancedFilters
     self.exportFull = exportFull
     self.fixMyDay = fixMyDay
+    self.tripProgress = tripProgress
   }
 
   init(_ proto: Loci_Entitlement_V1_Entitlements) {
@@ -40,7 +51,8 @@ nonisolated struct Entitlements: Equatable, Sendable {
       placesLimit: Int(proto.placesLimit),
       advancedFilters: proto.advancedFilters,
       exportFull: proto.exportFull,
-      fixMyDay: proto.fixMyDay
+      fixMyDay: proto.fixMyDay,
+      tripProgress: proto.tripProgress
     )
   }
 

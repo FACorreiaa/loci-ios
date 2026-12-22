@@ -6,6 +6,54 @@ import Testing
 
 @testable import loci
 
+/// Trip progress as the screen reaches it: the switch, its calls, the lists and the chip.
+@MainActor private final class ProgressFakes {
+  var switchOn = true
+  var keepsNoCopy = false
+  /// The server has no GetTripProgress: the switch goes off, as the app's own does.
+  var isUnimplemented = false
+  /// What MarkStop answers, beyond taking the tick.
+  var tick = Loci_Gamification_MarkStopResponse()
+  let feedback = PointsFeedback()
+  private(set) var reads = 0
+  private(set) var completeDayCalls: [String] = []
+  private(set) var listRefreshes = 0
+
+  func apply(to environment: inout LiveDayEnvironment) {
+    environment.tripProgress = { self.switchOn }
+    environment.refreshLists = { self.listRefreshes += 1 }
+    environment.marks = StopMarkClient { mark throws(TripRPCError) in await self.answer(mark) }
+    environment.progress = TripProgressClient(
+      get: { _ throws(TripRPCError) in try await self.read() },
+      markSeen: { _, _ throws(TripRPCError) in Loci_Gamification_MarkSeenStopsResponse() },
+      completeDay: { _, day throws(TripRPCError) in await self.stamp(day) }
+    )
+    if keepsNoCopy { environment.tripCache = nil }
+  }
+
+  private func answer(_ mark: StopMark) -> Loci_Gamification_MarkStopResponse {
+    var response = tick
+    response.status = mark.status.proto
+    return response
+  }
+
+  private func read() throws(TripRPCError) -> Loci_Gamification_GetTripProgressResponse {
+    reads += 1
+    guard isUnimplemented else { return Loci_Gamification_GetTripProgressResponse() }
+    switchOn = false
+    throw TripRPCError(code: .unimplemented, message: "")
+  }
+
+  /// Day 2 is the last: its stamp finishes the trip.
+  private func stamp(_ day: String) -> Loci_Gamification_CompleteTripDayResponse {
+    completeDayCalls.append(day)
+    var response = Loci_Gamification_CompleteTripDayResponse()
+    response.tripCompleted = day == "d2"
+    response.pointsAwarded = 30
+    return response
+  }
+}
+
 @MainActor @Suite(.serialized) struct TripScreenModelTests {
   private typealias Trip = Loci_Trip_TripDraft
   private typealias Fixtures = LiveDayFixtures
@@ -53,7 +101,8 @@ import Testing
     fixWait: @escaping @MainActor (@MainActor () -> Bool) async -> Void = { _ in },
     suggestions: Int? = nil,
     synced: Synced? = nil,
-    highlights: TripEditHighlights? = nil
+    highlights: TripEditHighlights? = nil,
+    progress: ProgressFakes? = nil
   ) async -> Rig {
     let suite = UserDefaults(suiteName: "trip-screen-\(UUID().uuidString)") ?? .standard
     let root = FileManager.default.temporaryDirectory.appending(path: "trip-screen-\(UUID().uuidString)")
@@ -63,7 +112,7 @@ import Testing
     let marks = FakeMarks()
     let directions = FakeDirections()
     let loader = Loader(answers ?? .success(trip))
-    let environment = LiveDayEnvironment(
+    var environment = LiveDayEnvironment(
       loadTrip: { _ in try await loader.load() },
       client: server.client,
       marks: marks.client,
@@ -77,6 +126,7 @@ import Testing
       suggestions: { _ in suggestions },
       syncLists: { old, new in if old.hasSavedAt != new.hasSavedAt { synced?.flips += 1 } }
     )
+    progress?.apply(to: &environment)
     let model = TripScreenModel(
       tripID: trip.id,
       opensOn: tab,
@@ -86,7 +136,8 @@ import Testing
       fixMyDay: fixMyDay,
       fixWait: fixWait,
       environment: environment,
-      highlights: highlights ?? Self.noEdit()
+      highlights: highlights ?? Self.noEdit(),
+      feedback: progress?.feedback ?? PointsFeedback()
     )
     return Rig(model: model, server: server, marks: marks, loader: loader, cache: cache)
   }
@@ -566,6 +617,186 @@ import Testing
     let unknown = model(try liveTrip(), switchOn: { true }, wait: { _ in waited.on = true })
     await unknown.load()
     #expect(waited.on)
+  }
+}
+
+// MARK: - Trip progress
+
+extension TripScreenModelTests {
+  /// Kept already, so a first tick does not read the trip back on its own account.
+  private func kept(_ trip: Trip) -> Trip {
+    var trip = trip
+    trip.savedAt = .init(date: .now)
+    return trip
+  }
+
+  /// Every stop done or skipped, on two days the server never stamped.
+  private var allDoneUnstamped: Trip {
+    let first = Fixtures.day("d1", [Fixtures.stop("a", status: .done), Fixtures.stop("b", status: .skipped)])
+    let second = Fixtures.day("d2", [Fixtures.stop("c", status: .done)], number: 2)
+    return kept(Fixtures.trip([first, second]))
+  }
+
+  /// As `TripScreen` does when it appears.
+  private func appear(_ model: TripScreenModel) async {
+    await model.load()
+    await model.loadProgress()
+  }
+
+  @Test func aTickIsCelebratedWithTheSwitchAsItIsAtThatTick() async throws {
+    let fakes = ProgressFakes()
+    fakes.switchOn = false
+    fakes.tick.dayFinished = true
+    fakes.tick.pointsAwarded = 8
+    let rig = await rig(kept(Fixtures.trip(stops: ["a", "b", "c"])), progress: fakes)
+    await rig.model.load()
+    let store = try #require(rig.model.store)
+
+    // Off: today's chip, and nothing is read that is not read today.
+    await store.mark(stopID: "a", .done)
+    #expect(fakes.feedback.current?.label == TripProgressCopy.stopDone)
+    #expect(fakes.feedback.current?.points == 8)
+    for _ in 0..<200 { await Task.yield() }
+    #expect(await rig.server.log.isEmpty)
+
+    fakes.switchOn = true
+    await store.mark(stopID: "b", .done)
+    #expect(fakes.feedback.current?.label == TripProgressCopy.dayFinished(1))
+    // The stamp is the server's to say.
+    #expect(await Support.eventually { await rig.server.log == ["get"] })
+
+    fakes.feedback.dismiss()
+    fakes.switchOn = false
+    await store.mark(stopID: "c", .done)
+    #expect(fakes.feedback.current?.label == TripProgressCopy.stopDone)
+  }
+
+  @Test func aWalkThatOutlivesTheScreenStillSaysWhatItsTickPaid() async throws {
+    let fakes = ProgressFakes()
+    fakes.tick.pointsAwarded = 8
+    var rig: Rig? = await rig(kept(Fixtures.trip(stops: ["a"])), progress: fakes)
+    await rig?.model.load()
+    let store = try #require(rig?.model.store)
+    weak let model = rig?.model
+    rig = nil
+    #expect(model == nil)
+    await store.mark(stopID: "a", .done)
+    #expect(fakes.feedback.current?.label == TripProgressCopy.stopDone)
+  }
+
+  @Test func aFinishingTickOnADraftReadsTheTripOnce() async throws {
+    let fakes = ProgressFakes()
+    fakes.tick.dayFinished = true
+    let rig = await rig(Fixtures.trip(stops: ["a", "b"]), progress: fakes)
+    await rig.model.load()
+    await rig.model.store?.mark(stopID: "a", .done)
+    #expect(await Support.eventually { await !rig.server.log.isEmpty })
+    for _ in 0..<200 { await Task.yield() }
+    #expect(await rig.server.log == ["get"])
+  }
+
+  @Test func aFinishingTickSendsNoHeal() async throws {
+    let fakes = ProgressFakes()
+    fakes.tick.tripFinished = true
+    var trip = kept(Fixtures.trip(stops: ["a", "b"]))
+    trip.days[0].stops[0].status = .done
+    let rig = await rig(trip, cached: trip, progress: fakes)
+    await rig.loader.gate.hold()
+    let loading = Task { await appear(rig.model) }
+    await rig.loader.gate.arrived(1)
+    let store = try #require(rig.model.store)
+    await store.mark(stopID: "b", .done)
+    // The copy in hand looks "nothing open, not finished", and the read that
+    // lands on top of it was answered before the tick.
+    #expect(!TripProgress.unstampedDays(store.queue.server).isEmpty)
+    await rig.loader.gate.open()
+    await loading.value
+    #expect(fakes.reads == 1)
+    #expect(fakes.completeDayCalls.isEmpty)
+  }
+
+  @Test func aTripReadFromTheServerAllDoneButUnstampedHealsOnce() async {
+    let fakes = ProgressFakes()
+    let rig = await rig(allDoneUnstamped, progress: fakes)
+    await appear(rig.model)
+    #expect(fakes.reads == 1)
+    #expect(fakes.completeDayCalls == ["d1", "d2"])
+    #expect(fakes.feedback.current?.label == TripProgressCopy.tripFinished)
+    #expect(fakes.feedback.current?.points == 30)
+    #expect(await rig.server.log == ["get"])
+    await appear(rig.model)
+    #expect(fakes.completeDayCalls.count == 2)
+  }
+
+  @Test func withNoCopyKeptOnlyAnAnsweredReadHeals() async {
+    let answered = ProgressFakes()
+    answered.keepsNoCopy = true
+    await appear(await rig(allDoneUnstamped, progress: answered).model)
+    #expect(answered.completeDayCalls.count == 2)
+    let failed = ProgressFakes()
+    failed.keepsNoCopy = true
+    await appear(await rig(allDoneUnstamped, answers: .failure(.network("offline")), progress: failed).model)
+    #expect(failed.reads == 0 && failed.completeDayCalls.isEmpty)
+  }
+
+  @Test func aStaleCopyAMemberAndTheSwitchOffHealNothing() async {
+    let trip = allDoneUnstamped
+    let stale = ProgressFakes()
+    await appear(await rig(trip, cached: trip, answers: .failure(.network("offline")), progress: stale).model)
+    var shared = trip
+    shared.owner = Loci_Social_PublicUser()
+    let member = ProgressFakes()
+    await appear(await rig(shared, progress: member).model)
+    let off = ProgressFakes()
+    off.switchOn = false
+    await appear(await rig(trip, progress: off).model)
+    for fakes in [stale, member, off] { #expect(fakes.reads == 0 && fakes.completeDayCalls.isEmpty) }
+  }
+
+  @Test func aScreenCoveredWhileItReadsPicksUpWhereItLeftOffUnlessTicked() async throws {
+    let fakes = ProgressFakes()
+    let rig = await rig(allDoneUnstamped, progress: fakes)
+    await rig.model.load()
+    #expect(fakes.reads == 0)
+    let covered = Task { await rig.model.loadProgress() }
+    covered.cancel()
+    await covered.value
+    #expect(fakes.completeDayCalls.isEmpty)
+    await appear(rig.model)
+    #expect(fakes.completeDayCalls == ["d1", "d2"])
+
+    // A stop reopened since the trip was read: that answer is not healed.
+    let ticked = ProgressFakes()
+    let other = await self.rig(allDoneUnstamped, progress: ticked)
+    await other.model.load()
+    await other.model.store?.mark(stopID: "a", .open)
+    await appear(other.model)
+    #expect(ticked.completeDayCalls.isEmpty)
+  }
+
+  @Test func aServerWithoutTripProgressIsNotAskedToHeal() async {
+    let fakes = ProgressFakes()
+    fakes.isUnimplemented = true
+    await appear(await rig(allDoneUnstamped, progress: fakes).model)
+    #expect(fakes.reads == 1 && fakes.completeDayCalls.isEmpty)
+  }
+
+  @Test func leavingAfterATickRefreshesTheListsOnce() async throws {
+    let fakes = ProgressFakes()
+    let rig = await rig(kept(Fixtures.trip(stops: ["a", "b"])), progress: fakes)
+    await rig.model.load()
+    await rig.model.left()
+    #expect(fakes.listRefreshes == 0)
+    let store = try #require(rig.model.store)
+    await store.mark(stopID: "a", .done)
+    #expect(rig.model.hasTicked)
+    await rig.model.left()
+    await rig.model.left()
+    #expect(fakes.listRefreshes == 1)
+    fakes.switchOn = false
+    await store.mark(stopID: "b", .done)
+    await rig.model.left()
+    #expect(fakes.listRefreshes == 1)
   }
 }
 

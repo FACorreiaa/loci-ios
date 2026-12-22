@@ -42,9 +42,16 @@ extension View {
   }
 }
 
-/// A trip row's text: title, city, days and date, and who owns a shared trip.
+/// A trip row's text: title, city, days and date, how far along it is, and who
+/// owns a shared trip.
 struct TripRowLabel: View {
   let trip: Loci_Trip_TripDraft
+  var progressOn: Bool = EntitlementsStore.shared.tripProgress
+
+  /// "7 of 12 seen" or the finish. Nil with the switch off or nothing ticked.
+  nonisolated static func progressLine(_ trip: Loci_Trip_TripDraft, progressOn: Bool, now: Date, timeZone: TimeZone) -> String? {
+    progressOn ? TripProgressText.cardLine(trip, now: now, timeZone: timeZone) : nil
+  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 3) {
@@ -55,6 +62,9 @@ struct TripRowLabel: View {
         if trip.hasUpdatedAt { Text(trip.updatedAt.date, style: .date) }
       }
       .lociCoordStyle(10)
+      if let line = Self.progressLine(trip, progressOn: progressOn, now: Date(), timeZone: .current) {
+        Text(line).lociCoordStyle(10)
+      }
       if trip.hasOwner {
         Text("Planning with \(trip.owner.shownName)").font(.lociCaption()).foregroundStyle(Color.lociMutedInk)
       }

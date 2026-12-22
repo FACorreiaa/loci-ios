@@ -16,8 +16,17 @@ struct SharedTripView: View {
   var body: some View {
     List {
       if let trip {
+        let stamp = stamp(trip)
         Section {
           TripHero(trip: trip).listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+        }
+        // Pulls the stamp up to the hero, in its own section so the hero keeps its corners.
+        .listSectionSpacing(stamp == nil ? .default : .custom(8))
+        if let stamp {
+          TripStampLine(text: stamp)
+            .frame(minHeight: LociTheme.minTapTarget, alignment: .top)
+            .listRowInsets(EdgeInsets(top: 0, leading: LociTheme.defaultPadding, bottom: 0, trailing: LociTheme.defaultPadding))
+            .listRowBackground(Color.clear).listRowSeparator(.hidden)
         }
         if trip.hasOwner {
           Section {
@@ -65,6 +74,16 @@ struct SharedTripView: View {
     .navigationDestination(item: $copiedTripID) { TripScreen(tripID: $0) }
     .errorAlert($error)
     .task { await load() }
+  }
+
+  private func stamp(_ trip: Loci_Trip_TripDraft) -> String? {
+    SharedStamp.text(
+      trip,
+      accountID: AuthSessionManager.shared.currentUserID,
+      switchOn: EntitlementsStore.shared.tripProgress,
+      now: .now,
+      timeZone: .current
+    )
   }
 
   /// The link to pass on: only a trip opened by its link has one to give.

@@ -71,7 +71,15 @@ enum WalkResume {
     guard !hasLooked, !accountID.isEmpty else { return }
     hasLooked = true
     guard walk.phase == .idle, let session = sessions.fresh(accountID: accountID) else { return }
-    AppRouter.shared.open(.trip(id: session.tripID))
+    AppRouter.shared.open(route(for: session))
+  }
+
+  /// The trip, on the walk's day: the Day tab is what starts a day walk again, and a walk from
+  /// Overview may be on a trip that opens there. One over what is left is on no day of the trip,
+  /// and comes back wherever the trip opens (`TripScreenModel`).
+  nonisolated static func route(for session: WalkSession) -> AppLink {
+    guard Leftovers.cityKey(fromDayID: session.dayID) == nil else { return .trip(id: session.tripID) }
+    return .tripDay(id: session.tripID, dayID: session.dayID)
   }
 
   /// The day of this trip whose walk was cut off, if the walk is not running.
@@ -83,5 +91,16 @@ enum WalkResume {
   ) -> String? {
     guard walk.phase == .idle, let session = sessions.fresh(accountID: accountID), session.tripID == tripID else { return nil }
     return session.dayID
+  }
+
+  /// The city key of this trip's walk that was cut off, when it was over what is left ("Pick up
+  /// where you left off"). Nil for a walk on a day.
+  static func leftCity(
+    toResumeIn tripID: String,
+    walk: StopWalk = .shared,
+    sessions: WalkSessionStore = WalkSessionStore(),
+    accountID: String = AuthSessionManager.shared.currentUserID ?? ""
+  ) -> String? {
+    day(toResumeIn: tripID, walk: walk, sessions: sessions, accountID: accountID).flatMap(Leftovers.cityKey(fromDayID:))
   }
 }

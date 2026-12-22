@@ -98,9 +98,13 @@ struct EntitlementsTests {
   /// Answers in order (the last repeats), counting every call.
   private actor Script {
     private var answers: [Result<Bool, APIError>]
+    private let tripProgress: Bool
     private(set) var calls = 0
 
-    init(_ answers: [Result<Bool, APIError>]) { self.answers = answers }
+    init(_ answers: [Result<Bool, APIError>], tripProgress: Bool = false) {
+      self.answers = answers
+      self.tripProgress = tripProgress
+    }
 
     func next() throws -> Loci_Entitlement_V1_Entitlements {
       calls += 1
@@ -108,6 +112,7 @@ struct EntitlementsTests {
       var e = Loci_Entitlement_V1_Entitlements()
       e.plan = "free"
       e.fixMyDay = try answer.get()
+      e.tripProgress = tripProgress
       return e
     }
   }
@@ -192,5 +197,38 @@ struct EntitlementsTests {
     await store.refreshIfStale(userID: "u-2")
     #expect(await script.calls == 2)
     #expect(store.fixMyDay)
+  }
+
+  @Test func protoMapsTripProgress() {
+    var p = proto(plan: "free")
+    p.tripProgress = true
+    #expect(Entitlements(p).tripProgress)
+    #expect(!Entitlements.free.tripProgress)
+  }
+
+  @MainActor @Test func eachSwitchHasItsOwnHold() async {
+    let script = Script([.success(true)], tripProgress: true)
+    let store = EntitlementsStore(cache: tempCache(), fetch: { try await script.next() })
+    await store.refresh(userID: "u-1")
+    store.noteTripProgressUnavailable()
+    #expect(!store.tripProgress)
+    #expect(store.fixMyDay, "a trip-progress refusal leaves Fix my day on")
+    store.noteFixMyDayUnavailable()
+    await store.refresh(userID: "u-1")
+    #expect(store.tripProgress && store.fixMyDay, "a fresh answer lifts both")
+  }
+
+  @MainActor @Test func resetAndAnAccountSwitchClearTheProgressHold() async {
+    let script = Script([.success(true)], tripProgress: true)
+    let store = EntitlementsStore(cache: tempCache(), fetch: { try await script.next() })
+    await store.refresh(userID: "u-1")
+    store.noteTripProgressUnavailable()
+    await store.refresh(userID: "u-2")
+    #expect(store.tripProgress)
+    store.noteTripProgressUnavailable()
+    store.reset()
+    #expect(!store.tripProgress, "free, no user")
+    await store.refresh(userID: "u-2")
+    #expect(store.tripProgress)
   }
 }
