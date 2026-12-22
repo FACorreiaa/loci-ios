@@ -33,7 +33,7 @@ struct SharedContentView: View {
     .sheet(item: $place) { opened in
       PlaceDetailSheet(stop: opened.stop, destination: Self.destination(for: content?.metadata.contentType ?? .poi), cityName: "")
     }
-    .navigationDestination(item: $itinerary) { SavedItineraryView(itinerary: $0.itinerary) }
+    .navigationDestination(item: $itinerary) { SavedItineraryView(itinerary: $0.itinerary, isOwn: false) }
     .errorAlert($error)
   }
 

@@ -49,6 +49,7 @@ struct TripInviteView: View {
       Label(dates(p), systemImage: "calendar")
     }
     .font(.lociCaption()).foregroundStyle(Color.lociMutedInk)
+    if let stamp = stamp(p) { TripStampLine(text: stamp) }
     HStack(spacing: -10) {
       ForEach(Array(p.members.prefix(6).enumerated()), id: \.offset) { _, member in
         UserAvatar(user: member.user, size: 44).overlay(Circle().stroke(Color.lociPaper, lineWidth: 2))
@@ -69,6 +70,16 @@ struct TripInviteView: View {
       Button(isJoining ? "Joining…" : "Join trip") { join() }
         .buttonStyle(.borderedProminent).tint(.lociCoralFill).controlSize(.large).disabled(isJoining)
     }
+  }
+
+  private func stamp(_ p: Loci_Trip_TripInvitePreview) -> String? {
+    SharedStamp.text(
+      p,
+      accountID: AuthSessionManager.shared.currentUserID,
+      switchOn: EntitlementsStore.shared.tripProgress,
+      now: .now,
+      timeZone: .current
+    )
   }
 
   private func dates(_ p: Loci_Trip_TripInvitePreview) -> String {
