@@ -27,6 +27,9 @@ struct WalkTicks {
   /// The day screen shows a trip the walk was rebuilt from (an edit, a fix or an Undo made
   /// elsewhere), so a stop it adds or puts back is not taken for gone.
   var adopt: ((Loci_Trip_TripDraft) -> Void)?
+  /// The trip day a stop is on, for a walk that spans days (`LeftoverWalk`), whose `dayID` is
+  /// no day of the trip. Nil for a day walk: every stop is on `dayID`.
+  var dayOf: ((String) -> String?)?
 }
 
 extension WalkTicks {

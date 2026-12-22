@@ -506,6 +506,10 @@ extension StopWalk {
     // The day screen behind the ticks shows the trip first, so a stop it adds or puts back is
     // not taken for gone, and one it skips is not offered next.
     ticks?.adopt?(trip)
+    guard old.leftCityKey == nil else {
+      await followLeftovers()
+      return
+    }
     guard let dayID = old.tripDayID, let tripDay = trip.days.first(where: { $0.id == dayID }) else { return }
     let next = WalkDay.from(trip: trip, day: tripDay)
     // Before the early return: a skip keeps every id, and still settles the stop.
@@ -543,6 +547,22 @@ extension StopWalk {
       return
     }
     await walk(to: target)
+  }
+
+  /// A leftovers walk keeps the stops and order it opened with, whatever the trip now says: its
+  /// ticks tell which are settled or gone. Heading for one of those, it goes on to the next.
+  private func followLeftovers() async {
+    if phase == .walking {
+      guard settled.contains(index) else { return }
+      guard let next = Self.nextIndex(after: index, count: stops.count, settled: settled) else {
+        await finish()
+        return
+      }
+      await walk(to: next)
+      return
+    }
+    await arrived()
+    refreshActivity(force: true)
   }
 
   /// Positions in `old` moved to where the same stop sits in `new`; a stop `new` lacks is dropped.
