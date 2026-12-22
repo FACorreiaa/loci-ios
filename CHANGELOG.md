@@ -6,6 +6,9 @@ the second version on (fastlane skips it for the first).
 
 ## Unreleased
 
+### Trips
+- Trip progress (once switched on at the server): see how much of a trip you have seen, pick up where you left off with a walk over what is left, mark places you had already been to, and get a Finished stamp; a walk started from a trip's Overview now keeps its ticks
+
 ### Settings
 - Connect your AI assistant: a message to send an assistant that can add Loci itself, with Copy and "Send setup to my computer"; the key goes only into the assistant's secure prompt
 - A key made from Connect your AI assistant is shown with the message to send and no setup prompt, so the key itself is never offered for pasting into a chat
