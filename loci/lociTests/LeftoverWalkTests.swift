@@ -708,3 +708,78 @@ extension LeftoverStopWalkTests {
     #expect(rig.walk.end(walkIsOver: true)?.title == "All seen in Lisbon")
   }
 }
+// MARK: - A stop the trip lost
+
+extension LeftoverStopWalkTests {
+  @Test func aQuestionAboutALostStopIsWithdrawnAndTheNextIsShown() async throws {
+    let rig = Rig()
+    try await rig.startWalking()
+    try await rig.arrive(at: "f")
+    #expect(rig.stopWalk.isOffered(0))
+    await rig.stopWalk.rebuild(from: edited(iberia(), without: "f"))
+    #expect(rig.stopWalk.offer == nil)
+    #expect(rig.stopWalk.phase == .arrived)
+    #expect(rig.stopWalk.upcoming == 1)
+    #expect(rig.stopWalk.navigator.destination?.name == "B")
+    await rig.stopWalk.answer(done: true)
+    #expect(await rig.marks.sent.isEmpty)
+  }
+
+  @Test func aQuestionAboutALostLastStopEndsTheWalk() async throws {
+    let rig = Rig(edited(iberia(), ["b": .done, "c": .done]))
+    try await rig.startWalking()
+    try await rig.arrive(at: "f")
+    #expect(rig.stopWalk.isOffered(0))
+    await rig.stopWalk.rebuild(from: edited(rig.store.trip, without: "f"))
+    #expect(rig.stopWalk.offer == nil)
+    #expect(rig.stopWalk.phase == .done)
+    #expect(rig.sessions.stored() == nil)
+  }
+
+  /// Skipped elsewhere is not gone: the traveller is there and can still say Done.
+  @Test func aQuestionAboutAStopSkippedElsewhereStays() async throws {
+    let rig = Rig()
+    try await rig.startWalking()
+    try await rig.arrive(at: "f")
+    await rig.stopWalk.rebuild(from: edited(iberia(), ["f": .skipped]))
+    #expect(rig.stopWalk.isOffered(0))
+    await rig.stopWalk.answer(done: true)
+    #expect(await rig.marks.sent.map(\.status) == [.done])
+  }
+
+  /// Taken out on the Day tab, which hands the walk no trip.
+  @Test func theStopBeingWalkedToTakenOutOnTheDayTabIsLeft() async throws {
+    let rig = Rig()
+    try await rig.startWalking()
+    rig.store.select(dayID: "d3")
+    rig.store.remove(stopID: "f")
+    #expect(rig.current == "f")
+    try await rig.arrive(at: "f")
+    #expect(rig.current == "b")
+    #expect(rig.stopWalk.phase == .walking)
+    #expect(rig.stopWalk.offer == nil)
+    #expect(rig.stopWalk.navigator.destination?.name == "B")
+    #expect(rig.stopWalk.stops.map(\.id) == ["f", "b", "c"])
+  }
+
+  @Test func theLastStopTakenOutOnTheDayTabEndsTheWalk() async throws {
+    let rig = Rig(edited(iberia(), ["b": .done, "c": .done]))
+    try await rig.startWalking()
+    rig.store.select(dayID: "d3")
+    rig.store.remove(stopID: "f")
+    await rig.stopWalk.followTicks()
+    #expect(rig.stopWalk.phase == .done)
+  }
+
+  @Test func aQuestionAboutAStopTakenOutOnTheDayTabIsWithdrawn() async throws {
+    let rig = Rig()
+    try await rig.startWalking()
+    try await rig.arrive(at: "f")
+    rig.store.select(dayID: "d3")
+    rig.store.remove(stopID: "f")
+    await rig.stopWalk.followTicks()
+    #expect(rig.stopWalk.offer == nil)
+    #expect(rig.stopWalk.phase == .arrived)
+    #expect(rig.stopWalk.upcoming == 1)
+  }
+}

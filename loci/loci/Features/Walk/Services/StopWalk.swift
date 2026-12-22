@@ -506,11 +506,23 @@ extension StopWalk {
   /// A tick made on another device reaches a walk only through what its ticks answer. Paused at
   /// an answered stop with nothing left to walk to, the walk is over. Asked on every fix, and by
   /// the walk screen when `upcoming` changes; asking again changes nothing.
+  ///
+  /// A leftovers walk lets go here of a stop taken out on the Day tab, which hands it no trip.
   func followTicks() async {
+    if day?.leftCityKey != nil {
+      let current = stops.indices.contains(index) ? stops[index].id : nil
+      if let stopID = phase == .walking ? current : offer, isLost(stopID) {
+        await followLeftovers()
+        return
+      }
+    }
     // A tick the server may still refuse leaves its stop open again, so it is waited for.
     guard ticks != nil, phase == .arrived, offer == nil, upcoming == nil, ticksOnTheirWay == 0 else { return }
     await finish()
   }
+
+  /// The trip no longer has the stop.
+  private func isLost(_ stopID: String) -> Bool { ticks.map { $0.status(stopID) == nil } ?? false }
 
   private func tick(_ stopID: String, _ status: LiveStopStatus) async {
     ticksOnTheirWay += 1
@@ -596,6 +608,12 @@ extension StopWalk {
       }
       await walk(to: next)
       return
+    }
+    // A Done could not be ticked on a stop the trip lost. One skipped elsewhere can still be.
+    if let offered = offer, isLost(offered) {
+      offer = nil
+      arrivalFix = nil
+      withdrawArrival(offered)
     }
     await arrived()
     refreshActivity(force: true)
