@@ -10,8 +10,9 @@ struct WalkDayView: View {
   /// The trip's ticks, for a day the traveller owns: the walk starts at the
   /// next open stop and offers "Done?" on arrival.
   var ticks: WalkTicks?
-  /// Set when the walk is over what is left in one city, with the way to another.
+  /// Set when the walk is over what is left in one city.
   var leftovers: LeftoverWalk?
+  /// The way to another city. Nil with trip progress off: the walk can then only be finished or ended.
   var onCity: ((String) -> Void)?
   /// Where the phone was a moment ago: the walk starts from here without asking again.
   var from: CLLocationCoordinate2D?
@@ -132,7 +133,9 @@ struct WalkDayView: View {
 
   private var leftoverCard: LeftoverCard? {
     guard let leftovers, let trip = ticks?.trip?() else { return nil }
-    return LeftoverCard(walk: leftovers, walkIsOver: walk.phase == .done, trip: trip, now: Date(), timeZone: .current)
+    return LeftoverCard(
+      walk: leftovers, walkIsOver: walk.phase == .done, trip: trip, now: Date(), timeZone: .current, offersMore: onCity != nil
+    )
   }
 
   /// What is left, on a leftovers walk. Else Fix my day for a trip walk with ticks; the chips

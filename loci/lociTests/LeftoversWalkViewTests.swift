@@ -20,7 +20,7 @@ import UIKit
   }
 
   private func screen(_ rig: LeftoverRig, on walk: StopWalk) -> LeftoversWalkView {
-    LeftoversWalkView(store: rig.store, city: nil, fix: { LiveDayFixtures.baixa }, accountID: { "me" }, stopWalk: walk)
+    LeftoversWalkView(store: rig.store, city: nil, fix: { LiveDayFixtures.baixa }, progressOn: { true }, accountID: { "me" }, stopWalk: walk)
   }
 
   private func show(_ view: some View) throws -> UIWindow {
@@ -83,6 +83,21 @@ import UIKit
     await rig.walk.show(city: nil, on: rig.stopWalk)
     #expect(rig.stopWalk.phase == .idle, "or the old close would show under the new walk")
     #expect(rig.day != nil)
+  }
+
+  // MARK: The switch off
+
+  @Test func withTheSwitchOffTheScreenOnlyGoesBackToAWalkUnderWay() {
+    typealias Screen = LeftoversWalkView
+    for returnsOnly in [false, true] {
+      for progressOn in [false, true] {
+        #expect(Screen.opening(underWay: true, returnsOnly: returnsOnly, progressOn: progressOn) == .back)
+      }
+    }
+    #expect(Screen.opening(underWay: false, returnsOnly: false, progressOn: true) == .open)
+    #expect(Screen.opening(underWay: false, returnsOnly: true, progressOn: true) == .dismiss)
+    #expect(Screen.opening(underWay: false, returnsOnly: false, progressOn: false) == .dismiss)
+    #expect(Screen.opening(underWay: false, returnsOnly: true, progressOn: false) == .dismiss)
   }
 
   // MARK: A start that comes late

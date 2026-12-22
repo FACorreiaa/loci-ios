@@ -109,8 +109,8 @@ import Testing
   /// 20 April 2026, noon UTC.
   private let now = Date(timeIntervalSince1970: 1_776_686_400)
 
-  private func card(_ rig: LeftoverRig, over: Bool) -> LeftoverCard {
-    LeftoverCard(walk: rig.walk, walkIsOver: over, trip: rig.store.trip, now: now, timeZone: utc)
+  private func card(_ rig: LeftoverRig, over: Bool, offersMore: Bool = true) -> LeftoverCard {
+    LeftoverCard(walk: rig.walk, walkIsOver: over, trip: rig.store.trip, now: now, timeZone: utc, offersMore: offersMore)
   }
 
   @Test func theCardWhileWalkingAndAtTheEnd() async throws {
@@ -143,5 +143,20 @@ import Testing
     #expect(end.next == nil)
     #expect(end.stamp?.hasPrefix("Every stop · ") == true)
     #expect(end.stamp?.hasSuffix(" · over 3 visits") == true)
+  }
+  @Test func withTheSwitchOffTheEndOffersNoCityAndNoStamp() async throws {
+    let rig = LeftoverRig(LeftoverRig.iberia())
+    try await rig.startWalking()
+    #expect(card(rig, over: false, offersMore: false).count == "3 left")
+    #expect(card(rig, over: true).next != nil)
+    #expect(card(rig, over: true, offersMore: false) == LeftoverCard(count: "3 left", endTitle: "Done for now in Lisbon", next: nil, stamp: nil))
+
+    var trip = LeftoverRig.iberia(lisbon: [.done, .done, .done, .open], porto: [.done, .done])
+    trip.finishedAt = Google_Protobuf_Timestamp(date: now)
+    let last = LeftoverRig(trip)
+    try await last.startWalking()
+    await (try #require(last.walk.ticks)).mark("f", .done)
+    #expect(card(last, over: true).stamp != nil)
+    #expect(card(last, over: true, offersMore: false) == LeftoverCard(count: "0 left", endTitle: "All seen in Lisbon", next: nil, stamp: nil))
   }
 }

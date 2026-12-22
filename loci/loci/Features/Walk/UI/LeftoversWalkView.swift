@@ -5,21 +5,28 @@ import SwiftUI
 /// It orders them once as it opens, then hands them to `WalkDayView`.
 ///
 /// `returnsOnly` goes back to the running walk, whatever screen started it. `refresh` reads the
-/// trip again before the stops are picked.
+/// trip again before the stops are picked. `progressOn` is the switch, read live: off, a walk
+/// under way can be finished or ended, but no other is opened.
 struct LeftoversWalkView: View {
+  /// What the screen does as it appears.
+  enum Opening: Equatable { case back, open, dismiss }
+
   private let city: String?
   private let store: LiveDayStore
+  private let progressOn: @MainActor () -> Bool
   private let stopWalk: StopWalk
   private let returnsOnly: Bool
   private let refresh: (() async -> Void)?
   @State private var walk: LeftoverWalk
   /// `.task` runs again on every appear; the walk opens once per push.
   @State private var didOpen = false
+  @Environment(\.dismiss) private var dismiss
 
   init(
     store: LiveDayStore,
     city: String?,
     fix: @escaping @Sendable () async -> CLLocationCoordinate2D?,
+    progressOn: @escaping @MainActor () -> Bool,
     accountID: @escaping () -> String = { AuthSessionManager.shared.currentUserID ?? "" },
     stopWalk: StopWalk = .shared,
     returnsOnly: Bool = false,
@@ -27,6 +34,7 @@ struct LeftoversWalkView: View {
   ) {
     self.city = city
     self.store = store
+    self.progressOn = progressOn
     self.stopWalk = stopWalk
     self.returnsOnly = returnsOnly
     self.refresh = refresh
@@ -48,27 +56,44 @@ struct LeftoversWalkView: View {
         unwalkable(day)
       case .ready(let day):
         // Another city is another walk.
-        WalkDayView(day: day, ticks: walk.ticks, leftovers: walk, onCity: { open($0) }, from: walk.startFix, walk: stopWalk).id(day.id)
+        WalkDayView(
+          day: day,
+          ticks: walk.ticks,
+          leftovers: walk,
+          onCity: progressOn() ? { open($0) } : nil,
+          from: walk.startFix,
+          walk: stopWalk
+        )
+        .id(day.id)
       }
     }
     .navigationBarTitleDisplayMode(.inline)
     .task {
       guard !didOpen else { return }
       didOpen = true
-      if let running = LeftoverWalk.underWay(on: stopWalk, store: store, city: city, returnsOnly: returnsOnly) {
+      let running = LeftoverWalk.underWay(on: stopWalk, store: store, city: city, returnsOnly: returnsOnly)
+      switch Self.opening(underWay: running != nil, returnsOnly: returnsOnly, progressOn: progressOn()) {
+      case .back:
+        guard let running else { return }
         walk = running
         await running.catchUp(with: store)
-      } else {
-        await walk.show(city: city, on: stopWalk, refresh: refresh)
+      case .open: await walk.show(city: city, on: stopWalk, refresh: refresh)
+      // The walk ended between the tap and here, and no new one may take its place.
+      case .dismiss: dismiss()
       }
     }
+  }
+
+  static func opening(underWay isUnderWay: Bool, returnsOnly: Bool, progressOn: Bool) -> Opening {
+    if isUnderWay { return .back }
+    return returnsOnly || !progressOn ? .dismiss : .open
   }
 
   /// No stop left in the city has a position, so there is no walk to start.
   private func unwalkable(_ day: WalkDay) -> some View {
     page {
       LociEmptyState(title: TripProgressCopy.doneForNow(walk.cityName), message: WalkDay.skippingNote(day.withoutLocation)) {
-        if let next = walk.end(walkIsOver: true)?.next {
+        if progressOn(), let next = walk.end(walkIsOver: true)?.next {
           LeftoverNextButton(city: next) { open(next.key) }
         }
       }
@@ -85,7 +110,7 @@ struct LeftoversWalkView: View {
   }
 
   private func open(_ key: String) {
-    guard key != walk.cityKey else { return }
+    guard progressOn(), key != walk.cityKey else { return }
     Task { await walk.show(city: key, on: stopWalk) }
   }
 }

@@ -13,13 +13,14 @@ nonisolated struct LeftoverCard: Equatable, Sendable {
 }
 
 extension LeftoverCard {
-  @MainActor init(walk: LeftoverWalk, walkIsOver: Bool, trip: Loci_Trip_TripDraft, now: Date, timeZone: TimeZone) {
+  /// Without `offersMore` the close names no other city and shows no stamp.
+  @MainActor init(walk: LeftoverWalk, walkIsOver: Bool, trip: Loci_Trip_TripDraft, now: Date, timeZone: TimeZone, offersMore: Bool) {
     let end = walk.end(walkIsOver: walkIsOver)
     let progress = TripProgress(trip, statusOf: walk.status)
     count = TripProgressCopy.left(walk.leftCount)
     endTitle = end?.title
-    next = end?.next
-    stamp = walkIsOver && progress.everyStop ? TripProgressText.stamp(trip, progress, now: now, timeZone: timeZone)?.text : nil
+    next = offersMore ? end?.next : nil
+    stamp = offersMore && walkIsOver && progress.everyStop ? TripProgressText.stamp(trip, progress, now: now, timeZone: timeZone)?.text : nil
   }
 }
 

@@ -137,6 +137,7 @@ struct TripScreen: View {
           store: store,
           city: route.city,
           fix: environment.leftoverFix,
+          progressOn: environment.tripProgress,
           accountID: environment.accountID,
           returnsOnly: route.returnsOnly,
           refresh: route.readsTrip ? { await model.readTripAgain() } : nil
