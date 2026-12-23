@@ -31,7 +31,7 @@ public struct ProfileView: View {
           }
         }.listRowBackground(Color.lociCard)
 
-        Section("About") {
+        Section {
           HStack {
             Text("Version")
             Spacer()
@@ -48,6 +48,10 @@ public struct ProfileView: View {
           if let reviewURL = AppConfig.shared.writeReviewURL {
             ExternalLinkRow(title: "Rate Lugarly on the App Store", destination: reviewURL)
           }
+        } header: {
+          Text("About")
+        } footer: {
+          PlaceNamesCredit()
         }.listRowBackground(Color.lociCard)
 
         Section {
@@ -94,6 +98,16 @@ public struct ProfileView: View {
     let version = info?["CFBundleShortVersionString"] as? String ?? "—"
     guard let build = info?["CFBundleVersion"] as? String else { return version }
     return "\(version) (\(build))"
+  }
+}
+
+/// The credit GeoNames' licence (CC BY 4.0) asks for: the source, the licence
+/// and that we changed the data. The server names towns from it.
+struct PlaceNamesCredit: View {
+  var body: some View {
+    Text(
+      "Town and country names from [GeoNames](https://www.geonames.org), adapted, under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)."
+    )
   }
 }
 

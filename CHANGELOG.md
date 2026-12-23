@@ -4,6 +4,11 @@ User-facing changes per App Store version. The store's "What's New" text lives i
 `loci/fastlane/metadata/en-US/release_notes.txt`; App Store Connect shows it from
 the second version on (fastlane skips it for the first).
 
+## Unreleased
+
+### Profile
+- About credits GeoNames, whose town and country names the server now uses
+
 ## 1.5
 
 ### Lugarly

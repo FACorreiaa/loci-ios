@@ -328,9 +328,13 @@ private struct InSeasonPreview: View {
 private struct RatingRowsPreview: View {
   var body: some View {
     List {
-      Section("About") {
+      Section {
         ExternalLinkRow(title: "Lugarly Web", destination: URL(string: "https://lociai.fyi")!)
         ExternalLinkRow(title: "Rate Lugarly on the App Store", destination: URL(string: "https://apps.apple.com/app/id0000000000?action=write-review")!)
+      } header: {
+        Text("About")
+      } footer: {
+        PlaceNamesCredit()
       }.listRowBackground(Color.lociCard)
       Section("App") {
         Label("Notifications", systemImage: "bell.badge")
