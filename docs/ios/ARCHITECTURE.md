@@ -1423,8 +1423,9 @@ palette is web's `LOCI_DAY_COLORS` in the same order since PR #12; NATIVE_DESIGN
 §map palette was corrected to match (loci-client #68).
 
 **Modifiers.** `.lociCard(padding:)` is the flat card (fill, 1 px border,
-continuous corners, no shadow); `.lociCoordStyle(size)` is Space Mono,
-uppercase, 1.2 tracking, muted ink:
+continuous corners, no shadow); `.lociCoordStyle(size)` is Space Mono in
+muted ink, for coordinates, stop numbers and codes only. It still sets capitals
+and 1.2 tracking until UIX-202 in `docs/BACKLOG.md` is done:
 
 ```swift
 // loci/loci/Core/Theme/LociTheme.swift:140
